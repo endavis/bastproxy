@@ -32,16 +32,39 @@ def _isolate_api_state() -> Iterator[None]:
     """Restore the shared class API registry and stats after every test.
 
     ``API._class_api`` and ``STATS_MANAGER.stats`` are shared state, so the dicts
-    are restored in place to keep every existing reference valid.
+    are restored in place to keep every existing reference valid. The owner classes
+    in this module also carry a shared ``addedin`` record on each ``AddAPI``
+    function, which add and remove mutate in place; a leftover entry makes a second
+    run in the same process (mutmut's stats run, then its clean run) skip an add (#889).
 
     """
     class_api_snapshot = dict(API._class_api)
     stats_snapshot = dict(STATS_MANAGER.stats)
+    addedin_snapshots = [
+        (addedin, {toplevel: list(names) for toplevel, names in addedin.items()})
+        for addedin in _module_addedin_records()
+    ]
     yield
+    for addedin, snapshot in addedin_snapshots:
+        addedin.clear()
+        addedin.update(snapshot)
     API._class_api.clear()
     API._class_api.update(class_api_snapshot)
     STATS_MANAGER.stats.clear()
     STATS_MANAGER.stats.update(stats_snapshot)
+
+
+def _module_addedin_records() -> list[dict[str, list[str]]]:
+    """Return the ``addedin`` record of every ``AddAPI`` function on this module's classes."""
+    records: list[dict[str, list[str]]] = []
+    for value in list(globals().values()):
+        if not isinstance(value, type):
+            continue
+        for member in vars(value).values():
+            api_info = getattr(member, "api", None)
+            if isinstance(api_info, dict) and isinstance(api_info.get("addedin"), dict):
+                records.append(api_info["addedin"])
+    return records
 
 
 def helper_function_one() -> str:

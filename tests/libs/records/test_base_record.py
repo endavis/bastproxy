@@ -18,6 +18,7 @@ from bastproxy.libs.records.rtypes.clientdata import (
 from bastproxy.libs.records.rtypes.muddata import ProcessDataToMud, SendDataDirectlyToMud
 from bastproxy.libs.records.rtypes.networkdata import NetworkData, NetworkDataLine
 from bastproxy.libs.records.tracking import tracking_actor
+from tests.mutmut_marker import skip_under_mutmut
 
 _MESSAGE_LINES = 3
 
@@ -105,6 +106,7 @@ def test_update_actor_is_the_tracking_actor() -> None:
     assert record.updates[0].actor == "plugins.test248:cmd"
 
 
+@skip_under_mutmut
 def test_update_actor_falls_back_to_the_caller_outside_the_records_package() -> None:
     record = BaseRecord()
     record.addupdate("Info", "y")
@@ -122,6 +124,7 @@ def _run_record(record: BaseRecord) -> None:
     record()
 
 
+@skip_under_mutmut
 def test_update_actor_skips_frames_inside_the_records_package() -> None:
     record = _NoOp()
     _run_record(record)

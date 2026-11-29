@@ -4,6 +4,8 @@ import ast
 from collections.abc import Iterator
 from pathlib import Path
 
+from tests.mutmut_marker import skip_under_mutmut
+
 SRC = Path(__file__).resolve().parents[2] / "src" / "bastproxy" / "plugins"
 
 
@@ -66,6 +68,7 @@ def _violations(source: str, name: str = "x.py") -> list[str]:
     return found
 
 
+@skip_under_mutmut
 def test_all_commands_return_command_result() -> None:
     problems: list[str] = []
     scanned = 0

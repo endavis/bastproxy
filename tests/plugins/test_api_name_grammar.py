@@ -22,6 +22,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.mutmut_marker import skip_under_mutmut
+
 SRC = Path(__file__).resolve().parents[2] / "src" / "bastproxy"
 ADR = (
     Path(__file__).resolve().parents[2]
@@ -379,6 +381,7 @@ def test_legacy_names_are_still_registered() -> None:
     assert not gone, f"no longer registered, remove it from LEGACY_NAMES: {gone}"
 
 
+@skip_under_mutmut
 def test_every_registration_outside_the_allowlist_conforms() -> None:
     found, _ = collect_registrations()
     lines: list[str] = []
@@ -393,6 +396,7 @@ def test_every_registration_outside_the_allowlist_conforms() -> None:
     assert not lines, f"API names that break the ADR-0004 grammar ({ADR_RELATIVE}):\n{report}"
 
 
+@skip_under_mutmut
 def test_no_unresolved_registrations() -> None:
     _, unresolved = collect_registrations()
     assert not unresolved, f"registrations with an unresolvable owner or name: {unresolved}"
