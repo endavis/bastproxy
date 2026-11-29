@@ -908,3 +908,180 @@ def test_marker_and_color_callbacks_dropped_on_unregister_and_unload(test_map: H
     p._eventcb_plugin_unloaded()
     assert p.marker_callbacks == {}
     assert p.terrain_color_maps == {}
+
+
+def _walking(h: Harness, start: str, target: str) -> Any:
+    """Start a walk and clear what was sent, returning the plugin."""
+    p = h.plugin
+    p._api_room_current_set(start)
+    p._api_walk_start(target)
+    h.mud.clear()
+    h.events.clear()
+    return p
+
+
+def test_refusal_closed_retries_once(test_map: Harness) -> None:
+    """A closed door gets its open command and the move again, once per step."""
+    p = test_map.plugin
+    p._api_room_current_set("A")
+    p._api_walk_start("C")
+    test_map.mud.clear()
+    test_map.events.clear()
+    assert p._api_walk_refusal_set("closed", "open n") is True
+    assert test_map.mud == ["open n", "n"]
+    assert test_map.event("walk_step")["commands"] == ["open n", "n"]
+    assert test_map.event("walk_step")["index"] == 0
+    p._api_room_current_set("B")
+    test_map.mud.clear()
+    assert p._api_walk_refusal_set("closed", "open n") is True  # a later step retries again
+    assert test_map.mud == ["open n", "n"]
+    p._api_room_current_set("C")
+    assert p._api_walk_get()["state"] == "idle"
+
+
+def test_refusal_closed_twice_on_a_step_detours(test_map: Harness) -> None:
+    """A second closed refusal on the same step blocks the exit and reroutes."""
+    p = _walking(test_map, "A", "C")
+    p._api_walk_refusal_set("closed", "open n")
+    test_map.mud.clear()
+    assert p._api_walk_refusal_set("closed", "open n") is True
+    assert p._api_walk_get()["blocked"] == [("A", "n")]
+    assert test_map.mud == ["enter portal"]
+
+
+def test_refusal_blocked_reroutes_and_completes(test_map: Harness) -> None:
+    """A blocked exit is avoided; the walk goes around and finishes."""
+    p = _walking(test_map, "A", "C")
+    assert p._api_walk_refusal_set("blocked") is True
+    assert test_map.mud == ["enter portal"]
+    assert p._api_walk_get()["blocked"] == [("A", "n")]
+    assert p._api_walk_get()["reroutes"] == 1
+    p._api_room_current_set("C")
+    assert p._api_walk_get()["state"] == "idle"
+    assert "walk_done" in test_map.names()
+
+
+def test_refusal_closed_without_command_is_blocked(test_map: Harness) -> None:
+    """A closed refusal with no open command acts as blocked."""
+    p = _walking(test_map, "A", "C")
+    assert p._api_walk_refusal_set("closed") is True
+    assert test_map.mud == ["enter portal"]
+    assert p._api_walk_get()["blocked"] == [("A", "n")]
+
+
+def test_refusal_no_route_left(test_map: Harness) -> None:
+    """With no way around, the walk stops and sends nothing more."""
+    p = test_map.plugin
+    p._api_room_current_set("D")
+    p._api_walk_start("E", portals=False, recalls=False)
+    test_map.mud.clear()
+    test_map.events.clear()
+    assert p._api_walk_refusal_set("blocked") is True
+    assert p._api_walk_get()["state"] == "stopped"
+    assert test_map.event("walk_failed")["reason"] == "no route around blocked exit"
+    assert test_map.mud == []
+
+
+def test_refusal_reroute_limit_and_setting(test_map: Harness) -> None:
+    """With reroute off or the limit reached, a blocked exit stops the walk."""
+    p = _walking(test_map, "A", "C")
+    p.walk.reroutes = MAX_REROUTES
+    assert p._api_walk_refusal_set("blocked") is True
+    assert p._api_walk_get()["state"] == "stopped"
+    assert test_map.event("walk_failed")["reason"] == "blocked exit"
+    assert test_map.mud == []
+    test_map.settings["reroute"] = False
+    p._api_walk_restart()
+    p.walk.reroutes = 0
+    test_map.events.clear()
+    assert p._api_walk_refusal_set("blocked") is True
+    assert test_map.event("walk_failed")["reason"] == "blocked exit"
+
+
+def test_blocked_cleared_on_new_walk_and_restart(test_map: Harness) -> None:
+    """The blocked set lasts for one walk, a restart or a new walk clears it."""
+    p = _walking(test_map, "A", "C")
+    p._api_walk_refusal_set("blocked")
+    p._api_walk_clear()
+    p._api_walk_restart()
+    assert p._api_walk_get()["blocked"] == []
+    p._api_walk_refusal_set("blocked")
+    assert p._api_walk_get()["blocked"] == [("A", "n")]
+    p._api_walk_start("C")
+    assert p._api_walk_get()["blocked"] == []
+
+
+def test_blocked_refusal_leaves_the_map_alone(test_map: Harness) -> None:
+    """A blocked exit is never written to the store or the graph."""
+    p = test_map.plugin
+    before_graph = [e.to_dict() for u in "ABCDEF" for e in p.graph.exits_from(u)]
+    before_store = [e.to_dict() for u in "ABCDEF" for e in p.store.exits_from(u)]
+    _walking(test_map, "A", "C")
+    p._api_walk_refusal_set("blocked")
+    assert [e.to_dict() for u in "ABCDEF" for e in p.graph.exits_from(u)] == before_graph
+    assert [e.to_dict() for u in "ABCDEF" for e in p.store.exits_from(u)] == before_store
+    assert not any(n.startswith("exit") for n in test_map.names())
+
+
+def test_refusal_ignored_when_nothing_waits(test_map: Harness) -> None:
+    """No waiting step, or an unknown kind, sends nothing and returns False."""
+    p = test_map.plugin
+    assert p._api_walk_refusal_set("blocked") is False  # idle
+    p = _walking(test_map, "A", "C")
+    assert p._api_walk_refusal_set("jammed", "open n") is False
+    p._api_walk_clear()
+    test_map.mud.clear()
+    assert p._api_walk_refusal_set("closed", "open n") is False  # stopped
+    assert test_map.mud == []
+    assert p._api_walk_get()["blocked"] == []
+
+
+def test_step_callback_adds_commands_before_move(test_map: Harness) -> None:
+    """The pre-step callback gets the step dict; its commands go before the move."""
+    p = test_map.plugin
+    seen: list[dict[str, Any]] = []
+
+    def pre(step: dict[str, Any]) -> list[str]:
+        seen.append(step)
+        return [f"open {step['dir']}"]
+
+    p._api_walk_step_register("game", pre)
+    p._api_room_current_set("A")
+    p._api_walk_start("C")
+    assert test_map.mud == ["open n", "n"]
+    assert seen[0]["fromuid"] == "A"
+    assert test_map.event("walk_step")["commands"] == ["open n", "n"]
+    test_map.mud.clear()
+    p._api_walk_refusal_set("closed", "open n")  # the retry does not ask the callback again
+    assert test_map.mud == ["open n", "n"]
+    assert len(seen) == 1
+
+
+def test_step_callback_bad_sends_only_move(test_map: Harness) -> None:
+    """A callback that raises or returns bad data adds nothing."""
+    p = test_map.plugin
+    p._api_room_current_set("A")
+    for bad in (lambda step: 1 / 0, lambda step: "open n", lambda step: [1]):
+        p._api_walk_step_register("game", bad)
+        test_map.mud.clear()
+        p._api_walk_start("C")
+        assert test_map.mud == ["n"]
+
+
+def test_goto_skips_step_callback(test_map: Harness) -> None:
+    """goto sends moves without asking the pre-step callback."""
+    p = test_map.plugin
+    p._api_walk_step_register("game", lambda step: ["open"])
+    assert p._send_steps(p._find("A", "C").steps) == ["n", "n"]
+
+
+def test_step_callback_dropped_on_unregister_and_unload(test_map: Harness) -> None:
+    """Unregistering or unloading the owner drops its pre-step callback."""
+    p = test_map.plugin
+    p._api_walk_step_register("one", lambda s: [])
+    p._api_walk_step_register("two", lambda s: [])
+    p._api_walk_step_unregister("two")
+    assert list(p.step_callbacks) == ["one"]
+    p.api.table["plugins.core.events:event.current.record.get"] = lambda: {"plugin_id": "one"}
+    p._eventcb_plugin_unloaded()
+    assert p.step_callbacks == {}

@@ -60,6 +60,8 @@ A game plugin can import a whole map in batches with `map.batch.add`, in slices 
 
 A walk only starts when you run `walkto` or `next` (or a plugin calls `walk.start`); it never starts by itself. If the character ends up in a room the walk did not expect, the mapper finds a new path from there, up to 3 times, and then stops. A MUD disconnect stops a walk. `stop` keeps the target so `resume` can continue.
 
+Doors: when the MUD refuses a step because a door is closed, a game plugin can have the walk open it and try again, once per step. A door that will not open is avoided for the rest of that walk and the mapper finds a way around it, within the same reroute limit; with no way left the walk stops. The avoided exits are not saved in the map. Without a game plugin that reports refusals, a refused step stalls the walk as before.
+
 ## Web pages
 
 When the web server is enabled (see the [web server](../web-server.md) page) and you are logged in, the mapper serves four pages under `/client/mapper`. They are read only. The index at `/` lists Areas and Find rooms; the area map and room pages are reached by links, because they need `?uid=`.
@@ -100,7 +102,7 @@ Set with `#bp.client.mapper.set <name> <value>`.
 | :--- | :--- | :--- |
 | `maxdepth` | 300 | the most steps a path may have |
 | `shownotes` | True | show a room's note when entering it |
-| `reroute` | True | find a new path when a walk ends up elsewhere |
+| `reroute` | True | find a new path when a walk ends up elsewhere or an exit is blocked |
 | `find_limit` | 50 | the most rooms `find` lists, 0 for no limit |
 
 ## Changes from the old plugin

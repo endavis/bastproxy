@@ -40,6 +40,7 @@ The layout follows the MUSHclient mapper so an adapter can import an existing da
 | :--- | :--- | :--- |
 | `requirement.register(owner_id, callback)` | `callback(requirement, exit_dict) -> bool`, only called for an exit that has a requirement, with `exit_dict` the one exit that carries it. True lets the path use the exit. A walk or command search asks it on the event loop before the search, once for every distinct requirement in the map; `path.get` asks it lazily, once per requirement it reaches. | A callback that raises is logged and blocks the exit. With no callback, exits are allowed. |
 | `movement.register(owner_id, callback)` | `callback(steps: list[dict]) -> list[str]`, steps being exit dicts. Returns the commands to send. | A callback that raises or returns something other than a list of strings is logged, and the directions are sent. |
+| `walk.step.register(owner_id, callback)` | `callback(step: dict) -> list[str]`, step being the exit dict about to be sent. Returns commands sent before the step's move, for example `open n`. Only walks call it: `goto` does not, and neither does the retry of a refused step. | A callback that raises or returns something other than a list of strings is logged and adds nothing; the move is sent alone. |
 | `room.marker.register(owner_id, callback)` | `callback(room: dict) -> list[str]`, room being a copy of the room dict. The strings are drawn inside the room box on the area map (cut to a few characters). Markers are never stored. | A callback that raises or returns something other than a list of strings is logged at ERROR and the room gets no markers. |
 | `terrain.color.register(owner_id, colors)` | `colors: {terrain: "#rgb" or "#rrggbb"}`, the fill of rooms by terrain. A terrain without a colour gets a stable colour from the first byte of its sha256 (never `hash()`), a room without terrain is `#222`. | A non-mapping is ignored with a warning; invalid colours are dropped with one warning. |
 
@@ -67,6 +68,7 @@ A walk has four states: `idle`, `searching`, `walking` and `stopped`.
 - An arrival anywhere else re-paths from there and continues when the `reroute` setting is on, up to 3 times. Otherwise the walk stops with `walk_failed`, reason `unexpected room`.
 - `walk.clear` stops the walk and keeps its target. `walk.restart` searches a path from the current room to that target and returns like `walk.start`. A MUD disconnect stops an active walk.
 - The walk keeps `portals` and `recalls` for its reroutes and `walk.restart`. `walkto` and `next` start walks with both off unless `-p` is given.
+- Doors and refused steps. The mapper does not know whether a door is closed; a game adapter tells the walk when the MUD refuses the current step with `walk.refusal.set(kind, command="")`. `closed` with a non-empty `command` sends the command and then the step's move again through the movement callback, once per step, and raises `walk_step` again with the same index and `commands` holding the command then the move. `blocked`, `closed` without a command, or a second `closed` on the same step marks the exit (`fromuid`, `dir`) blocked for this walk and searches around it from the current room. That detour follows the `reroute` setting and the limit of 3 reroutes, and the blocked exits stay for the rest of the walk. It stops the walk with `walk_failed`, reason `blocked exit` when the setting is off or the limit is reached, or `no route around blocked exit` when no path is left. The blocked exits live in memory only: the map database and graph are never changed, and a new `walk.start` or `walk.restart` clears them. `walk.refusal.set` returns True when it acted, and False, sending nothing, when no step is waiting or `kind` is unknown. The `walk.step.register` callback lets an adapter send `open <dir>` before the move of a step it knows to be closed. The mapper holds no game message text: the adapter recognises the refusal.
 - A walk only starts from `walk.start` or a command. Arrivals while `idle` or `stopped` send nothing.
 
 ## Threading
@@ -145,9 +147,9 @@ All are `plugins.client.mapper:<name>`. Names follow [ADR-0004](../decisions/000
 | `map.batch.add(areas=None, rooms=None, exits=None, notes=None, overwrite=True)` | the counts dict, or None when over `BATCH_LIMIT` |
 | `exit.add(fromuid, dir, touid="-1", cost=1, requirement=None)`, `exit.remove(fromuid, dir)`, `exit.list(fromuid)` | bool, bool, list of dicts |
 | `path.get(start, target, max_depth=None, portals=True, recalls=True)` | `{"start", "target", "cost", "steps": [{"fromuid", "touid", "dir", "cost", "requirement"}]}` or None |
-| `requirement.register`, `requirement.unregister`, `movement.register`, `movement.unregister`, `room.marker.register`, `room.marker.unregister`, `terrain.color.register`, `terrain.color.unregister` | None |
-| `walk.start(target, portals=True, recalls=True)`, `walk.restart()`, `walk.clear(reason="stopped")` | bool |
-| `walk.get()` | `{state, target, steps, index, reroutes}`, state being `idle`, `searching`, `walking` or `stopped` |
+| `requirement.register`, `requirement.unregister`, `movement.register`, `movement.unregister`, `walk.step.register`, `walk.step.unregister`, `room.marker.register`, `room.marker.unregister`, `terrain.color.register`, `terrain.color.unregister` | None |
+| `walk.start(target, portals=True, recalls=True)`, `walk.restart()`, `walk.clear(reason="stopped")`, `walk.refusal.set(kind, command="")` | bool |
+| `walk.get()` | `{state, target, steps, index, reroutes, blocked}`, `blocked` being the `(fromuid, dir)` exits the walk avoids after a refused step, state being `idle`, `searching`, `walking` or `stopped` |
 
 ## Events
 
@@ -168,7 +170,7 @@ All are `plugins.client.mapper:<name>`. Names follow [ADR-0004](../decisions/000
 | :--- | :--- | :--- |
 | `maxdepth` | 300 | the most steps a path may have |
 | `shownotes` | True | show a room's note when entering it |
-| `reroute` | True | find a new path when a walk ends up elsewhere |
+| `reroute` | True | find a new path when a walk ends up elsewhere or an exit is blocked |
 | `find_limit` | 50 | the most rooms `find` lists, 0 for no limit |
 
 ## Commands

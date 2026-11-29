@@ -48,6 +48,27 @@ class Walk:
         self._origin: str | None = None
         self.portals = True
         self.recalls = True
+        self.blocked: set[tuple[str, str]] = set()
+        self.retried = False
+
+    def block(self, step: Exit) -> None:
+        """Mark a step's exit as blocked for this walk only, never stored."""
+        self.blocked.add((step.fromuid, step.dir))
+
+    def unblock_all(self) -> None:
+        """Forget the blocked exits."""
+        self.blocked.clear()
+
+    def is_blocked(self, fromuid: str, dir: str) -> bool:
+        """Check if an exit is blocked for this walk."""
+        return (fromuid, dir) in self.blocked
+
+    def retry(self) -> bool:
+        """Claim the one open-and-retry of the current step. False when already used."""
+        if self.retried:
+            return False
+        self.retried = True
+        return True
 
     def start(self, target: str, steps: list[Exit], from_uid: str) -> None:
         """Begin a walk. The caller sends the first step."""
@@ -56,6 +77,7 @@ class Walk:
         self.steps = list(steps)
         self.index = 0
         self.reroutes = 0
+        self.retried = False
         self._origin = from_uid
 
     def searching(
@@ -84,6 +106,7 @@ class Walk:
         self.steps = list(steps)
         self.index = 0
         self.reroutes += 1
+        self.retried = False
         self._origin = from_uid
 
     def restart(self, steps: list[Exit], from_uid: str) -> None:
@@ -91,6 +114,7 @@ class Walk:
         self.state = WALKING
         self.steps = list(steps)
         self.index = 0
+        self.retried = False
         self._origin = from_uid
 
     def arrived(self, uid: str) -> WalkUpdate:
@@ -102,6 +126,7 @@ class Walk:
         if uid != self.steps[self.index].touid:
             return WalkUpdate("unexpected")
         self.index += 1
+        self.retried = False
         self._origin = uid
         if self.index >= len(self.steps):
             self.state = IDLE
