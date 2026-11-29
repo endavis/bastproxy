@@ -1,8 +1,10 @@
 """Tests for the log handlers that route records by ``log_sources`` (#247)."""
 
+import functools
 import io
 import logging
 import re
+import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -278,6 +280,14 @@ def wired(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     monkeypatch.setattr(API, "BASEDATALOGPATH", tmp_path)
     monkeypatch.setattr(API, "LOG_IN_UTC_TZ", False, raising=False)
     monkeypatch.setattr(logging.Formatter, "formatTime", logging.Formatter.formatTime)
+    # CustomConsoleHandler binds ``stream=sys.stdout`` when the module is imported, so a
+    # second pytest run in the same process (mutmut's stats run, then its clean run)
+    # would hand the handler the first run's closed capture stream (#889).
+    monkeypatch.setattr(
+        _custom_logger,
+        "CustomConsoleHandler",
+        functools.partial(CustomConsoleHandler, stream=sys.stdout),
+    )
     root.handlers = []
     _custom_logger.setup_loggers(logging.DEBUG)
     clear_record_logs()

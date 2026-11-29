@@ -22,6 +22,7 @@ from bastproxy.plugins.client.loop.plugin._loop import (
     LoopPlugin,
     substitute_counter,
 )
+from tests.mutmut_marker import raise_recursion_limit_under_mutmut
 
 
 class FakeApi:
@@ -186,6 +187,7 @@ def test_command_reports_a_stopped_loop() -> None:
     assert "limit of 200" in result.message[0]
 
 
+@raise_recursion_limit_under_mutmut
 def test_self_calling_loop_ends_within_the_cap() -> None:
     """A loop whose line starts the same loop again ends within MAX_TOTAL."""
     p = _plugin()

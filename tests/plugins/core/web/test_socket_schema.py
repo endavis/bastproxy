@@ -26,6 +26,7 @@ from bastproxy.plugins.core.web.libs._store import (
     SessionStore,
 )
 from bastproxy.plugins.core.web.libs._subscribe import Subscriptions
+from tests.mutmut_marker import skip_under_mutmut
 
 from .schema_check import errors, is_valid, load_schema
 
@@ -122,6 +123,7 @@ def test_client_types_equal_the_registered_handlers() -> None:
     assert set(hub.handlers) == CLIENT_TYPES == type_names("clientMessage")
 
 
+@skip_under_mutmut
 def test_server_types_equal_the_literal_types_the_code_builds() -> None:
     built = {str(call.args[0].value) for call in literal_calls("envelope")}  # type: ignore[attr-defined]
     if literal_calls("error_message"):
@@ -129,6 +131,7 @@ def test_server_types_equal_the_literal_types_the_code_builds() -> None:
     assert built == SERVER_TYPES == type_names("serverMessage")
 
 
+@skip_under_mutmut
 def test_error_codes_equal_the_codes_the_code_uses() -> None:
     used = {str(call.args[0].value) for call in literal_calls("error_message")}  # type: ignore[attr-defined]
     assert used == enum_values("errorCode")

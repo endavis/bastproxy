@@ -16,6 +16,7 @@ from unittest.mock import MagicMock
 
 from bastproxy.plugins.core.commands import CommandResult
 from bastproxy.plugins.core.errors.plugin._errors import ErrorPlugin
+from tests.mutmut_marker import skip_under_mutmut
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "bastproxy"
 
@@ -206,6 +207,7 @@ def _missing(
     return missing
 
 
+@skip_under_mutmut
 def test_every_literal_api_name_is_registered() -> None:
     calls, registered, patterns, unresolved = _collect()
     assert not unresolved, f"registrations with an unresolvable owner or name: {unresolved}"

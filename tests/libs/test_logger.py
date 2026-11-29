@@ -31,6 +31,7 @@ from bastproxy.libs.logger import (
     log_to,
     set_threshold,
 )
+from tests.mutmut_marker import skip_under_mutmut
 
 
 @pytest.fixture(autouse=True)
@@ -166,6 +167,7 @@ def test_log_to_passes_exc_info_and_stack_info(caplog: pytest.LogCaptureFixture)
     assert record.stack_info
 
 
+@skip_under_mutmut
 def test_log_to_funcname_is_the_callers() -> None:
     records: list[logging.LogRecord] = []
 
