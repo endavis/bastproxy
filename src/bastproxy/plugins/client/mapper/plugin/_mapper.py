@@ -132,6 +132,7 @@ class MapperPlugin(BasePlugin):
         self.requirement_callbacks: dict[str, Callable[[Any, dict[str, Any]], bool]] = {}
         self.movement_callbacks: dict[str, Callable[[list[dict[str, Any]]], list[str]]] = {}
         self.marker_callbacks: dict[str, Callable[[dict[str, Any]], list[str]]] = {}
+        self.step_callbacks: dict[str, Callable[[dict[str, Any]], list[str]]] = {}
         self.terrain_color_maps: dict[str, dict[str, str]] = {}
         self.last_find: list[str] = []
         self.last_find_next = 0
@@ -183,7 +184,11 @@ class MapperPlugin(BasePlugin):
             self.plugin_id, "shownotes", True, bool, "show a room's note when entering it"
         )
         self.api("plugins.core.settings:setting.add")(
-            self.plugin_id, "reroute", True, bool, "find a new path when a walk ends up elsewhere"
+            self.plugin_id,
+            "reroute",
+            True,
+            bool,
+            "find a new path when a walk ends up elsewhere or an exit is blocked",
         )
 
     @RegisterPluginHook("after_load", priority=60)
@@ -867,6 +872,30 @@ class MapperPlugin(BasePlugin):
         """Remove the movement callback of an owner."""
         self.movement_callbacks.pop(owner_id, None)
 
+    @AddAPI(
+        "walk.step.register",
+        description="register the callback that adds commands before a walk step",
+    )
+    def _api_walk_step_register(
+        self, owner_id: str, callback: Callable[[dict[str, Any]], list[str]]
+    ) -> None:
+        """Register the pre-step callback.
+
+        @Yowner_id@w   = the plugin id
+        @Ycallback@w   = ``callback(step) -> list of commands``, step being an exit dict.
+                         The commands are sent before the step's move, for example to open
+                         a door. A callback that raises or returns bad data adds nothing.
+
+        Only walks call it; goto does not, and neither does the retry of a refused step.
+        The most recent registration is the active one.
+        """
+        self._register(self.step_callbacks, "step", owner_id, callback)
+
+    @AddAPI("walk.step.unregister", description="remove a pre-step callback")
+    def _api_walk_step_unregister(self, owner_id: str) -> None:
+        """Remove the pre-step callback of an owner."""
+        self.step_callbacks.pop(owner_id, None)
+
     @AddAPI("room.marker.register", description="register the callback that marks rooms on the map")
     def _api_room_marker_register(
         self, owner_id: str, callback: Callable[[dict[str, Any]], list[str]]
@@ -949,6 +978,7 @@ class MapperPlugin(BasePlugin):
             self.requirement_callbacks.pop(owner, None)
             self.movement_callbacks.pop(owner, None)
             self.marker_callbacks.pop(owner, None)
+            self.step_callbacks.pop(owner, None)
             self.terrain_color_maps.pop(owner, None)
 
     @RegisterToEvent(event_name="ev_libs.net.mud_muddisconnect")
@@ -1046,10 +1076,18 @@ class MapperPlugin(BasePlugin):
         *,
         portals: bool = True,
         recalls: bool = True,
+        blocked: frozenset[tuple[str, str]] = frozenset(),
     ) -> None:
-        """Search a frozen view of the graph in a worker thread."""
+        """Search a frozen view of the graph in a worker thread.
+
+        ``blocked`` holds ``(fromuid, dir)`` pairs the path must not use.
+        """
         view = self.graph.freeze()
-        allowed = self._prejudged()
+        prejudged = self._prejudged()
+
+        def allowed(exit_: Exit) -> bool:
+            return (exit_.fromuid, exit_.dir) not in blocked and prejudged(exit_)
+
         depth = int(self._setting("maxdepth"))
         work = partial(
             find_path,
@@ -1120,8 +1158,11 @@ class MapperPlugin(BasePlugin):
         }
 
     # moving
-    def _send_steps(self, steps: list[Exit]) -> list[str]:
-        """Turn steps into commands with the movement callback and send them to the MUD."""
+    def _send_steps(self, steps: list[Exit], before: list[str] | None = None) -> list[str]:
+        """Turn steps into commands with the movement callback and send them to the MUD.
+
+        ``before`` holds commands sent ahead of the moves; they are part of the result.
+        """
         default = [step.dir for step in steps]
         commands = default
         if callback := self._active(self.movement_callbacks):
@@ -1139,6 +1180,7 @@ class MapperPlugin(BasePlugin):
                     exc_info=True,
                 )
                 commands = default
+        commands = [*(before or []), *commands]
         for command in commands:
             SendDataDirectlyToMud(NetworkData(command, owner_id=f"{self.plugin_id}:walk"))()
         return commands
@@ -1147,9 +1189,32 @@ class MapperPlugin(BasePlugin):
         """Raise walk_failed."""
         self._raise("walk_failed", target=target, reason=reason, uid=self.current_room)
 
-    def _send_walk_step(self, step: Exit) -> None:
-        """Send one walk step and raise walk_step."""
-        commands = self._send_steps([step])
+    def _pre_step_commands(self, step: Exit) -> list[str]:
+        """Ask the pre-step callback for commands to send before a walk step's move."""
+        callback = self._active(self.step_callbacks)
+        if callback is None:
+            return []
+        try:
+            result = callback(step.to_dict())
+            if isinstance(result, list) and all(isinstance(c, str) for c in result):
+                return list(result)
+            raise TypeError("the step callback must return a list of str")
+        except Exception:
+            log_to(
+                [self.plugin_id],
+                logging.ERROR,
+                "step callback failed, sending the move alone",
+                exc_info=True,
+            )
+            return []
+
+    def _send_walk_step(self, step: Exit, before: list[str] | None = None) -> None:
+        """Send one walk step and raise walk_step.
+
+        ``before`` replaces the pre-step callback, as in the retry of a refused step.
+        """
+        extras = self._pre_step_commands(step) if before is None else before
+        commands = self._send_steps([step], extras)
         self._raise("walk_step", index=self.walk.index, step=step.to_dict(), commands=commands)
 
     def _handle_walk_update(self, update: WalkUpdate, uid: str) -> None:
@@ -1177,6 +1242,27 @@ class MapperPlugin(BasePlugin):
         self.walk.stop()
         self._fail(target, "unexpected room")
 
+    def _detour(self, step: Exit) -> None:
+        """A step's exit is blocked: search around it from the current room."""
+        self.walk.block(step)
+        target = self.walk.target
+        start = self.current_room
+        if start is None:
+            self.walk.stop()
+            self._fail(target, "current room unknown")
+        elif target is not None and self._setting("reroute") and self.walk.reroutes < MAX_REROUTES:
+            self._begin_walk(
+                target,
+                start,
+                "detour",
+                False,
+                portals=self.walk.portals,
+                recalls=self.walk.recalls,
+            )
+        else:
+            self.walk.stop()
+            self._fail(target, "blocked exit")
+
     def _begin_walk(
         self,
         target: str,
@@ -1198,6 +1284,7 @@ class MapperPlugin(BasePlugin):
             "walk",
             portals=portals,
             recalls=recalls,
+            blocked=frozenset(self.walk.blocked),
         )
 
     def _walk_found(
@@ -1219,7 +1306,10 @@ class MapperPlugin(BasePlugin):
         elif self.current_room != start:
             reason = "moved during search"
         elif result is None:
-            reason = "unexpected room" if mode == "reroute" else "no path"
+            reason = {
+                "reroute": "unexpected room",
+                "detour": "no route around blocked exit",
+            }.get(mode, "no path")
         if reason:
             if reason == "no path" and mode == "start":
                 self.walk.finish()
@@ -1230,7 +1320,7 @@ class MapperPlugin(BasePlugin):
                 self._tell([f"could not walk to {target}: {reason}"])
             return
         steps: list[Exit] = result.steps
-        if mode == "reroute":
+        if mode in ("reroute", "detour"):
             if not steps:
                 self.walk.finish()
                 self._raise("walk_done", target=target)
@@ -1259,6 +1349,7 @@ class MapperPlugin(BasePlugin):
         if start is None:
             self._fail(target, "current room unknown")
             return False
+        self.walk.unblock_all()
         self._begin_walk(target, start, "start", report, portals=portals, recalls=recalls)
         return True
 
@@ -1271,6 +1362,7 @@ class MapperPlugin(BasePlugin):
         if start is None:
             self._fail(target, "current room unknown")
             return False
+        self.walk.unblock_all()
         self._begin_walk(
             target,
             start,
@@ -1309,6 +1401,35 @@ class MapperPlugin(BasePlugin):
         """
         return self._restart_walk(False)
 
+    @AddAPI("walk.refusal.set", description="tell the walk its current step was refused")
+    def _api_walk_refusal_set(self, kind: str, command: str = "") -> bool:
+        """Report that the MUD refused the walk's current step.
+
+        @Ykind@w      = ``closed`` (a door that may open) or ``blocked`` (it will not)
+        @Ycommand@w   = for ``closed``, the command that opens the door, such as ``open n``
+
+        A ``closed`` refusal with a command sends the command and the step's move again,
+        once per step, raising walk_step again. Any other refusal, and a second ``closed``
+        on the same step, marks the exit blocked for this walk only, in memory and never in
+        the map, and searches for a path around it from the current room. That follows the
+        reroute setting and limit, and ends in walk_failed with the reason ``blocked exit``
+        or ``no route around blocked exit``.
+
+        This function returns True when it acted. It returns False, sending nothing, when no
+        step is waiting or ``kind`` is unknown.
+        """
+        step = self.walk.current_step()
+        if kind not in ("closed", "blocked"):
+            log_to([self.plugin_id], logging.WARNING, "unknown refusal kind %r", kind)
+            return False
+        if step is None:
+            return False
+        if kind == "closed" and isinstance(command, str) and command and self.walk.retry():
+            self._send_walk_step(step, [command])
+            return True
+        self._detour(step)
+        return True
+
     @AddAPI("walk.clear", description="stop the walk, keeping its target")
     def _api_walk_clear(self, reason: str = "stopped") -> bool:
         """Stop an active walk. walk.restart can resume it.
@@ -1323,11 +1444,12 @@ class MapperPlugin(BasePlugin):
 
     @AddAPI("walk.get", description="get the state of the walk")
     def _api_walk_get(self) -> dict[str, Any]:
-        """Get ``{state, target, steps, index, reroutes}``.
+        """Get ``{state, target, steps, index, reroutes, blocked}``.
 
-        The state is idle, searching, walking or stopped.
+        The state is idle, searching, walking or stopped. ``blocked`` lists the
+        ``(fromuid, dir)`` exits this walk avoids after a refused step.
         """
-        return self.walk.as_dict()
+        return {**self.walk.as_dict(), "blocked": sorted(self.walk.blocked)}
 
     # commands
     def _args(self) -> dict[str, Any]:

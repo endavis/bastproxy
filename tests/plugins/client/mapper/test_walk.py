@@ -92,3 +92,22 @@ def test_searching_keeps_the_path_options() -> None:
     assert (walk.portals, walk.recalls) == (True, True)
     walk.searching("C", "A", portals=False, recalls=False)
     assert (walk.portals, walk.recalls) == (False, False)
+
+
+def test_door_state_blocked_and_retry() -> None:
+    """A walk keeps blocked exits and one retry per step."""
+    walk = _started()
+    assert walk.retry() is True
+    assert walk.retry() is False
+    walk.arrived("B")  # the next step may retry again
+    assert walk.retry() is True
+    walk.block(STEPS[0])
+    assert walk.is_blocked("A", "n")
+    assert not walk.is_blocked("B", "n")
+    walk.reroute(STEPS, "A")  # a detour keeps the blocked set and frees the retry
+    assert walk.is_blocked("A", "n")
+    assert walk.retry() is True
+    walk.restart(STEPS, "A")
+    assert walk.retry() is True
+    walk.unblock_all()
+    assert walk.blocked == set()
