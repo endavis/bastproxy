@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import socket
 import ssl
 from pathlib import Path
 from typing import Any
@@ -325,21 +326,24 @@ async def test_schedule_restart_runs_in_a_queued_task(stub: Any) -> None:
 
 
 async def test_restarts_queued_together_start_the_listener_once(stub: Any) -> None:
-    starts: list[str] = []
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = int(probe.getsockname()[1])
+    starts: list[int] = []
     real_start = stub.server.start
 
     async def counting_start(*args: Any, **kwargs: Any) -> None:
-        starts.append(str(stub.settings["bindaddress"]))
+        starts.append(int(stub.settings["port"]))
         await real_start(*args, **kwargs)
 
     stub.server.start = counting_start
     for _ in range(6):
         stub._schedule_restart()
-    stub.settings["bindaddress"] = "127.0.0.2"
+    stub.settings["port"] = port
     await asyncio.sleep(0.2)
-    assert starts == ["127.0.0.2"]
+    assert starts == [port]
     assert stub.server.running
-    assert stub.server.address.startswith("127.0.0.2:")
+    assert stub.server.address.startswith(f"127.0.0.1:{port}")
 
 
 async def test_a_restart_scheduled_after_one_finished_still_restarts(stub: Any) -> None:
