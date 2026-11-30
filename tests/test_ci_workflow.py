@@ -427,6 +427,28 @@ class TestCodecovOptIn:
             assert any(p and p.get("id-token") == "write" for p in granted), name
 
 
+def _needs(job: dict[str, Any]) -> list[str]:
+    """Return a job's ``needs`` as a list (GitHub accepts a string or a list)."""
+    needs = job.get("needs", [])
+    return [needs] if isinstance(needs, str) else list(needs)
+
+
+class TestNeedsHelper:
+    def test_string_becomes_list(self) -> None:
+        assert _needs({"needs": "setup"}) == ["setup"]
+
+    def test_list_stays_list(self) -> None:
+        assert _needs({"needs": ["setup", "extra"]}) == ["setup", "extra"]
+
+    def test_absent_is_empty(self) -> None:
+        assert _needs({}) == []
+
+
+def _coverage_needs_unreported(jobs: dict[str, Any]) -> list[str]:
+    """Return coverage prerequisites that ci-complete does not also need."""
+    return [n for n in _needs(jobs["coverage"]) if n not in _needs(jobs["ci-complete"])]
+
+
 class TestCoverageJob:
     """Coverage runs in its own job, not in the test matrix (#1260)."""
 
@@ -450,7 +472,7 @@ class TestCoverageJob:
     def test_coverage_job_runs_on_newest_linux(self) -> None:
         job = self._jobs()["coverage"]
         assert job["runs-on"] == "ubuntu-latest"
-        assert job["needs"] == "setup"
+        assert "setup" in _needs(job)
         assert job["env"]["UV_PYTHON"] == "${{ needs.setup.outputs.newest }}"
         setup_py = next(s for s in job["steps"] if "setup-python" in str(s.get("uses")))
         assert setup_py["with"]["python-version"] == "${{ needs.setup.outputs.newest }}"
@@ -485,6 +507,23 @@ class TestCoverageJob:
         script = job["steps"][0]["run"]
         assert 'coverage_result="${{ needs.coverage.result }}"' in script
         assert '"$coverage_result" != "skipped"' in script
+
+    def test_every_coverage_need_is_a_ci_complete_need(self) -> None:
+        assert _coverage_needs_unreported(self._jobs()) == []
+
+    def test_extra_coverage_need_accepted_when_ci_complete_needs_it(self) -> None:
+        jobs = {
+            "coverage": {"needs": ["setup", "extra"]},
+            "ci-complete": {"needs": ["setup", "coverage", "extra"]},
+        }
+        assert _coverage_needs_unreported(jobs) == []
+
+    def test_coverage_need_missing_from_ci_complete_is_rejected(self) -> None:
+        jobs = {
+            "coverage": {"needs": ["setup", "extra"]},
+            "ci-complete": {"needs": ["setup", "coverage"]},
+        }
+        assert _coverage_needs_unreported(jobs) == ["extra"]
 
 
 class TestRunDiagnostics:
