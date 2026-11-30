@@ -104,6 +104,7 @@ def harness(tmp_path: Path) -> Iterator[Harness]:
     plugin._unload_token = 0
     plugin.movement_callbacks = {}
     plugin.step_callbacks = {}
+    plugin.preference_callbacks = {}
     plugin.marker_callbacks = {}
     plugin.terrain_color_maps = {}
     plugin.mismatches = {}

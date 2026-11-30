@@ -133,6 +133,7 @@ class MapperPlugin(BasePlugin):
         self.movement_callbacks: dict[str, Callable[[list[dict[str, Any]]], list[str]]] = {}
         self.marker_callbacks: dict[str, Callable[[dict[str, Any]], list[str]]] = {}
         self.step_callbacks: dict[str, Callable[[dict[str, Any]], list[str]]] = {}
+        self.preference_callbacks: dict[str, Callable[[dict[str, Any]], bool]] = {}
         self.terrain_color_maps: dict[str, dict[str, str]] = {}
         self.last_find: list[str] = []
         self.last_find_next = 0
@@ -896,6 +897,31 @@ class MapperPlugin(BasePlugin):
         """Remove the pre-step callback of an owner."""
         self.step_callbacks.pop(owner_id, None)
 
+    @AddAPI(
+        "exit.preference.register",
+        description="register the callback that marks the exits a path search prefers on a tie",
+    )
+    def _api_exit_preference_register(
+        self, owner_id: str, callback: Callable[[dict[str, Any]], bool]
+    ) -> None:
+        """Register the exit preference callback.
+
+        @Yowner_id@w   = the plugin id
+        @Ycallback@w   = ``callback(exit) -> bool``, exit being an exit dict. True marks the
+                         exit as preferred. A callback that raises counts as not preferred.
+
+        On an equal cost and step count, a preferred exit beats an exit from the same room
+        to the same room that is not. A lower cost still wins. Only exits that share a
+        destination with another exit from their room are asked. The most recent
+        registration is the active one.
+        """
+        self._register(self.preference_callbacks, "preference", owner_id, callback)
+
+    @AddAPI("exit.preference.unregister", description="remove an exit preference callback")
+    def _api_exit_preference_unregister(self, owner_id: str) -> None:
+        """Remove the exit preference callback of an owner."""
+        self.preference_callbacks.pop(owner_id, None)
+
     @AddAPI("room.marker.register", description="register the callback that marks rooms on the map")
     def _api_room_marker_register(
         self, owner_id: str, callback: Callable[[dict[str, Any]], list[str]]
@@ -979,6 +1005,7 @@ class MapperPlugin(BasePlugin):
             self.movement_callbacks.pop(owner, None)
             self.marker_callbacks.pop(owner, None)
             self.step_callbacks.pop(owner, None)
+            self.preference_callbacks.pop(owner, None)
             self.terrain_color_maps.pop(owner, None)
 
     @RegisterToEvent(event_name="ev_libs.net.mud_muddisconnect")
@@ -1034,6 +1061,31 @@ class MapperPlugin(BasePlugin):
             return verdicts.get(requirement_key(exit_.requirement), False)
 
         return allowed
+
+    def _preferred(self, view: MapGraph) -> Callable[[Exit], bool] | None:
+        """Ask the preference callback about the parallel exits, here on the loop.
+
+        The lookup returned only reads the answers, so a worker thread can use it.
+        """
+        callback = self._active(self.preference_callbacks)
+        if callback is None:
+            return None
+        keys: set[tuple[str, str]] = set()
+        for exit_ in view.parallel_exits():
+            try:
+                if callback(exit_.to_dict()):
+                    keys.add((exit_.fromuid, exit_.dir))
+            except Exception:
+                log_to(
+                    [self.plugin_id],
+                    logging.ERROR,
+                    "preference callback failed for %s %s, the exit is not preferred",
+                    exit_.fromuid,
+                    exit_.dir,
+                    exc_info=True,
+                )
+        preferred_keys = frozenset(keys)
+        return lambda exit_: (exit_.fromuid, exit_.dir) in preferred_keys
 
     def _in_thread(
         self,
@@ -1098,6 +1150,7 @@ class MapperPlugin(BasePlugin):
             allowed=allowed,
             portals=portals,
             recalls=recalls,
+            preferred=self._preferred(view),
         )
         self._in_thread(work, done, name)
 
@@ -1123,6 +1176,7 @@ class MapperPlugin(BasePlugin):
             allowed=self._allowed(),
             portals=portals,
             recalls=recalls,
+            preferred=self._preferred(self.graph),
         )
 
     @AddAPI("path.get", description="find the cheapest path between two rooms")

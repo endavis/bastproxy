@@ -246,3 +246,93 @@ def test_speedwalk_single_and_empty() -> None:
     assert speedwalk(["n"], "|") == "n"
     assert speedwalk([], "|") == ""
     assert speedwalk([Exit("A", "n", "B"), Exit("B", "n", "C")], "|") == "2n"
+
+
+# ---- exit preference on an equal cost (#896) ----
+
+
+def _is_open(exit_: Exit) -> bool:
+    return exit_.dir.startswith("open")
+
+
+def _tie_graph(cexit_first: bool, plain_cost: int = 1, cexit_cost: int = 1) -> MapGraph:
+    """G reaches W by a plain ``w`` and a cexit ``open w;w``; W -n-> X."""
+    graph = MapGraph()
+    for uid in "GWX":
+        graph.set_room(uid)
+    exits = [Exit("G", "w", "W", plain_cost), Exit("G", "open w;w", "W", cexit_cost)]
+    if cexit_first:
+        exits.reverse()
+    for exit_ in (*exits, Exit("W", "n", "X")):
+        graph.set_exit(exit_)
+    return graph
+
+
+def _tie_dirs(graph: MapGraph, preferred: Callable[[Exit], bool] | None) -> list[str]:
+    result = find_path(graph, "G", "X", max_depth=300, allowed=_allow, preferred=preferred)
+    assert result is not None
+    return [s.dir for s in result.steps]
+
+
+def test_preferred_exit_wins_whatever_the_storage_order() -> None:
+    """On an equal cost the preferred exit is taken, plain stored first or last."""
+    for cexit_first in (True, False):
+        graph = _tie_graph(cexit_first)
+        assert _tie_dirs(graph, _is_open) == ["open w;w", "n"]
+
+
+def test_no_preference_keeps_the_first_stored_exit() -> None:
+    """With no callback the first stored exit wins, as before."""
+    assert _tie_dirs(_tie_graph(cexit_first=False), None) == ["w", "n"]
+    assert _tie_dirs(_tie_graph(cexit_first=True), None) == ["open w;w", "n"]
+
+
+def test_cheaper_plain_beats_costlier_preferred() -> None:
+    """A lower cost still wins over a preferred exit."""
+    for cexit_first in (True, False):
+        graph = _tie_graph(cexit_first, plain_cost=1, cexit_cost=2)
+        assert _tie_dirs(graph, _is_open) == ["w", "n"]
+
+
+def test_preference_does_not_beat_fewer_steps() -> None:
+    """A preferred last exit of a longer path does not beat the shorter path."""
+    graph = MapGraph()
+    for uid in "SMT":
+        graph.set_room(uid)
+    graph.set_exit(Exit("S", "short", "T", 2))
+    graph.set_exit(Exit("S", "a", "M"))
+    graph.set_exit(Exit("M", "open b", "T"))
+    result = find_path(graph, "S", "T", max_depth=300, allowed=_allow, preferred=_is_open)
+    assert result is not None
+    assert [s.dir for s in result.steps] == ["short"]
+
+
+def test_parallel_index_follows_the_exits() -> None:
+    """The index lists exits that share a known destination, and tracks every change."""
+    graph = _tie_graph(cexit_first=False)
+    assert {e.dir for e in graph.parallel_exits()} == {"w", "open w;w"}
+    graph.set_exit(Exit("G", "open w;w", "X"))  # re-pointed
+    assert graph.parallel_exits() == []
+    graph.set_exit(Exit("G", "open w;w", "W"))
+    graph.remove_exit("G", "w")
+    assert graph.parallel_exits() == []
+    graph.set_exit(Exit("G", "w", "W"))
+    graph.remove_room("W")
+    assert graph.parallel_exits() == []
+    graph.set_exit(Exit("G", "a", "-1"))
+    graph.set_exit(Exit("G", "b", "-1"))
+    assert graph.parallel_exits() == []  # unexplored exits are not parallel
+    graph.set_exit(Exit("*", "p1", "G"))
+    graph.set_exit(Exit("*", "p2", "G"))
+    assert {e.dir for e in graph.parallel_exits()} == {"p1", "p2"}
+    graph.remove_room("G")
+    assert graph.parallel_exits() == []
+
+
+def test_frozen_view_keeps_its_parallel_index() -> None:
+    """A write after freeze does not change the view's index."""
+    graph = _tie_graph(cexit_first=False)
+    view = graph.freeze()
+    graph.remove_exit("G", "w")
+    assert graph.parallel_exits() == []
+    assert {e.dir for e in view.parallel_exits()} == {"w", "open w;w"}

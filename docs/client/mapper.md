@@ -92,7 +92,7 @@ To open the map with the current room selected, take the `url` of `area` and add
 
 ## Paths
 
-The path is the cheapest by exit cost. Exits from anywhere (portals and recall) are used when the room allows them, and the game plugin decides which exits the character may take. A portal is an exit from the virtual room `*` and a recall an exit from `**`; a room's own custom exit, such as `enter portal`, is neither. `walkto` and `next` use them unless `-n` is given, and `goto`, `where`, `speedwalk` and the step counts of `find` always use them. A reroute and `resume` search the way the walk started, with or without them. The `maxdepth` setting limits the number of steps: a room whose cheapest route is longer than the limit is reported as unreachable, even if a costlier but shorter route exists.
+The path is the cheapest by exit cost. Exits from anywhere (portals and recall) are used when the room allows them, and the game plugin decides which exits the character may take. A portal is an exit from the virtual room `*` and a recall an exit from `**`; a room's own custom exit, such as `enter portal`, is neither. `walkto` and `next` use them unless `-n` is given, and `goto`, `where`, `speedwalk` and the step counts of `find` always use them. A reroute and `resume` search the way the walk started, with or without them. The `maxdepth` setting limits the number of steps: a room whose cheapest route is longer than the limit is reported as unreachable, even if a costlier but shorter route exists. When two exits from a room lead to the same room at the same cost, the game plugin may mark one as preferred, such as a custom exit that opens a door, and that one is taken.
 
 ## Settings
 
