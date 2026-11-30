@@ -104,36 +104,51 @@ def test_client_bucket(address: str, expected: str) -> None:
     assert client_bucket(address) == expected
 
 
-def test_the_slowdown_grows_past_the_threshold_up_to_the_cap_and_never_locks() -> None:
+def trip(limiter: LoginLimiter, count: int = 10) -> None:
+    for number in range(count):
+        limiter.fail(f"addr-{number}")
+
+
+def test_below_the_threshold_every_check_is_allowed() -> None:
     limiter, _ = make()
     limiter.threshold = 10
-    limiter.step = 0.5
-    limiter.max_delay = 2.0
-    delays = []
-    for number in range(16):
-        assert limiter.fail(f"addr-{number}") is False
-        delays.append(limiter.slowdown())
-    assert delays[:9] == [0.0] * 9
-    assert delays[9:] == [0.5, 1.0, 1.5, 2.0, 2.0, 2.0, 2.0]
-    assert not limiter.locked("never-seen")
+    trip(limiter, 9)
+    assert not limiter.throttling()
+    assert all(limiter.allow_check() for _ in range(100))
+    assert limiter.throttle_started() is False
 
 
-def test_the_slowdown_ends_with_the_window() -> None:
+def test_past_the_threshold_checks_need_tokens_that_refill() -> None:
     limiter, clock = make()
     limiter.threshold = 10
-    for number in range(12):
-        limiter.fail(f"addr-{number}")
-    assert limiter.slowdown() > 0
+    trip(limiter)
+    assert limiter.throttling()
+    assert [limiter.allow_check() for _ in range(5)] == [True, True, True, False, False]
+    assert limiter.throttle_started() is True
+    assert limiter.throttle_started() is False
+    clock.now = 9.9
+    assert limiter.allow_check() is False
+    clock.now = 10.0
+    assert limiter.allow_check() is True
+    assert limiter.allow_check() is False
+
+
+def test_the_throttle_ends_with_the_window() -> None:
+    limiter, clock = make()
+    limiter.threshold = 10
+    trip(limiter)
+    assert [limiter.allow_check() for _ in range(4)] == [True, True, True, False]
     clock.now = 15 * 60
-    assert limiter.slowdown() == 0.0
+    assert not limiter.throttling()
+    assert all(limiter.allow_check() for _ in range(10))
 
 
-def test_the_slowdown_history_is_bounded() -> None:
+def test_the_failure_history_is_bounded() -> None:
     limiter, _ = make()
     for number in range(5000):
         limiter.fail(f"addr-{number}")
-    assert len(limiter._global) <= 50 + 60 + 2
-    assert limiter.slowdown() == 30.0
+    assert len(limiter._global) <= 50
+    assert limiter.throttling()
 
 
 def test_a_form_token_verifies_only_its_own_pair() -> None:

@@ -28,11 +28,11 @@ MAX_FAILURES = 5
 FAILURE_WINDOW = 15 * 60
 LOCKOUT_SECONDS = 15 * 60
 MAX_ADDRESSES = 1000
-# past this many failures across all clients within the window, each failed attempt is delayed
-# SLOWDOWN_STEP seconds more per extra failure, up to SLOWDOWN_MAX seconds
-SLOWDOWN_THRESHOLD = 50
-SLOWDOWN_STEP = 0.5
-SLOWDOWN_MAX = 30.0
+# past this many failures across all clients within the window, password checks are throttled
+# globally: a token bucket of CHECK_BURST checks that refills one per CHECK_INTERVAL seconds
+THROTTLE_THRESHOLD = 50
+CHECK_BURST = 3
+CHECK_INTERVAL = 10.0
 MAX_NEXT = 512
 
 _NEXT_RE = re.compile(r"^[\x20-\x7e]+$")
@@ -56,14 +56,14 @@ def client_bucket(address: str) -> str:
 
 
 class LoginLimiter:
-    """Failure counting: too many failures in a window lock a client out, and slow every client.
+    """Failure counting: too many failures lock a client out and, overall, throttle checks.
 
     Per key (see ``client_bucket``), ``max_failures`` failures in ``window`` lock it out for
-    ``lockout`` seconds; this is the only hard refusal. Across all keys, failures past
-    ``threshold`` within ``window`` make ``slowdown`` grow by ``step`` seconds per extra
-    failure, up to ``max_delay``; it never refuses anything and ends with the window. Lockouts
-    expire by themselves. At most ``cap`` keys with failures are kept, oldest dropped first; a
-    key that is locked out is never dropped.
+    ``lockout`` seconds. Across all keys, ``threshold`` failures within ``window`` start a
+    throttle: ``allow_check`` then hands out at most ``burst`` password checks at once and
+    one more per ``interval`` seconds, and refuses the rest. The throttle ends when the
+    failures leave the window. Lockouts expire by themselves. At most ``cap`` keys with
+    failures are kept, oldest dropped first; a key that is locked out is never dropped.
     """
 
     def __init__(
@@ -73,9 +73,9 @@ class LoginLimiter:
         window: float = FAILURE_WINDOW,
         lockout: float = LOCKOUT_SECONDS,
         cap: int = MAX_ADDRESSES,
-        threshold: int = SLOWDOWN_THRESHOLD,
-        step: float = SLOWDOWN_STEP,
-        max_delay: float = SLOWDOWN_MAX,
+        threshold: int = THROTTLE_THRESHOLD,
+        burst: int = CHECK_BURST,
+        interval: float = CHECK_INTERVAL,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.max_failures = max_failures
@@ -83,13 +83,17 @@ class LoginLimiter:
         self.lockout = lockout
         self.cap = cap
         self.threshold = threshold
-        self.step = step
-        self.max_delay = max_delay
+        self.burst = burst
+        self.interval = interval
         self._clock = clock
         self._failures: OrderedDict[str, deque[float]] = OrderedDict()
         self._locked: dict[str, float] = {}
         # old entries drop with the window; the bound keeps a flood from growing it
-        self._global: deque[float] = deque(maxlen=threshold + int(max_delay / step) + 2)
+        self._global: deque[float] = deque(maxlen=max(threshold, 1))
+        self._tokens = float(burst)
+        self._refilled = 0.0
+        self._throttling = False
+        self._started = False
 
     def _prune(self, address: str) -> None:
         now = self._clock()
@@ -103,15 +107,38 @@ class LoginLimiter:
             if not failures:
                 del self._failures[address]
 
-    def slowdown(self) -> float:
-        """Extra seconds to delay a failed attempt now; 0 while few clients are failing."""
+    def throttling(self) -> bool:
+        """True while failures across all clients are at or past the threshold."""
         now = self._clock()
         while self._global and self._global[0] <= now - self.window:
             self._global.popleft()
-        over = len(self._global) - self.threshold
-        if over < 0:
-            return 0.0
-        return min(self.max_delay, self.step * (over + 1))
+        return len(self._global) >= self.threshold
+
+    def allow_check(self) -> bool:
+        """Take a password check; False means refuse the attempt without checking it.
+
+        Always True below the threshold. Past it, a check needs a token from the bucket.
+        """
+        if not self.throttling():
+            self._throttling = False
+            return True
+        now = self._clock()
+        if not self._throttling:
+            self._throttling = True
+            self._started = True
+            self._tokens = float(self.burst)
+            self._refilled = now
+        self._tokens = min(float(self.burst), self._tokens + (now - self._refilled) / self.interval)
+        self._refilled = now
+        if self._tokens >= 1.0:
+            self._tokens -= 1.0
+            return True
+        return False
+
+    def throttle_started(self) -> bool:
+        """True once after a throttle begins, so the caller can log it."""
+        started, self._started = self._started, False
+        return started
 
     def locked(self, address: str) -> bool:
         """True while the address is locked out."""
@@ -124,7 +151,7 @@ class LoginLimiter:
         if address in self._locked:
             return False
         now = self._clock()
-        self.slowdown()
+        self.throttling()
         self._global.append(now)
         started = False
         failures = self._failures.setdefault(address, deque())

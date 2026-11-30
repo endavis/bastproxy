@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from bastproxy.plugins.core.web.libs import _server
 from bastproxy.plugins.core.web.libs._auth import LoginLimiter
 from bastproxy.plugins.core.web.libs._http import CSP, Request
 from bastproxy.plugins.core.web.libs._server import WebApp, WebServer
@@ -235,73 +236,138 @@ async def test_an_ipv6_64_shares_one_bucket() -> None:
     assert (await login.post(FULL, client="2001:db8:1:3::1", tls=True)).status == 303
 
 
-async def test_failures_across_many_addresses_are_delayed_more_and_more_up_to_a_cap() -> None:
-    login = Login()
-    limiter = login.app.limiter
-    limiter.threshold = 3
-    limiter.step = 2.0
-    limiter.max_delay = 5.0
-    for number in range(7):
-        await login.post("bad", client=f"203.0.113.{number}", tls=True)
-    # the base delay each time; from the third failure 2, 4, then the 5 second cap
-    assert login.delays == [1.0, 1.0, 1.0, 2.0, 1.0, 4.0, 1.0, 5.0, 1.0, 5.0, 1.0, 5.0]
+class CheckSpy:
+    """Counts the calls that reach check_password."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.calls = 0
+        real = _server.check_password
+
+        def spy(*args: Any, **kwargs: Any) -> Any:
+            self.calls += 1
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(_server, "check_password", spy)
 
 
-async def test_a_correct_password_is_not_delayed_or_refused_during_the_slowdown() -> None:
-    login = Login()
+def peer(number: int) -> str:
+    return f"10.0.{number // 250}.{number % 250 + 1}"
+
+
+async def throttled(login: Login) -> None:
+    """Make failures from distinct clients until the global throttle is on."""
     login.app.limiter.threshold = 3
-    for number in range(8):
-        await login.post("bad", client=f"203.0.113.{number}", tls=True)
-    login.delays.clear()
-    response = await login.post(FULL, client="198.51.100.1", tls=True)
-    assert response.status == 303
-    assert login.delays == []
+    for number in range(3):
+        await login.post("bad", client=peer(number), tls=True)
+    assert login.app.limiter.throttling()
 
 
-async def test_the_slowdown_expires() -> None:
+async def test_below_the_threshold_nothing_is_throttled(monkeypatch: pytest.MonkeyPatch) -> None:
+    spy = CheckSpy(monkeypatch)
     login = Login()
-    login.app.limiter.threshold = 3
-    for number in range(8):
-        await login.post("bad", client=f"203.0.113.{number}", tls=True)
+    for number in range(20):
+        assert (await login.post("bad", client=peer(number), tls=True)).status == 401
+    assert (await login.post(FULL, client=peer(99), tls=True)).status == 303
+    assert spy.calls == 21
+
+
+async def test_attempts_beyond_the_bucket_get_429_and_are_not_checked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    login = Login()
+    await throttled(login)
+    spy = CheckSpy(monkeypatch)
+    results = await asyncio.gather(
+        *(login.post("bad", client=peer(100 + n), tls=True) for n in range(10))
+    )
+    statuses = sorted(int(r.status) for r in results)
+    assert statuses == [401] * 3 + [429] * 7
+    assert spy.calls == 3
+
+
+async def test_a_refused_attempt_counts_no_failure_and_waits_for_nothing() -> None:
+    login = Login()
+    await throttled(login)
+    for _ in range(3):
+        await login.post("bad", client=peer(50), tls=True)
+    failures = len(login.app.limiter._failures.get(peer(50), ()))
+    delays = len(login.delays)
+    for _ in range(10):
+        assert (await login.post("bad", client=peer(50), tls=True)).status == 429
+    assert len(login.app.limiter._failures.get(peer(50), ())) == failures
+    assert len(login.delays) == delays
+
+
+async def test_a_correct_password_with_a_token_logs_in_and_without_one_gets_429() -> None:
+    login = Login()
+    await throttled(login)
+    assert (await login.post(FULL, client=peer(60), tls=True)).status == 303
+    for number in range(2):
+        await login.post("bad", client=peer(61 + number), tls=True)
+    refused = await login.post(FULL, client=peer(70), tls=True)
+    assert refused.status == 429
+    assert FULL.encode() not in refused.body
+
+
+async def test_tokens_refill_with_time() -> None:
+    login = Login()
+    await throttled(login)
+    for number in range(3):
+        await login.post("bad", client=peer(80 + number), tls=True)
+    assert (await login.post(FULL, client=peer(90), tls=True)).status == 429
+    login.clock.now += 10.0
+    assert (await login.post(FULL, client=peer(90), tls=True)).status == 303
+
+
+async def test_the_throttle_expires_with_the_window() -> None:
+    login = Login()
+    await throttled(login)
+    for number in range(3):
+        await login.post("bad", client=peer(80 + number), tls=True)
     login.clock.now = 15 * 60
-    login.delays.clear()
-    await login.post("bad", client="203.0.113.99", tls=True)
-    assert login.delays == [1.0]
+    # below the threshold again: failures are checked and a correct password logs in
+    for number in range(2):
+        assert (await login.post("bad", client=peer(120 + number), tls=True)).status == 401
+    assert (await login.post(FULL, client=peer(130), tls=True)).status == 303
 
 
-async def test_a_locked_client_is_still_refused_during_the_slowdown() -> None:
+async def test_the_per_client_lockout_still_applies_and_skips_the_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     login = Login()
-    login.app.limiter.threshold = 3
     for _ in range(5):
-        await login.post("bad", client="203.0.113.7", tls=True)
-    assert (await login.post(FULL, client="203.0.113.7", tls=True)).status == 401
+        await login.post("bad", client=peer(7), tls=True)
+    spy = CheckSpy(monkeypatch)
+    locked = await login.post(FULL, client=peer(7), tls=True)
+    assert locked.status == 401
+    assert spy.calls == 0
+    assert (await login.post(FULL, client=peer(8), tls=True)).status == 303
 
 
-async def test_concurrent_delayed_responses_are_bounded() -> None:
+async def test_a_flood_never_reaches_check_password_more_than_the_bucket_allows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     login = Login()
-    login.app.limiter.threshold = 0
-    login.app._max_slow_pending = 3
-    gate = asyncio.Event()
+    await throttled(login)
+    spy = CheckSpy(monkeypatch)
+    results = await asyncio.gather(
+        *(login.post("bad", client=peer(200 + n), tls=True) for n in range(300))
+    )
+    assert spy.calls == 3
+    assert sum(1 for r in results if r.status == 429) == 297
 
-    async def slow_sleep(seconds: float) -> None:
-        if seconds > 1.0:
-            await gate.wait()
 
-    login.app._sleep = slow_sleep
-    tasks = [
-        asyncio.ensure_future(login.post("bad", client=f"203.0.113.{n}", tls=True))
-        for n in range(10)
-    ]
-    for _ in range(5):
-        await asyncio.sleep(0)
-    assert login.app._slow_pending == 3
-    done = [task for task in tasks if task.done()]
-    assert len(done) == 7
-    assert {task.result().status for task in done} == {401}
-    gate.set()
-    results = await asyncio.gather(*tasks)
-    assert {r.status for r in results} == {401}
-    assert login.app._slow_pending == 0
+async def test_the_start_of_the_throttle_is_logged_once_without_address_or_password(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    login = Login()
+    await throttled(login)
+    for number in range(6):
+        await login.post("bad", client=peer(140 + number), tls=True)
+    lines = [r.getMessage() for r in caplog.records if "throttled" in r.getMessage()]
+    assert lines == ["web login password checks are throttled after repeated failures"]
+    assert "bad" not in lines[0]
 
 
 # ---- CSRF ----

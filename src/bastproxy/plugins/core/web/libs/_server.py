@@ -80,7 +80,6 @@ LOGIN_PATH = "/login"
 LOGIN_COOKIE = "bplogin"
 LOGIN_COOKIE_SECONDS = 600
 LOGIN_FAIL_DELAY = 1.0
-MAX_SLOW_PENDING = 100
 SESSION_COOKIE = "bpsession"
 TABLE_SCRIPT_PATH = "/static/table.js"
 SOCKET_PATH = "/ws"
@@ -121,7 +120,6 @@ class WebApp:
         forms: FormTokens | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         fail_delay: float = LOGIN_FAIL_DELAY,
-        max_slow_pending: int = MAX_SLOW_PENDING,
     ) -> None:
         self.pages = pages
         self.routes = routes if routes is not None else RouteTable()
@@ -140,8 +138,6 @@ class WebApp:
         self.forms = forms if forms is not None else FormTokens()
         self._sleep = sleep
         self._fail_delay = fail_delay
-        self._max_slow_pending = max_slow_pending
-        self._slow_pending = 0
 
     def check_upgrade(self, request: Request) -> Response | None:
         """Check a socket upgrade request; None means it may go on, else the refusal.
@@ -321,38 +317,35 @@ class WebApp:
             return message_response(HTTPStatus.FORBIDDEN, text)
         logger = get_logger(LOGGER_NAME)
         address = client_bucket(request.client)
-        locked = self.limiter.locked(address)
+        # the only path to check_password: this client is not locked out, and the global
+        # throttle (once active) gave this attempt a token
+        if self.limiter.locked(address):
+            return await self._failed(next_path)
+        allowed = self.limiter.allow_check()
+        if self.limiter.throttle_started():
+            logger.warning("web login password checks are throttled after repeated failures")
+        if not allowed:
+            return message_response(
+                HTTPStatus.TOO_MANY_REQUESTS,
+                f"Too many failed logins. Try again later, or run {self._login_command()} "
+                "in your MUD client and open the link.",
+            )
         matched = check_password(request.form.get("password", ""), full, view)
-        if locked or matched is None:
-            before = self.limiter.slowdown()
-            if not locked and self.limiter.fail(address):
+        if matched is None:
+            if self.limiter.fail(address):
                 logger.warning(
                     "web login locked out %s for %d seconds", address, int(self.limiter.lockout)
                 )
-            elif not locked:
+            else:
                 logger.info("web login failed from %s", address)
-            extra = self.limiter.slowdown()
-            if before == 0 and extra > 0:
-                logger.warning("web login failures are slowing every failed attempt")
-            await self._sleep(self._fail_delay)
-            await self._slow(extra)
-            return self._login_page(HTTPStatus.UNAUTHORIZED, next_path, "Login failed.")
+            return await self._failed(next_path)
         self.limiter.succeed(address)
         return self._start_session(matched, next_path, [self._login_cookie("", 0)])
 
-    async def _slow(self, seconds: float) -> None:
-        """Delay a failed login by the global slowdown, never holding too many at once.
-
-        Past ``max_slow_pending`` delayed responses the extra delay is skipped, so the
-        slowdown cannot be used to pile up open connections.
-        """
-        if seconds <= 0 or self._slow_pending >= self._max_slow_pending:
-            return
-        self._slow_pending += 1
-        try:
-            await self._sleep(seconds)
-        finally:
-            self._slow_pending -= 1
+    async def _failed(self, next_path: str) -> Response:
+        """The one answer to every failed login: the same page after the same delay."""
+        await self._sleep(self._fail_delay)
+        return self._login_page(HTTPStatus.UNAUTHORIZED, next_path, "Login failed.")
 
     async def _call_handler(self, route: Route, request: Request) -> Response:
         """Run a plugin handler (sync or async) under the timeout and build the response."""
