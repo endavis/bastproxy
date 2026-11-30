@@ -198,3 +198,15 @@ def test_the_stylesheet_has_the_long_name_classes_and_headers_have_no_style_attr
     assert "th .long,th .short{display:block}" in page
     assert "th .short{font-size:.8em;color:#888;font-family:monospace}" in page
     assert "style=" not in table
+
+
+def test_render_login_escapes_every_value_and_has_no_script() -> None:
+    from bastproxy.plugins.core.web.libs._render import render_login
+
+    page = render_login("tok'\"<", "/a'><script>x</script>", "bad <b>")
+    assert "<script" not in page
+    assert "<b>" not in page
+    assert "tok&#x27;&quot;&lt;" in page
+    assert "action='/login'" in page
+    assert "method='post'" in page
+    assert "autocomplete='current-password'" in page

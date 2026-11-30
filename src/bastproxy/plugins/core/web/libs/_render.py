@@ -46,6 +46,23 @@ def render_page(title: str, lines: list[str] | str, to_html: Callable[[str], str
 DATA_INDEX_PATH = "/data/"
 
 
+def render_login(form_token: str, next_path: str, message: str = "") -> str:
+    """Build the password login form (no script); every value is escaped."""
+    note = f"<p>{html.escape(message)}</p>" if message else ""
+    return (
+        "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+        f"<title>bastproxy login</title><style>{_STYLE}</style></head>"
+        f"<body><h1>bastproxy login</h1>{note}"
+        "<form method='post' action='/login'>"
+        "<label>Password <input type='password' name='password' "
+        "autocomplete='current-password' autofocus></label> "
+        f"<input type='hidden' name='csrf' value='{html.escape(form_token, quote=True)}'>"
+        f"<input type='hidden' name='next' value='{html.escape(next_path, quote=True)}'>"
+        "<button type='submit'>Log in</button></form></body></html>"
+    )
+
+
 def render_index(routes_by_owner: Mapping[str, Sequence[Any]]) -> str:
     """Build the index of listed routes by owner; each has ``path``, ``title`` and ``listed``."""
     parts = []

@@ -67,6 +67,7 @@ Tokens in the URL give a link that works in any browser and expires, without sen
 - A handler that does slow work must use `asyncio.to_thread` on a snapshot; API calls are not thread-safe, so colour conversion and page rendering stay on the loop.
 - Parts 2 and 3 add to this plugin without changing the part 1 behaviour: the dispatch order is method check, `/p/<token>`, then (later) static, login, `/`, routes, and 404.
 - [ADR-0025](0025-the-web-plugin-serves-pages-and-a-client-websocket-from-one-listener-with-shared-sessions-and-data-providers.md) amends this: data providers sit alongside routes in the same table (issue #840), and the listener later also accepts WebSocket upgrades. Successful files under `/webclient/` (issue #846) carry the ADR-0022 policy plus `connect-src 'self'` and `font-src 'self'`.
+- [ADR-0026](0026-the-web-plugin-accepts-the-proxy-password-on-a-post-login-form-over-tls-or-loopback.md) amends the "The proxy password over HTTP" and "POST handlers" rejections for one route: `POST /login` accepts the proxy password over TLS or loopback (issue #909).
 
 ## Related Issues
 
@@ -74,6 +75,7 @@ Tokens in the URL give a link that works in any browser and expires, without sen
 - Issue #766: core mapper pages (SVG area map, room lookup); #871 renamed them `area` -> `areamap` and `room` -> `roominfo`; #877 restored the names
 - Issue #840: data providers sit alongside routes in the same table (ADR-0025)
 - Issue #877: providers are keyed under `/data/`, a reserved first segment, so they never share a path with a route (ADR-0025)
+- Issue #909: `POST /login` accepts the proxy password over TLS or loopback (ADR-0026)
 - Issue #842: `/ws` is answered on the same listener, with the same sessions (ADR-0025)
 - Issue #861: `bindaddress` takes a comma-separated list, such as `0.0.0.0,::`; the loopback rule applies to every entry, so plain http needs all of them loopback
 - endavis/bastproxy-aardwolf#127: Aardwolf mapper pages

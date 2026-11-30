@@ -25,6 +25,7 @@ from bastproxy.libs.validators import int_range
 from bastproxy.plugins._baseplugin import BasePlugin, RegisterPluginHook
 from bastproxy.plugins.core.commands import AddCommand, AddParser, CommandResult
 from bastproxy.plugins.core.events import RegisterToEvent
+from bastproxy.plugins.core.web.libs._auth import FormTokens, LoginLimiter
 from bastproxy.plugins.core.web.libs._call import Calls
 from bastproxy.plugins.core.web.libs._proxyclient import SocketClients
 from bastproxy.plugins.core.web.libs._render import render_page
@@ -70,6 +71,8 @@ class WebPlugin(BasePlugin):
         self.provider_listeners = ProviderListeners()
         self.logins = LoginTokens()
         self.sessions = SessionStore()
+        self.login_limiter = LoginLimiter()
+        self.login_forms = FormTokens()
         self.server = WebServer()
         # a lazy lookup: self.routes is replaced when the plugin reloads
         self.subscriptions = Subscriptions(
@@ -85,7 +88,14 @@ class WebPlugin(BasePlugin):
         self._generation = 0
         self._restart_sequence = 0
         self._lock = asyncio.Lock()
-        self.attributes_to_save_on_reload = ["pages", "routes", "sessions", "logins"]
+        self.attributes_to_save_on_reload = [
+            "pages",
+            "routes",
+            "sessions",
+            "logins",
+            "login_limiter",
+            "login_forms",
+        ]
 
     @RegisterPluginHook("after_load")
     def _phook_initialize(self) -> None:
@@ -223,7 +233,20 @@ class WebPlugin(BasePlugin):
             client_dir=self._client_dir,
             allowed_origins=lambda: [self._base_url()],
             proxy_version=__version__,
+            passwords=self._login_passwords,
+            password_command=lambda: self.api("plugins.core.commands:command.format")(
+                "plugins.core.proxy", "proxypw"
+            ),
+            limiter=self.login_limiter,
+            forms=self.login_forms,
         )
+
+    def _login_passwords(self) -> tuple[str, str]:
+        """The proxy and view passwords, read through the proxy plugin's API."""
+        proxy = "plugins.core.proxy"
+        full = self.api(f"{proxy}:ssc.proxypw.get")(quiet=True)
+        view = self.api(f"{proxy}:ssc.proxypwview.get")(quiet=True)
+        return str(full), str(view)
 
     def _client_dir(self) -> Path | None:
         """The web client directory, or None when the setting is empty."""

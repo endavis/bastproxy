@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from bastproxy.plugins.core.web.libs._auth import FormTokens, LoginLimiter
 from bastproxy.plugins.core.web.libs._call import Calls
 from bastproxy.plugins.core.web.libs._server import WebServer
 from bastproxy.plugins.core.web.libs._store import (
@@ -32,6 +33,7 @@ HELPERS = (
     "_restart",
     "_schedule_restart",
     "_build_app",
+    "_login_passwords",
     "_secure_cookie",
     "_sync_provider_events",
     "_provider_event_fired",
@@ -73,6 +75,12 @@ class _Api:
                 return str(args[0]).startswith("plugins.")
             if name == "plugins.core.commands:command.format":
                 return f"#bp.{args[0].replace('plugins.', '')}.{args[1]}"
+            if name == "plugins.core.proxy:ssc.proxypw.get":
+                assert kwargs == {"quiet": True}
+                return stub.passwords[0]
+            if name == "plugins.core.proxy:ssc.proxypwview.get":
+                assert kwargs == {"quiet": True}
+                return stub.passwords[1]
             if name == "libs.asynch:task.add":
                 return asyncio.get_running_loop().create_task(args[0])
             return None
@@ -106,6 +114,9 @@ class _Stub:
         self.provider_listeners = ProviderListeners()
         self.logins = LoginTokens()
         self.sessions = SessionStore()
+        self.login_limiter = LoginLimiter()
+        self.login_forms = FormTokens()
+        self.passwords = ("s3cret-full", "s3cret-view")
         self.server = WebServer()
         self.subscriptions = Subscriptions(
             self.server.sockets, lambda: self.routes, self.provider_listeners
@@ -520,3 +531,32 @@ def test_status_shows_the_effective_url(stub: Any) -> None:
     lines = status_text(stub).splitlines()
     assert f"{'Public url':<14}: https://bastproxy.example.net" in lines
     assert f"{'Effective url':<14}: https://bastproxy.example.net:9998" in lines
+
+
+# ---- password login wiring (#909) ----
+
+
+def test_login_passwords_come_from_the_proxy_api_quietly(stub: Any) -> None:
+    assert stub._login_passwords() == ("s3cret-full", "s3cret-view")
+    names = [name for name, _, _ in stub.calls]
+    assert "plugins.core.proxy:ssc.proxypw.get" in names
+    assert "plugins.core.proxy:ssc.proxypwview.get" in names
+
+
+async def test_build_app_wires_the_password_login(stub: Any) -> None:
+    from bastproxy.plugins.core.web.libs._http import Request
+
+    app = stub._build_app()
+    assert app.limiter is stub.login_limiter
+    assert app.forms is stub.login_forms
+    assert app._passwords() == ("s3cret-full", "s3cret-view")
+    assert app._password_command() == "#bp.core.proxy.proxypw"
+    cookie, field = app.forms.new()
+    request = Request(
+        "POST",
+        "/login",
+        cookies={"bplogin": cookie},
+        form={"password": "s3cret-full", "csrf": field},
+        client="127.0.0.1",
+    )
+    assert (await app.dispatch(request)).status == 303
