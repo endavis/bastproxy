@@ -13,6 +13,7 @@ import shutil
 import subprocess  # nosec B404  # subprocess is required for doit tasks
 import sys
 import tempfile
+import xml.etree.ElementTree as ElementTree  # nosec B405  # parses CI's own reports
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -33,6 +34,10 @@ TOP_TESTS = 25
 
 class GhUnavailableError(RuntimeError):
     """``gh`` is missing or not authenticated."""
+
+
+class JunitParseError(Exception):
+    """A downloaded JUnit report could not be read or parsed (#1340)."""
 
 
 @dataclass(frozen=True)
@@ -180,6 +185,7 @@ def download_junit(run_id: str, names: list[str], dest: Path) -> dict[str, dict[
 
     Raises:
         subprocess.CalledProcessError: a download failed.
+        JunitParseError: a report in an artifact is unreadable or malformed XML.
     """
     out: dict[str, dict[str, float]] = {}
     for name in names:
@@ -192,7 +198,14 @@ def download_junit(run_id: str, names: list[str], dest: Path) -> dict[str, dict[
         )
         tests: dict[str, float] = {}
         for report in sorted(target.rglob("*.xml")):
-            for result in parse_junit(report):
+            try:
+                results = parse_junit(report)
+            except (OSError, ElementTree.ParseError) as exc:
+                raise JunitParseError(
+                    f"artifact {name}: could not parse {report.relative_to(target)} "
+                    f"({type(exc).__name__}: {exc})"
+                ) from exc
+            for result in results:
                 tests[result.node_id] = result.seconds
         out[name] = tests
     return out
@@ -321,6 +334,8 @@ def task_ci_timings() -> dict[str, Any]:
             _fail(console, str(e))
         except subprocess.CalledProcessError as e:
             _fail(console, f"gh failed: {e.stderr or e}")
+        except JunitParseError as e:
+            _fail(console, str(e))
 
     return {
         "actions": [run_task],

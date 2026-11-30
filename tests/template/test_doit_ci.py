@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import xml.etree.ElementTree as ElementTree
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ import pytest
 from tools.doit import ci
 from tools.doit.ci import (
     GhUnavailableError,
+    JunitParseError,
     StepTiming,
     TimingRow,
     compare_tests,
@@ -198,6 +200,25 @@ def test_download_junit_parses_reports(tmp_path: Path) -> None:
     assert run.call_args.args[0][:6] == ["gh", "run", "download", "9", "-n", "junit-a"]
 
 
+def _fake_download_malformed(cmd: list[str], **_: object) -> MagicMock:
+    target = Path(cmd[cmd.index("-D") + 1])
+    target.mkdir(parents=True)
+    (target / "junit.xml").write_text('<testsuites><testsuite name="s"><testcase')
+    return _proc()
+
+
+def test_download_junit_malformed_report_raises(tmp_path: Path) -> None:
+    with (
+        patch(RUN_GH, side_effect=_fake_download_malformed),
+        pytest.raises(JunitParseError) as exc,
+    ):
+        download_junit("9", ["junit-a"], tmp_path)
+    assert "junit-a" in str(exc.value)
+    assert "junit.xml" in str(exc.value)
+    assert "ParseError" in str(exc.value)
+    assert isinstance(exc.value.__cause__, ElementTree.ParseError)
+
+
 def test_compare_tests_deltas_and_top_cap() -> None:
     cur = {"junit-a": {"t1": 5.0, "t2": 2.0, "t3": 1.0}, "junit-only-cur": {"t": 1.0}}
     base = {"junit-a": {"t1": 1.0, "t2": 2.5}}
@@ -307,3 +328,31 @@ def test_task_no_junit_artifacts_exits(tmp_path: Path, capsys: pytest.CaptureFix
         _run_task(run="2", compare="1", tests=True)
     assert exc.value.code == 1
     assert "no junit-* artifacts" in capsys.readouterr().out
+
+
+def test_task_malformed_junit_fails_with_one_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    artifacts = json.dumps({"artifacts": [{"name": "junit-a", "expired": False}]})
+
+    def gh(cmd: list[str], **kwargs: object) -> MagicMock:
+        if cmd[:3] == ["gh", "auth", "status"]:
+            return _proc()
+        if "/jobs?" in cmd[2]:
+            return _proc(_jobs_payload(10))
+        if cmd[2].endswith("/artifacts?per_page=100"):
+            return _proc(artifacts)
+        return _fake_download_malformed(cmd, **kwargs)
+
+    with (
+        patch(WHICH, return_value="gh"),
+        patch(RUN_GH, side_effect=gh),
+        patch.object(ci, "REPO_ROOT", tmp_path),
+        pytest.raises(SystemExit) as exc,
+    ):
+        _run_task(run="2", compare="1", tests=True)
+    assert exc.value.code == 1
+    out = capsys.readouterr().out
+    assert "artifact junit-a: could not parse junit.xml" in out
+    assert "Traceback" not in out
+    assert list((tmp_path / "tmp").iterdir()) == []
