@@ -102,6 +102,17 @@ def test_goto(test_map: Harness) -> None:
     assert "no path to nowhere" in _sent(test_map)
 
 
+def test_goto_opens_a_door_the_callback_knows(test_map: Harness) -> None:
+    """goto sends the pre-step callback's commands before the first move."""
+    test_map.plugin.current_room = "A"
+    test_map.plugin._api_walk_step_register(
+        "g", lambda step: ["open n"] if step["fromuid"] == "A" else []
+    )
+    assert _run(test_map, "goto", uid="C").success is True
+    assert test_map.mud == ["open n", "n", "n"]
+    assert "going to C: open n, n, n" in _sent(test_map)
+
+
 def test_walkto_resume_stop(test_map: Harness) -> None:
     """walkto starts, stop stops, resume resumes and fails when idle."""
     p = test_map.plugin

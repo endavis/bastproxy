@@ -862,7 +862,9 @@ class MapperPlugin(BasePlugin):
         @Yowner_id@w   = the plugin id
         @Ycallback@w   = ``callback(steps) -> list of commands``, steps being exit dicts.
                          A callback that raises or returns bad data is replaced by the default,
-                         which sends each step's direction.
+                         which sends each step's direction. A walk passes one step; goto
+                         passes the steps between two steps that have pre-step commands, so
+                         the whole path when none has any after the first.
 
         The most recent registration is the active one.
         """
@@ -887,7 +889,8 @@ class MapperPlugin(BasePlugin):
                          The commands are sent before the step's move, for example to open
                          a door. A callback that raises or returns bad data adds nothing.
 
-        Only walks call it; goto does not, and neither does the retry of a refused step.
+        Walks call it for each step, and goto for each step of its path, sending a step's
+        commands before that step's move. The retry of a refused step does not call it.
         The most recent registration is the active one.
         """
         self._register(self.step_callbacks, "step", owner_id, callback)
@@ -1212,20 +1215,15 @@ class MapperPlugin(BasePlugin):
         }
 
     # moving
-    def _send_steps(self, steps: list[Exit], before: list[str] | None = None) -> list[str]:
-        """Turn steps into commands with the movement callback and send them to the MUD.
-
-        ``before`` holds commands sent ahead of the moves; they are part of the result.
-        """
+    def _move_commands(self, steps: list[Exit]) -> list[str]:
+        """Turn steps into commands with the movement callback, or their directions."""
         default = [step.dir for step in steps]
-        commands = default
         if callback := self._active(self.movement_callbacks):
             try:
                 result = callback([step.to_dict() for step in steps])
                 if isinstance(result, list) and all(isinstance(c, str) for c in result):
-                    commands = result
-                else:
-                    raise TypeError("the movement callback must return a list of str")
+                    return list(result)
+                raise TypeError("the movement callback must return a list of str")
             except Exception:
                 log_to(
                     [self.plugin_id],
@@ -1233,10 +1231,42 @@ class MapperPlugin(BasePlugin):
                     "movement callback failed, sending the directions",
                     exc_info=True,
                 )
-                commands = default
-        commands = [*(before or []), *commands]
+        return default
+
+    def _send_commands(self, commands: list[str]) -> None:
+        """Send commands to the MUD."""
         for command in commands:
             SendDataDirectlyToMud(NetworkData(command, owner_id=f"{self.plugin_id}:walk"))()
+
+    def _send_steps(self, steps: list[Exit], before: list[str] | None = None) -> list[str]:
+        """Turn steps into commands with the movement callback and send them to the MUD.
+
+        ``before`` holds commands sent ahead of the moves; they are part of the result.
+        """
+        commands = [*(before or []), *self._move_commands(steps)]
+        self._send_commands(commands)
+        return commands
+
+    def _goto_commands(self, steps: list[Exit]) -> list[str]:
+        """Build the commands of a goto: each step's pre-step commands, then its move.
+
+        The movement callback's output does not line up with steps, so the path is split
+        into runs. A run starts at the first step and at each later step that has pre-step
+        commands; it sends them, then the movement callback's output for the run's steps.
+        """
+        commands: list[str] = []
+        run: list[Exit] = []
+        before: list[str] = []
+        for step in steps:
+            extras = self._pre_step_commands(step)
+            if run and extras:
+                commands.extend([*before, *self._move_commands(run)])
+                run, before = [], []
+            if not run:
+                before = extras
+            run.append(step)
+        if run:
+            commands.extend([*before, *self._move_commands(run)])
         return commands
 
     def _fail(self, target: str | None, reason: str) -> None:
@@ -1633,7 +1663,8 @@ class MapperPlugin(BasePlugin):
         elif result is None:
             self._tell([f"no path to {uid}"])
         else:
-            commands = self._send_steps(result.steps)
+            commands = self._goto_commands(result.steps)
+            self._send_commands(commands)
             self._tell([f"going to {uid}: {', '.join(commands) or 'already there'}"])
 
     @AddParser(description="walk to a room one step at a time")
