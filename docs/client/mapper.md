@@ -20,7 +20,7 @@ The plugin can be unloaded. Its commands are `#bp.client.mapper.<name>`.
 | Command | What it does |
 | :--- | :--- |
 | `find <text> [-e] [-a [area]] [-f flag] [-u]` | Lists rooms whose name has the text (case-insensitive) as a table with the columns `#` (the row number), uid, name, area and the steps from the current room. `-e` matches the whole name instead (still case-insensitive). `-a area` and `-f flag` filter by area and flag; a bare `-a` means the current room's area, and must come after the text (`find temple -a`), because `find -a temple` reads `temple` as the area. `-u` lists rooms with unexplored exits. At most `find_limit` rooms are shown (default 50, 0 for no limit). The list is kept for `next`. A find with no match keeps the previous list. |
-| `goto <uid>` | Sends the whole path to the MUD at once, through the game plugin's movement callback when it has one. |
+| `goto <uid>` | Sends the whole path to the MUD at once, through the game plugin's movement callback when it has one. Commands the game plugin wants before a step, such as opening a door it knows is closed, go before that step's move. See [goto compared with walkto](#goto-compared-with-walkto). |
 | `walkto <uid> [-n]` | Walks to the room one step at a time. Each step is sent after the previous one is confirmed. It uses the portal and recall exits (the exits from `*` and `**`) unless `-n` (`--noportals`) is given. |
 | `next [index] [-n]` | Walks to the next unvisited room of the last `find`, like `walkto` (portals and recalls unless `-n`). `next 3` walks to row 3 of the table and the next `next` goes to row 4. It fails at the end of the list, with an index out of range, or before any `find`. |
 | `stop` | Stops the walk and keeps its target. |
@@ -61,6 +61,12 @@ A game plugin can import a whole map in batches with `map.batch.add`, in slices 
 A walk only starts when you run `walkto` or `next` (or a plugin calls `walk.start`); it never starts by itself. If the character ends up in a room the walk did not expect, the mapper finds a new path from there, up to 3 times, and then stops. A MUD disconnect stops a walk. `stop` keeps the target so `resume` can continue.
 
 Doors: when the MUD refuses a step because a door is closed, a game plugin can have the walk open it and try again, once per step. A door that will not open is avoided for the rest of that walk and the mapper finds a way around it, within the same reroute limit; with no way left the walk stops. The avoided exits are not saved in the map. Without a game plugin that reports refusals, a refused step stalls the walk as before.
+
+### goto compared with walkto
+
+`goto` asks the game plugin for commands to send before each step of the path, such as opening a door the plugin knows is closed, and sends them before that step's move. A game plugin that only knows the current room's doors can in practice add commands to the first step; later steps go as before. A path with commands on later steps is sent in parts, each part going through the movement callback.
+
+`goto` still sends the path at once, so it cannot react to the MUD. A refused move in the middle cannot be retried or rerouted, and `stop`, `resume` and the reroute limit do not apply. Use `walkto` when the path may meet a door the game plugin does not know about.
 
 ## Web pages
 

@@ -1068,11 +1068,78 @@ def test_step_callback_bad_sends_only_move(test_map: Harness) -> None:
         assert test_map.mud == ["n"]
 
 
-def test_goto_skips_step_callback(test_map: Harness) -> None:
-    """goto sends moves without asking the pre-step callback."""
+def _goto_steps(p: Any) -> list[Any]:
+    """The steps of A to C: two steps north."""
+    return list(p._find("A", "C").steps)
+
+
+def test_goto_commands_pre_step_on_first_step(test_map: Harness) -> None:
+    """Commands for the first step go before the moves."""
     p = test_map.plugin
-    p._api_walk_step_register("game", lambda step: ["open"])
-    assert p._send_steps(p._find("A", "C").steps) == ["n", "n"]
+    p._api_walk_step_register(
+        "game", lambda step: [f"open {step['dir']}"] if step["fromuid"] == "A" else []
+    )
+    assert p._goto_commands(_goto_steps(p)) == ["open n", "n", "n"]
+
+
+def test_goto_commands_speedwalk_one_callback_call(test_map: Harness) -> None:
+    """With commands on the first step only, the movement callback runs once."""
+    p = test_map.plugin
+    calls: list[int] = []
+
+    def move(steps: list[dict[str, Any]]) -> list[str]:
+        calls.append(len(steps))
+        return ["run " + "".join(s["dir"] for s in steps)]
+
+    p._api_movement_register("game", move)
+    p._api_walk_step_register("game", lambda step: ["open n"] if step["fromuid"] == "A" else [])
+    assert p._goto_commands(_goto_steps(p)) == ["open n", "run nn"]
+    assert calls == [2]
+
+
+def test_goto_commands_pre_step_on_later_step(test_map: Harness) -> None:
+    """Commands for a later step split the path into runs."""
+    p = test_map.plugin
+    p._api_movement_register("game", lambda steps: ["run " + "".join(s["dir"] for s in steps)])
+    p._api_walk_step_register("game", lambda step: ["open n"] if step["fromuid"] == "B" else [])
+    assert p._goto_commands(_goto_steps(p)) == ["run n", "open n", "run n"]
+
+
+def test_goto_commands_callback_sees_every_step(test_map: Harness) -> None:
+    """The pre-step callback is asked for each step in order."""
+    p = test_map.plugin
+    seen: list[str] = []
+
+    def record(step: dict[str, Any]) -> list[str]:
+        seen.append(step["fromuid"])
+        return []
+
+    p._api_walk_step_register("game", record)
+    assert p._goto_commands(_goto_steps(p)) == ["n", "n"]
+    assert seen == ["A", "B"]
+
+
+def test_goto_commands_bad_callback_adds_nothing(test_map: Harness) -> None:
+    """A callback that raises or returns bad data adds nothing."""
+    p = test_map.plugin
+    for bad in (lambda step: 1 / 0, lambda step: "open n", lambda step: [1]):
+        p._api_walk_step_register("game", bad)
+        assert p._goto_commands(_goto_steps(p)) == ["n", "n"]
+
+
+def test_goto_commands_without_callback_or_steps(test_map: Harness) -> None:
+    """No callback leaves the path as before; an empty path asks nothing."""
+    p = test_map.plugin
+    assert p._goto_commands(_goto_steps(p)) == ["n", "n"]
+    asked: list[Any] = []
+
+    def record_step(step: dict[str, Any]) -> list[str]:
+        asked.append(step)
+        return []
+
+    p._api_walk_step_register("game", record_step)
+    assert p._goto_commands([]) == []
+    assert asked == []
 
 
 def test_step_callback_dropped_on_unregister_and_unload(test_map: Harness) -> None:
