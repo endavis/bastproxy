@@ -32,7 +32,8 @@ Issue #754: bastproxy has no mapper, and the only mappers so far (the old Aardwo
 - **Commands.** An adapter may add its commands under `client.mapper` through `plugins.core.commands:command.add.for.plugin` ([ADR-0024](0024-plugins-add-commands-under-another-plugins-name-only-when-that-plugin-accepts-them.md)); the mapper sets `accepts_command_extensions_f`. (amended 2026-11-26 by #834)
 - **Area map labels.** The area page shows each room's number and markers inside its box, its name under it and a terrain fill, and `area?uid=<area>&room=<uid>` adds a script-free details panel. The core stays game-neutral: `room.marker.register(owner_id, callback(room) -> list[str])` and `terrain.color.register(owner_id, {terrain: "#rgb"})` (with their `unregister`) are the adapter's hooks, run on the event loop like the other callbacks; markers are not stored. (amended 2026-11-27 by #868)
 - **Doors and refused steps.** The mapper does not know door state. A game adapter calls `walk.refusal.set(kind, command="")` when the MUD refuses the current walk step: `closed` with a command sends it and the move again, once per step; `blocked`, `closed` without a command or a repeated `closed` blocks the exit for this walk only, in memory and never in the map, and searches around it from the current room under the `reroute` setting and the reroute limit, ending in `walk_failed` with the reason `blocked exit` or `no route around blocked exit`. `walk.step.register(owner_id, callback(step) -> list[str])` lets an adapter add commands before a walk step's move. The core holds no game message text. (amended 2026-11-29 by #892)
-- **Names.** The API names follow ADR-0004's closed action list, which has no `find`, `search`, `resume`, `purge` or `stop`: `path.get`, `room.list` and `room.list.unexplored`, `walk.restart`, `walk.clear`, `area.remove`, `room.flag.add` and `room.flag.remove`, and, with ADR-0004's `set` and `register`, `walk.refusal.set` and `walk.step.register`. Commands keep the issue's names: `find`, `goto`, `walkto`, `next`, `resume`, `stop`, `where`, `speedwalk`, `showroom`, `purge`, `note`, `accept`, `ignoreexits`. (amended 2026-11-25 by #796, #797, #799)
+- **Exit preference.** `exit.preference.register(owner_id, callback)` with `callback(exit_dict) -> bool`, True meaning preferred (#896). `find_path` takes an optional `preferred` and relaxes the preferred exits of a room first, so on an equal cost and step count a preferred exit beats another exit to the same room, whatever the storage order. A lower cost still wins and the fewer-steps rule is unchanged; the preference only breaks the tie between exits from one room to one room. A callback that raises means not preferred. It runs on the loop, only for the exits the graph indexes as parallel, and the worker thread reads the answers.
+- **Names.** The API names follow ADR-0004's closed action list, which has no `find`, `search`, `resume`, `purge` or `stop`: `path.get`, `exit.preference.register`, `exit.preference.unregister`, `room.list` and `room.list.unexplored`, `walk.restart`, `walk.clear`, `area.remove`, `room.flag.add` and `room.flag.remove`, and, with ADR-0004's `set` and `register`, `walk.refusal.set` and `walk.step.register`. Commands keep the issue's names: `find`, `goto`, `walkto`, `next`, `resume`, `stop`, `where`, `speedwalk`, `showroom`, `purge`, `note`, `accept`, `ignoreexits`. (amended 2026-11-25 by #796, #797, #799)
 
 ## Rationale
 
@@ -50,6 +51,10 @@ Rooms, exits, costs and paths are the same in every game, while requirements, po
 - **Loading the graph in a thread.** Rejected for now: the database connection belongs to the loop thread, and an adapter may write right after load. Possible follow-up.
 - **A begin/commit pair for batches.** Rejected: it leaves a transaction open across the caller's awaits on the shared connection, where every other statement would nest into it.
 - **A core plugin.** Rejected: the loader forces core plugins to be required.
+- **A stored preference field on exits.** Rejected: it needs a schema change on `exits`, and the mark is a game rule the adapter already knows.
+- **Ranking by `len(dir)`.** Rejected: it is the old proxy's Aardwolf rule; core holds none.
+- **Breaking ties between different predecessor rooms.** Rejected: it needs a verdict for every exit in the map on the loop for every search.
+- **Preference before fewer steps.** Rejected: a longer path whose last exit is preferred would beat a shorter one.
 
 ## Consequences
 
@@ -75,6 +80,7 @@ Rooms, exits, costs and paths are the same in every game, while requirements, po
 - Issue #834: let a game adapter add its commands under the core mapper's namespace
 - Issue #868: room numbers, names, markers, terrain colours and a details panel on the area map
 - Issue #892: a walk opens a closed door, or reroutes around one that will not open
+- Issue #896: on an equal cost the path search prefers an exit the adapter marks
 
 ## Related Documentation
 

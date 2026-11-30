@@ -509,3 +509,38 @@ def test_find_escapes_name_and_area(test_map: Harness) -> None:
     p.current_room = "A"
     text = _find_text(test_map, text=["hot"])
     assert _rows(text)[1][:4] == ["1", "Z", "Hot @@Rroom", "a@@Gb"]
+
+
+# ---- exit preference on a tie (#896) ----
+
+
+def _tie_commands_map(h: Harness) -> None:
+    p = h.plugin
+    for uid in "GWX":
+        p._api_room_add({"uid": uid, "name": uid, "area": "t"})
+    p._api_exit_add("G", "w", "W")
+    p._api_exit_add("G", "open w;w", "W")
+    p._api_exit_add("W", "n", "X")
+    p._api_exit_preference_register("game", lambda e: e["dir"].startswith("open"))
+    p.current_room = "G"
+
+
+def test_goto_takes_the_preferred_exit_on_a_tie(harness: Harness) -> None:
+    """goto sends the preferred exit when two exits tie."""
+    _tie_commands_map(harness)
+    assert _run(harness, "goto", uid="X").success is True
+    assert harness.mud == ["open w;w", "n"]
+
+
+def test_walkto_takes_the_preferred_exit_on_a_tie(harness: Harness) -> None:
+    """walkto sends the preferred exit first when two exits tie."""
+    _tie_commands_map(harness)
+    assert _run(harness, "walkto", uid="X").success is True
+    assert harness.mud == ["open w;w"]
+
+
+def test_speedwalk_takes_the_preferred_exit_on_a_tie(harness: Harness) -> None:
+    """speedwalk lists the preferred exit when two exits tie."""
+    _tie_commands_map(harness)
+    _run(harness, "speedwalk", start="G", target="X")
+    assert "open w;w" in _sent(harness)

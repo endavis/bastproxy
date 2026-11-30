@@ -76,6 +76,27 @@ class MapGraph:
         self._exits: dict[str, dict[str, Exit]] = {}
         self._shared = False
         self._requirements: dict[str, Exit] = {}
+        # fromuid -> exits that share a known touid with another exit from that room
+        self._parallel: dict[str, tuple[Exit, ...]] = {}
+
+    def _index_parallel(self, fromuid: str) -> None:
+        """Rebuild the parallel-exit index entry of one room."""
+        exits = self._exits.get(fromuid, {})
+        counts: dict[str, int] = {}
+        for exit_ in exits.values():
+            if exit_.touid != UNKNOWN_UID:
+                counts[exit_.touid] = counts.get(exit_.touid, 0) + 1
+        parallel = tuple(
+            e for e in exits.values() if counts.get(e.touid, 0) > 1 and e.touid != UNKNOWN_UID
+        )
+        if parallel:
+            self._parallel[fromuid] = parallel
+        else:
+            self._parallel.pop(fromuid, None)
+
+    def parallel_exits(self) -> list[Exit]:
+        """Return the exits that share a known destination with another exit from the same room."""
+        return [e for exits in self._parallel.values() for e in exits]
 
     def _unshare(self) -> None:
         """Copy the outer dicts when a frozen view shares them."""
@@ -91,6 +112,7 @@ class MapGraph:
         view._exits = self._exits
         view._shared = True
         view._requirements = dict(self._requirements)
+        view._parallel = dict(self._parallel)
         self._shared = True
         return view
 
@@ -116,11 +138,14 @@ class MapGraph:
         self._unshare()
         self._flags.pop(uid, None)
         self._exits.pop(uid, None)
+        self._parallel.pop(uid, None)
         replacements: dict[str, dict[str, Exit]] = {}
         for fromuid, exits in self._exits.items():
             if any(e.touid == uid for e in exits.values()):
                 replacements[fromuid] = {d: e for d, e in exits.items() if e.touid != uid}
         self._exits.update(replacements)
+        for fromuid in replacements:
+            self._index_parallel(fromuid)
 
     def set_exit(self, exit_: Exit) -> None:
         """Add an exit or replace the exit with the same room and direction."""
@@ -128,6 +153,7 @@ class MapGraph:
         inner = dict(self._exits.get(exit_.fromuid, {}))
         inner[exit_.dir] = exit_
         self._exits[exit_.fromuid] = inner
+        self._index_parallel(exit_.fromuid)
         if exit_.requirement is not None:
             self._requirements.setdefault(requirement_key(exit_.requirement), exit_)
 
@@ -138,6 +164,7 @@ class MapGraph:
             inner = dict(self._exits[fromuid])
             del inner[direction]
             self._exits[fromuid] = inner
+            self._index_parallel(fromuid)
 
     def exits_from(self, uid: str) -> list[Exit]:
         """Return the exits stored for a room, not counting exits from anywhere."""
@@ -160,6 +187,7 @@ def find_path(
     allowed: Callable[[Exit], bool],
     portals: bool = True,
     recalls: bool = True,
+    preferred: Callable[[Exit], bool] | None = None,
 ) -> PathResult | None:
     """Find the cheapest path from ``start`` to ``target``.
 
@@ -171,6 +199,9 @@ def find_path(
     take the ``**`` exits; the start does not have to be a known room.
     With ``portals`` false the exits from ``*`` are never used, and with ``recalls``
     false the exits from ``**`` are never used.
+    With ``preferred`` set, the exits of a room it accepts are relaxed first, so on an
+    equal cost and step count an exit it accepts beats an exit to the same room it does
+    not, whatever order they were stored in. A lower cost still wins.
     """
     if start == target:
         return PathResult(0, [])
@@ -205,6 +236,8 @@ def find_path(
         if recalls and not recall_done and NORECALL_FLAG not in flags:
             recall_done = True
             candidates += graph.exits_from(RECALL_UID)
+        if preferred is not None:
+            candidates.sort(key=lambda e: not preferred(e))
         for exit_ in candidates:
             if exit_.touid == UNKNOWN_UID or not allowed(exit_):
                 continue

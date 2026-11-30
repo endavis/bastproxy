@@ -1085,3 +1085,80 @@ def test_step_callback_dropped_on_unregister_and_unload(test_map: Harness) -> No
     p.api.table["plugins.core.events:event.current.record.get"] = lambda: {"plugin_id": "one"}
     p._eventcb_plugin_unloaded()
     assert p.step_callbacks == {}
+
+
+# ---- exit preference (#896) ----
+
+
+def _tie_map(p: Any, plain_first: bool = True, cexit_cost: int = 1) -> None:
+    """G -w and cexit-> W (the same cost), W -n-> X."""
+    for uid in "GWX":
+        p._api_room_add({"uid": uid, "name": uid, "area": "t"})
+    pair = [("w", 1), ("open w;w", cexit_cost)]
+    for direction, cost in pair if plain_first else reversed(pair):
+        p._api_exit_add("G", direction, "W", cost)
+    p._api_exit_add("W", "n", "X")
+
+
+def _dirs(path: dict[str, Any]) -> list[str]:
+    return [s["dir"] for s in path["steps"]]
+
+
+def test_preference_callback_takes_the_cexit_on_a_tie(harness: Harness) -> None:
+    """path.get takes the preferred exit on an equal cost, whatever the storage order."""
+    p = harness.plugin
+    _tie_map(p, plain_first=True)
+    assert _dirs(p._api_path_get("G", "X")) == ["w", "n"]
+    p._api_exit_preference_register("game", lambda e: e["dir"].startswith("open"))
+    assert _dirs(p._api_path_get("G", "X")) == ["open w;w", "n"]
+
+
+def test_preference_callback_cheaper_plain_wins(harness: Harness) -> None:
+    """A cheaper plain exit still beats a costlier preferred one."""
+    p = harness.plugin
+    _tie_map(p, plain_first=False, cexit_cost=2)
+    p._api_exit_preference_register("game", lambda e: e["dir"].startswith("open"))
+    assert _dirs(p._api_path_get("G", "X")) == ["w", "n"]
+
+
+def test_preference_callback_raising_is_not_preferred(
+    harness: Harness, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A callback that raises counts as not preferred and is logged."""
+    p = harness.plugin
+    _tie_map(p, plain_first=True)
+
+    def boom(exit_: dict[str, Any]) -> bool:
+        raise RuntimeError("x")
+
+    p._api_exit_preference_register("game", boom)
+    with caplog.at_level(logging.ERROR):
+        assert _dirs(p._api_path_get("G", "X")) == ["w", "n"]
+    assert "preference callback failed" in caplog.text
+
+
+def test_preference_callback_asked_only_about_parallel_exits(harness: Harness) -> None:
+    """The callback runs for the exits that share a destination, not for the whole map."""
+    p = harness.plugin
+    _tie_map(p)
+    asked: list[str] = []
+
+    def prefer(exit_: dict[str, Any]) -> bool:
+        asked.append(exit_["dir"])
+        return False
+
+    p._api_exit_preference_register("game", prefer)
+    p._api_path_get("G", "X")
+    assert sorted(asked) == ["open w;w", "w"]
+
+
+def test_preference_callback_dropped_on_unregister_and_unload(harness: Harness) -> None:
+    """Unregistering or unloading the owner drops the callback."""
+    p = harness.plugin
+    p._api_exit_preference_register("one", lambda e: True)
+    p._api_exit_preference_register("two", lambda e: True)
+    p._api_exit_preference_unregister("two")
+    assert list(p.preference_callbacks) == ["one"]
+    p.api.table["plugins.core.events:event.current.record.get"] = lambda: {"plugin_id": "one"}
+    p._eventcb_plugin_unloaded()
+    assert p.preference_callbacks == {}
