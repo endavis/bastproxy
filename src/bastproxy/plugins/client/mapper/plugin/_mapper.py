@@ -28,6 +28,7 @@ from bastproxy.plugins.client.mapper.libs._batch import (
     exit_problem,
 )
 from bastproxy.plugins.client.mapper.libs._graph import (
+    AssumedExits,
     Exit,
     MapGraph,
     find_path,
@@ -134,6 +135,9 @@ class MapperPlugin(BasePlugin):
         self.marker_callbacks: dict[str, Callable[[dict[str, Any]], list[str]]] = {}
         self.step_callbacks: dict[str, Callable[[dict[str, Any]], list[str]]] = {}
         self.preference_callbacks: dict[str, Callable[[dict[str, Any]], bool]] = {}
+        self.extra_callbacks: dict[
+            str, Callable[[dict[str, Any]], Callable[[str], Any] | None]
+        ] = {}
         self.terrain_color_maps: dict[str, dict[str, str]] = {}
         self.last_find: list[str] = []
         self.last_find_next = 0
@@ -925,6 +929,43 @@ class MapperPlugin(BasePlugin):
         """Remove the exit preference callback of an owner."""
         self.preference_callbacks.pop(owner_id, None)
 
+    @AddAPI(
+        "exit.extra.register",
+        description="register the callback that supplies assumed exits to a path search",
+    )
+    def _api_exit_extra_register(
+        self,
+        owner_id: str,
+        factory: Callable[[dict[str, Any]], Callable[[str], Any] | None],
+    ) -> None:
+        """Register the factory of assumed exits.
+
+        @Yowner_id@w   = the plugin id
+        @Yfactory@w    = ``factory({"start", "target"}) -> provider or None``
+
+        Rooms are stored only after the character has stood in them, so a search cannot
+        cross cells never visited. The factory is called on the event loop once per
+        search, and takes its snapshot of the data it needs then. The provider it
+        returns runs in the search's worker thread, so it must be pure and thread-safe:
+        no api, database or log calls, and it reads only that snapshot. ``provider(uid)``
+        returns a list of ``{"dir", "touid", "cost"}`` (cost optional, default 1, an int
+        of 0 or more). The ``touid`` must be the uid the MUD reports on arrival, since a
+        walk compares it with the room the character enters. Leave out the exit of a
+        cell that cannot be entered.
+
+        An assumed exit costs its cost plus 1, and on an equal cost the path with fewer
+        assumed steps wins. From a stored room, an assumed exit is used only where the
+        room has a stored exit in the same direction to an unexplored room. Assumed exits
+        are never stored. A factory or provider that raises, and a bad item, are logged
+        once on the loop after the search. The most recent registration is the active one.
+        """
+        self._register(self.extra_callbacks, "extra exit", owner_id, factory)
+
+    @AddAPI("exit.extra.unregister", description="remove an assumed exit factory")
+    def _api_exit_extra_unregister(self, owner_id: str) -> None:
+        """Remove the assumed exit factory of an owner."""
+        self.extra_callbacks.pop(owner_id, None)
+
     @AddAPI("room.marker.register", description="register the callback that marks rooms on the map")
     def _api_room_marker_register(
         self, owner_id: str, callback: Callable[[dict[str, Any]], list[str]]
@@ -1009,6 +1050,7 @@ class MapperPlugin(BasePlugin):
             self.marker_callbacks.pop(owner, None)
             self.step_callbacks.pop(owner, None)
             self.preference_callbacks.pop(owner, None)
+            self.extra_callbacks.pop(owner, None)
             self.terrain_color_maps.pop(owner, None)
 
     @RegisterToEvent(event_name="ev_libs.net.mud_muddisconnect")
@@ -1090,6 +1132,51 @@ class MapperPlugin(BasePlugin):
         preferred_keys = frozenset(keys)
         return lambda exit_: (exit_.fromuid, exit_.dir) in preferred_keys
 
+    def _assumed(self, start: str, target: str) -> AssumedExits | None:
+        """Ask the assumed exit factory for a provider, here on the loop."""
+        factory = self._active(self.extra_callbacks)
+        if factory is None:
+            return None
+        try:
+            provider = factory({"start": start, "target": target})
+        except Exception:
+            log_to(
+                [self.plugin_id],
+                logging.ERROR,
+                "assumed exit factory failed, searching without assumed exits",
+                exc_info=True,
+            )
+            return None
+        if provider is None:
+            return None
+        if not callable(provider):
+            log_to(
+                [self.plugin_id],
+                logging.ERROR,
+                "assumed exit factory returned a provider that is not callable, ignored",
+            )
+            return None
+        return AssumedExits(provider)
+
+    def _report_assumed(self, assumed: AssumedExits | None) -> None:
+        """Log what went wrong in the provider during a search, here on the loop."""
+        if assumed is None:
+            return
+        if assumed.error is not None:
+            log_to(
+                [self.plugin_id],
+                logging.ERROR,
+                "assumed exit provider failed, its exits were skipped",
+                exc_info=(type(assumed.error), assumed.error, assumed.error.__traceback__),
+            )
+        if assumed.bad:
+            log_to(
+                [self.plugin_id],
+                logging.ERROR,
+                "assumed exit provider gave %d bad exits, they were skipped",
+                assumed.bad,
+            )
+
     def _in_thread(
         self,
         work: Callable[[], Any],
@@ -1144,6 +1231,12 @@ class MapperPlugin(BasePlugin):
             return (exit_.fromuid, exit_.dir) not in blocked and prejudged(exit_)
 
         depth = int(self._setting("maxdepth"))
+        assumed = self._assumed(start, target)
+
+        def finished(result: Any, error: Exception | None) -> None:
+            self._report_assumed(assumed)
+            done(result, error)
+
         work = partial(
             find_path,
             view,
@@ -1154,8 +1247,9 @@ class MapperPlugin(BasePlugin):
             portals=portals,
             recalls=recalls,
             preferred=self._preferred(view),
+            assumed=assumed,
         )
-        self._in_thread(work, done, name)
+        self._in_thread(work, finished, name)
 
     def _tell(self, lines: list[str]) -> None:
         """Send lines to the client."""
@@ -1171,7 +1265,8 @@ class MapperPlugin(BasePlugin):
     ) -> Any:
         """Run the pathfinder and return a PathResult or None."""
         depth = int(self._setting("maxdepth")) if max_depth is None else max_depth
-        return find_path(
+        assumed = self._assumed(start, target)
+        result = find_path(
             self.graph,
             start,
             target,
@@ -1180,7 +1275,10 @@ class MapperPlugin(BasePlugin):
             portals=portals,
             recalls=recalls,
             preferred=self._preferred(self.graph),
+            assumed=assumed,
         )
+        self._report_assumed(assumed)
+        return result
 
     @AddAPI("path.get", description="find the cheapest path between two rooms")
     def _api_path_get(
@@ -1200,7 +1298,8 @@ class MapperPlugin(BasePlugin):
         @Yrecalls@w     = use the exits from ``**``, default True
 
         This function returns ``{"start", "target", "cost", "steps"}`` with each step a dict
-        of fromuid, touid, dir, cost and requirement, or None when the target cannot be
+        of fromuid, touid, dir, cost and requirement (and ``assumed`` True for a step an
+        adapter supplied through exit.extra.register), or None when the target cannot be
         reached. The search runs on the event loop, so a long one stalls it; walks and
         commands search in a worker thread instead.
         """
@@ -1308,6 +1407,9 @@ class MapperPlugin(BasePlugin):
         elif update.kind == "done":
             self._raise("walk_done", target=self.walk.target)
         elif update.kind == "unexpected":
+            step = self.walk.current_step()
+            if step is not None and step.assumed:
+                self.walk.block(step)
             self._reroute(uid)
 
     def _reroute(self, uid: str) -> None:
@@ -1497,7 +1599,9 @@ class MapperPlugin(BasePlugin):
         on the same step, marks the exit blocked for this walk only, in memory and never in
         the map, and searches for a path around it from the current room. That follows the
         reroute setting and limit, and ends in walk_failed with the reason ``blocked exit``
-        or ``no route around blocked exit``.
+        or ``no route around blocked exit``. A step an adapter supplied through
+        exit.extra.register is an ordinary step here: its refusal blocks it for this walk
+        and the new search goes around it.
 
         This function returns True when it acted. It returns False, sending nothing, when no
         step is waiting or ``kind`` is unknown.

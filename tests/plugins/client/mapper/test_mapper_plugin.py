@@ -16,7 +16,7 @@ from bastproxy.plugins.client.mapper.libs._walk import MAX_REROUTES
 from bastproxy.plugins.client.mapper.plugin import _mapper as mapper_module
 from bastproxy.plugins.client.mapper.plugin._mapper import EVENTS, MapperPlugin
 
-from .conftest import OWNER, FakeApi, Harness, build_map
+from .conftest import OWNER, FakeApi, Harness, build_grid, build_map, grid_factory, grid_provider
 
 
 def test_path_get_shape_and_cost(test_map: Harness) -> None:
@@ -1229,3 +1229,191 @@ def test_preference_callback_dropped_on_unregister_and_unload(harness: Harness) 
     p.api.table["plugins.core.events:event.current.record.get"] = lambda: {"plugin_id": "one"}
     p._eventcb_plugin_unloaded()
     assert p.preference_callbacks == {}
+
+
+# ---- assumed exits (#905) ----
+
+
+def _grid_plugin(h: Harness, **kwargs: Any) -> Any:
+    p = h.plugin
+    build_grid(p)
+    p._api_exit_extra_register("game", grid_factory(**kwargs))
+    h.events.clear()
+    return p
+
+
+def test_path_get_crosses_the_grid_then_none_after_unregister(harness: Harness) -> None:
+    """path.get finds a path over unstored cells; without the factory there is none."""
+    p = _grid_plugin(harness)
+    path = p._api_path_get("c00", "c40")
+    assert path is not None
+    assert _dirs(path) == ["e"] * 4
+    assert all(step["assumed"] is True for step in path["steps"])
+    assert [s["touid"] for s in path["steps"]] == ["c10", "c20", "c30", "c40"]
+    p._api_exit_extra_unregister("game")
+    assert p._api_path_get("c00", "c40") is None
+
+
+def test_path_get_routes_around_an_impassable_cell(harness: Harness) -> None:
+    """A cell the provider leaves out is never entered."""
+    p = _grid_plugin(harness, walls=frozenset({"c20"}))
+    path = p._api_path_get("c00", "c40")
+    assert path is not None
+    assert "c20" not in [s["touid"] for s in path["steps"]]
+    assert len(path["steps"]) == 6
+
+
+def test_extra_callback_registration_and_unload(harness: Harness) -> None:
+    """The most recent registration is active and unloading the owner drops it."""
+    p = harness.plugin
+    p._api_exit_extra_register("one", lambda args: None)
+    p._api_exit_extra_register("two", lambda args: None)
+    p._api_exit_extra_unregister("two")
+    assert list(p.extra_callbacks) == ["one"]
+    p.api.table["plugins.core.events:event.current.record.get"] = lambda: {"plugin_id": "one"}
+    p._eventcb_plugin_unloaded()
+    assert p.extra_callbacks == {}
+
+
+def test_factory_gets_start_and_target_once_per_search(harness: Harness) -> None:
+    """The factory is called on each search with the start and target."""
+    calls: list[Any] = []
+    p = _grid_plugin(harness, calls=calls)
+    p._api_path_get("c00", "c40")
+    assert calls == [{"start": "c00", "target": "c40"}]
+    p.current_room = "c00"
+    p._api_walk_start("c40")
+    assert calls[-1] == {"start": "c00", "target": "c40"}
+    assert len(calls) == 2
+
+
+def test_failing_factory_is_logged_and_search_continues(
+    harness: Harness, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A raising or non-callable factory result logs once and searches without it."""
+    p = harness.plugin
+    build_map(p)
+
+    def boom(_args: dict[str, Any]) -> Any:
+        raise RuntimeError("factory")
+
+    p._api_exit_extra_register("game", boom)
+    with caplog.at_level(logging.ERROR):
+        assert p._api_path_get("A", "C")["cost"] == 2
+    assert "assumed exit factory failed" in caplog.text
+    caplog.clear()
+    p._api_exit_extra_register("game", lambda _args: 5)
+    with caplog.at_level(logging.ERROR):
+        assert p._api_path_get("A", "C")["cost"] == 2
+    assert "not callable" in caplog.text
+
+
+def test_bad_provider_is_logged_after_the_search(
+    harness: Harness, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A provider that raises and a bad item are logged once, on the loop."""
+    p = harness.plugin
+    build_grid(p)
+
+    def bad_items(_uid: str) -> list[Any]:
+        return [{"dir": "e"}, "junk"]
+
+    p._api_exit_extra_register("game", lambda _args: bad_items)
+    with caplog.at_level(logging.ERROR):
+        assert p._api_path_get("c00", "c40") is None
+    assert caplog.text.count("gave 2 bad exits") == 1
+
+    def boom(_uid: str) -> list[Any]:
+        raise RuntimeError("provider")
+
+    p._api_exit_extra_register("game", lambda _args: boom)
+    caplog.clear()
+    with caplog.at_level(logging.ERROR):
+        assert p._api_path_get("c00", "c40") is None
+    assert caplog.text.count("assumed exit provider failed") == 1
+
+
+async def test_factory_on_loop_provider_in_worker_with_a_snapshot(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The factory runs on the loop, the provider in the worker, from a frozen snapshot."""
+    p = harness.plugin
+    build_grid(p)
+    factory_threads: list[int] = []
+    provider_threads: list[int] = []
+    walls: set[str] = set()
+
+    def factory(_args: dict[str, Any]) -> Any:
+        factory_threads.append(threading.get_ident())
+        inner = grid_provider(5, 3, frozenset(walls))
+
+        def provider(uid: str) -> list[dict[str, Any]]:
+            provider_threads.append(threading.get_ident())
+            return inner(uid)
+
+        return provider
+
+    p._api_exit_extra_register("game", factory)
+    p._api_room_current_set("c00")
+    gate = threading.Event()
+    monkeypatch.setattr(mapper_module, "find_path", _blocking_find(gate, []))
+    p._api_walk_start("c40")
+    walls.update({"c10", "c20", "c30"})  # changes after the snapshot was taken
+    gate.set()
+    await _finish(harness)
+    assert factory_threads == [threading.get_ident()]
+    assert provider_threads
+    assert set(provider_threads) == {provider_threads[0]} != {threading.get_ident()}
+    steps = harness.event("walk_started")["steps"]
+    assert [s["touid"] for s in steps] == ["c10", "c20", "c30", "c40"]
+    count = len(provider_threads)
+    p._api_room_current_set("c10")
+    assert len(provider_threads) == count  # nothing calls the provider after the search
+
+
+def test_refused_assumed_step_blocks_and_reroutes(harness: Harness) -> None:
+    """A blocked assumed step is avoided and the walk goes around it."""
+    p = _grid_plugin(harness)
+    p._api_room_current_set("c00")
+    p._api_walk_start("c40")
+    assert harness.mud == ["e"]
+    assert harness.event("walk_step")["step"]["assumed"] is True
+    harness.mud.clear()
+    assert p._api_walk_refusal_set("blocked") is True
+    assert p._api_walk_get()["blocked"] == [("c00", "e")]
+    assert harness.mud == ["s"]
+    for uid in ("c01", "c11", "c21", "c31", "c30", "c40"):
+        p._api_room_current_set(uid)
+    assert p._api_walk_get()["state"] == "idle"
+    assert "walk_done" in harness.names()
+
+
+def test_wrong_arrival_on_an_assumed_step_blocks_it_and_reroutes(harness: Harness) -> None:
+    """The MUD put the character elsewhere: the assumed exit is blocked for the walk."""
+    p = _grid_plugin(harness)
+    p._api_room_current_set("c00")
+    p._api_walk_start("c40")
+    harness.mud.clear()
+    p._api_room_current_set("c01")  # not the c10 the assumed step promised
+    assert ("c00", "e") in p._api_walk_get()["blocked"]
+    assert p._api_walk_get()["reroutes"] == 1
+    assert harness.mud == ["e"]  # on towards c11
+
+
+def test_wrong_arrival_on_a_stored_step_does_not_block(test_map: Harness) -> None:
+    """Only an assumed step is blocked on a wrong arrival."""
+    p = _walking(test_map, "A", "C")
+    p._api_room_current_set("D")
+    assert p._api_walk_get()["blocked"] == []
+
+
+def test_assumed_exits_are_never_stored(harness: Harness) -> None:
+    """Searching and walking over assumed cells writes nothing to the store or graph."""
+    p = _grid_plugin(harness)
+    before = p.graph.snapshot()
+    stored = p.store.load_graph().snapshot()
+    p._api_path_get("c00", "c40")
+    p._api_room_current_set("c00")
+    p._api_walk_start("c40")
+    assert p.graph.snapshot() == before
+    assert p.store.load_graph().snapshot() == stored

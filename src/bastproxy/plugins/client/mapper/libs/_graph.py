@@ -36,16 +36,75 @@ class Exit:
     touid: str = UNKNOWN_UID
     cost: int = 1
     requirement: Any = None
+    assumed: bool = False
 
     def to_dict(self) -> dict[str, Any]:
-        """Return the exit as a plain dict."""
-        return {
+        """Return the exit as a plain dict, with ``assumed`` only for an assumed exit."""
+        data: dict[str, Any] = {
             "fromuid": self.fromuid,
             "touid": self.touid,
             "dir": self.dir,
             "cost": self.cost,
             "requirement": self.requirement,
         }
+        if self.assumed:
+            data["assumed"] = True
+        return data
+
+
+# Added to the cost an adapter gives an assumed exit, so a known route is preferred.
+ASSUMED_EXTRA_COST = 1
+
+
+class AssumedExits:
+    """Wrap an adapter's provider of assumed exits so a search can call it safely.
+
+    ``provider(uid)`` returns dicts with ``dir``, ``touid`` and an optional ``cost``
+    (default 1). Calling this object returns ``Exit`` objects marked assumed, each
+    costing the provider's cost plus ``ASSUMED_EXTRA_COST``. It never raises: items that
+    are not valid are dropped and counted in ``bad``, and the first exception the
+    provider raised is kept in ``error``. It may run in a worker thread, so it logs
+    nothing; the owner reads ``error`` and ``bad`` after the search.
+    """
+
+    def __init__(self, provider: Callable[[str], Any]) -> None:
+        """Wrap ``provider``."""
+        self._provider = provider
+        self.error: Exception | None = None
+        self.bad = 0
+
+    def __call__(self, uid: str) -> list[Exit]:
+        """Return the assumed exits from ``uid``."""
+        try:
+            items = list(self._provider(uid))
+        except Exception as exc:
+            if self.error is None:
+                self.error = exc
+            return []
+        exits: list[Exit] = []
+        for item in items:
+            exit_ = self._build(uid, item)
+            if exit_ is None:
+                self.bad += 1
+            else:
+                exits.append(exit_)
+        return exits
+
+    @staticmethod
+    def _build(uid: str, item: Any) -> Exit | None:
+        """Return the exit for one provider item, or None when it is not valid."""
+        if not isinstance(item, dict):
+            return None
+        direction = item.get("dir")
+        touid = item.get("touid")
+        cost = item.get("cost", 1)
+        if not isinstance(direction, str) or not direction:
+            return None
+        if not isinstance(touid, str) or touid in (UNKNOWN_UID, ANYWHERE_UID, RECALL_UID, uid):
+            return None
+        if isinstance(cost, bool) or not isinstance(cost, int) or cost < 0:
+            return None
+        return Exit(uid, direction, touid, cost + ASSUMED_EXTRA_COST, None, True)
 
 
 def requirement_key(requirement: Any) -> str:
@@ -188,6 +247,7 @@ def find_path(
     portals: bool = True,
     recalls: bool = True,
     preferred: Callable[[Exit], bool] | None = None,
+    assumed: Callable[[str], list[Exit]] | None = None,
 ) -> PathResult | None:
     """Find the cheapest path from ``start`` to ``target``.
 
@@ -202,18 +262,22 @@ def find_path(
     With ``preferred`` set, the exits of a room it accepts are relaxed first, so on an
     equal cost and step count an exit it accepts beats an exit to the same room it does
     not, whatever order they were stored in. A lower cost still wins.
+    With ``assumed`` set, it gives the assumed exits from a room (``AssumedExits``). From
+    a room the graph stores, one is used only when the room has a stored exit in the same
+    direction to an unexplored room; from a room the graph does not store, all are used.
+    On an equal cost the path with fewer assumed steps wins, then the one with fewer steps.
     """
     if start == target:
         return PathResult(0, [])
     counter = itertools.count()
-    best: dict[str, int] = {start: 0}
+    best: dict[str, tuple[int, int]] = {start: (0, 0)}
     came: dict[str, tuple[str, Exit]] = {}
-    heap: list[tuple[int, int, int, str]] = [(0, 0, next(counter), start)]
+    heap: list[tuple[int, int, int, int, str]] = [(0, 0, 0, next(counter), start)]
     portals_done = False
     recall_done = False
     while heap:
-        cost, steps, _tie, uid = heapq.heappop(heap)
-        if cost > best.get(uid, cost):
+        cost, used, steps, _tie, uid = heapq.heappop(heap)
+        if (cost, used) > best.get(uid, (cost, used)):
             continue
         if uid == target:
             path: list[Exit] = []
@@ -236,17 +300,31 @@ def find_path(
         if recalls and not recall_done and NORECALL_FLAG not in flags:
             recall_done = True
             candidates += graph.exits_from(RECALL_UID)
+        if assumed is not None:
+            candidates += _usable_assumed(graph, uid, candidates, assumed(uid))
         if preferred is not None:
             candidates.sort(key=lambda e: not preferred(e))
         for exit_ in candidates:
             if exit_.touid == UNKNOWN_UID or not allowed(exit_):
                 continue
-            new_cost = cost + exit_.cost
-            if exit_.touid not in best or new_cost < best[exit_.touid]:
-                best[exit_.touid] = new_cost
+            new = (cost + exit_.cost, used + exit_.assumed)
+            if exit_.touid not in best or new < best[exit_.touid]:
+                best[exit_.touid] = new
                 came[exit_.touid] = (uid, exit_)
-                heapq.heappush(heap, (new_cost, steps + 1, next(counter), exit_.touid))
+                heapq.heappush(heap, (*new, steps + 1, next(counter), exit_.touid))
     return None
+
+
+def _usable_assumed(graph: MapGraph, uid: str, stored: list[Exit], extra: list[Exit]) -> list[Exit]:
+    """Return the assumed exits a search may use from ``uid``.
+
+    A room the graph stores keeps its stored exits: an assumed exit stands in only for a
+    stored exit in the same direction whose destination is unexplored.
+    """
+    if not extra or not graph.has_room(uid):
+        return extra
+    unexplored = {e.dir for e in stored if e.touid == UNKNOWN_UID}
+    return [e for e in extra if e.dir in unexplored]
 
 
 def speedwalk(steps: Iterable[Exit] | list[str], separator: str) -> str:

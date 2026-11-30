@@ -90,6 +90,55 @@ def build_map(plugin: Any) -> None:
     plugin._api_exit_add("F", "up", "-1")
 
 
+GRID_DIRS = {"e": (1, 0), "w": (-1, 0), "n": (0, -1), "s": (0, 1)}
+
+
+def grid_provider(
+    width: int, height: int, walls: frozenset[str] = frozenset()
+) -> Callable[[str], list[dict[str, Any]]]:
+    """Return a provider for a made-up ``width`` x ``height`` grid, uids ``c{x}{y}``.
+
+    A cell in ``walls`` cannot be entered. The provider reads only its arguments.
+    """
+
+    def provider(uid: str) -> list[dict[str, Any]]:
+        x, y = int(uid[1]), int(uid[2])
+        exits: list[dict[str, Any]] = []
+        for direction, (dx, dy) in GRID_DIRS.items():
+            nx, ny = x + dx, y + dy
+            if 0 <= nx < width and 0 <= ny < height and f"c{nx}{ny}" not in walls:
+                exits.append({"dir": direction, "touid": f"c{nx}{ny}"})
+        return exits
+
+    return provider
+
+
+def grid_factory(
+    width: int = 5,
+    height: int = 3,
+    walls: frozenset[str] = frozenset(),
+    calls: list[Any] | None = None,
+) -> Callable[[dict[str, Any]], Callable[[str], list[dict[str, Any]]]]:
+    """Return an assumed exit factory for the grid; ``calls`` records each factory call."""
+
+    def factory(args: dict[str, Any]) -> Callable[[str], list[dict[str, Any]]]:
+        if calls is not None:
+            calls.append(args)
+        return grid_provider(width, height, walls)
+
+    return factory
+
+
+def build_grid(plugin: Any) -> None:
+    """Store the two end cells ``c00`` and ``c40`` of the grid, with unexplored exits."""
+    for uid in ("c00", "c40"):
+        plugin._api_room_add({"uid": uid, "name": uid, "area": "grid"})
+    for direction in ("e", "s"):
+        plugin._api_exit_add("c00", direction, "-1")
+    for direction in ("w", "s"):
+        plugin._api_exit_add("c40", direction, "-1")
+
+
 @pytest.fixture
 def harness(tmp_path: Path) -> Iterator[Harness]:
     """A MapperPlugin on a real database, with stub APIs and recorded sends."""
@@ -105,6 +154,7 @@ def harness(tmp_path: Path) -> Iterator[Harness]:
     plugin.movement_callbacks = {}
     plugin.step_callbacks = {}
     plugin.preference_callbacks = {}
+    plugin.extra_callbacks = {}
     plugin.marker_callbacks = {}
     plugin.terrain_color_maps = {}
     plugin.mismatches = {}
