@@ -131,6 +131,8 @@ def _object_errors(
             found += [f".{name} {e}" for e in errors(properties[name], item, root)]
         elif schema.get("additionalProperties") is False:
             found.append(f"has the extra property {name!r}")
+        elif isinstance(schema.get("additionalProperties"), dict):
+            found += [f".{name} {e}" for e in errors(schema["additionalProperties"], item, root)]
     return found
 
 

@@ -195,3 +195,16 @@ def test_a_title_that_is_not_text_is_refused(stub: Any, caplog: pytest.LogCaptur
     with caplog.at_level(logging.ERROR):
         assert add(stub, "grid", title=5) is None
     assert WebPlugin._api_web_provider_list(stub) == []
+
+
+def test_hints_reach_the_provider(stub: Any) -> None:
+    hints = {"fields": [{"name": "a", "label": "A"}], "open_on_change": True}
+    assert add(stub, "grid", title="Grid", hints=hints) == "test.caller.grid"
+    assert stub.routes.topic_hints() == {"test.caller.grid": {"title": "Grid", **hints}}
+
+
+def test_bad_hints_are_refused_and_logged(stub: Any, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.ERROR):
+        assert add(stub, "grid", hints={"colour": "red"}) is None
+    assert WebPlugin._api_web_provider_list(stub) == []
+    assert any("unknown provider hint keys" in r.getMessage() for r in caplog.records)

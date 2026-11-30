@@ -432,6 +432,7 @@ class WebPlugin(BasePlugin):
         kind: str = "json",
         event: str | None = None,
         title: str | None = None,
+        hints: dict[str, Any] | None = None,
     ) -> str | None:
         """Register a data provider; its data is served at ``/data/<plugin path>/<name>``.
 
@@ -446,6 +447,13 @@ class WebPlugin(BasePlugin):
         @Ykind@w       = ``json`` or ``table``
         @Yevent@w      = an event name; when it is raised, listeners are told the data changed
         @Ytitle@w      = the page heading, ``<title>`` and index entry; defaults to the topic
+        @Yhints@w      = display hints sent to socket clients in ``hello.topic_hints``; core
+                         only checks and passes them on. Keys: ``title`` (text; defaults to
+                         ``title``), ``fields`` (list of ``{name, label}`` to show, the rest
+                         hidden), ``countdown`` (list of field names holding an end time in
+                         epoch seconds), ``open_on_change`` (bool: open the topic's window
+                         when its data changes), ``empty`` (text shown for empty or null
+                         data). Unknown keys or bad types refuse the provider
 
         The topic is the path without the leading /data/ and with . for /. Returns the
         topic, or None (and logs an error) when the provider is refused.
@@ -456,7 +464,7 @@ class WebPlugin(BasePlugin):
             name,
             owner,
             lambda: self.routes.add_provider(
-                owner, name, snapshot, columns, kind, event, self._escape, title=title
+                owner, name, snapshot, columns, kind, event, self._escape, title=title, hints=hints
             ),
         )
         self._sync_provider_events(before)

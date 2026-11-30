@@ -132,12 +132,17 @@ class WebApp:
 
     def hello(self, connection_id: str) -> dict[str, Any]:
         """The first message of a socket; it carries a connection id, never the session id."""
+        extra: dict[str, Any] = {}
+        hints = self.routes.topic_hints()
+        if hints:
+            extra["topic_hints"] = hints
         return envelope(
             "hello",
             protocol=PROTOCOL_VERSION,
             proxy=self._proxy_version,
             connection=connection_id,
             topics=self.routes.topics(),
+            **extra,
         )
 
     async def dispatch(self, request: Request) -> Response:
