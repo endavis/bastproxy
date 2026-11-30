@@ -227,6 +227,25 @@ async def test_a_lockout_is_logged_with_the_address_only(caplog: pytest.LogCaptu
         assert secret not in text
 
 
+async def test_an_ipv6_64_shares_one_bucket() -> None:
+    login = Login()
+    for number in range(5):
+        await login.post("bad", client=f"2001:db8:1:2::{number + 1:x}", tls=True)
+    assert (await login.post(FULL, client="2001:db8:1:2:ffff::9", tls=True)).status == 401
+    assert (await login.post(FULL, client="2001:db8:1:3::1", tls=True)).status == 303
+
+
+async def test_many_addresses_lock_login_globally_until_it_expires() -> None:
+    login = Login()
+    login.app.limiter.global_max = 12
+    for number in range(12):
+        await login.post("bad", client=f"203.0.113.{number}", tls=True)
+    assert login.app.limiter.global_locked()
+    assert (await login.post(FULL, client="198.51.100.1", tls=True)).status == 401
+    login.clock.now = 15 * 60
+    assert (await login.post(FULL, client="198.51.100.1", tls=True)).status == 303
+
+
 # ---- CSRF ----
 
 

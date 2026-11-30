@@ -30,6 +30,7 @@ from ._auth import (
     FormTokens,
     LoginLimiter,
     check_password,
+    client_bucket,
     safe_next,
 )
 from ._client import read_client_file
@@ -315,14 +316,22 @@ class WebApp:
             text = f"Password login is off. Set the proxy password with {self._password_command()}."
             return message_response(HTTPStatus.FORBIDDEN, text)
         logger = get_logger(LOGGER_NAME)
-        address = request.client
+        address = client_bucket(request.client)
         locked = self.limiter.locked(address)
         matched = check_password(request.form.get("password", ""), full, view)
         if locked or matched is None:
             if not locked and self.limiter.fail(address):
-                logger.warning(
-                    "web login locked out %s for %d seconds", address, int(self.limiter.lockout)
-                )
+                if self.limiter.global_locked():
+                    logger.warning(
+                        "web login locked out for all addresses for %d seconds",
+                        int(self.limiter.lockout),
+                    )
+                else:
+                    logger.warning(
+                        "web login locked out %s for %d seconds",
+                        address,
+                        int(self.limiter.lockout),
+                    )
             elif not locked:
                 logger.info("web login failed from %s", address)
             await self._sleep(self._fail_delay)

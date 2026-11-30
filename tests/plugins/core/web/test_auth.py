@@ -10,6 +10,7 @@ from bastproxy.plugins.core.web.libs._auth import (
     FormTokens,
     LoginLimiter,
     check_password,
+    client_bucket,
     safe_next,
 )
 
@@ -61,6 +62,70 @@ def test_the_address_table_is_capped() -> None:
         limiter.fail(name)
     assert len(limiter._failures) == 3
     assert "a" not in limiter._failures
+
+
+def test_cap_overflow_keeps_an_active_lockout() -> None:
+    limiter = LoginLimiter(cap=3, global_max=10_000)
+    for _ in range(5):
+        limiter.fail("victim")
+    assert limiter.locked("victim")
+    for number in range(50):
+        limiter.fail(f"other-{number}")
+    assert limiter.locked("victim")
+    assert len(limiter._failures) <= 3
+
+
+def test_locked_entries_are_dropped_only_after_they_expire() -> None:
+    limiter, clock = make()
+    limiter.cap = 2
+    limiter.global_max = 10_000
+    for name in ("a", "b", "c"):
+        for _ in range(5):
+            limiter.fail(name)
+    assert all(limiter.locked(name) for name in "abc")
+    clock.now = 15 * 60
+    limiter.fail("d")
+    assert not any(limiter.locked(name) for name in "abc")
+    assert len(limiter._locked) <= 1
+
+
+@pytest.mark.parametrize(
+    ("address", "expected"),
+    [
+        ("127.0.0.1", "127.0.0.1"),
+        ("2001:db8:1:2:aaaa:bbbb:cccc:dddd", "2001:db8:1:2::/64"),
+        ("2001:db8:1:2:1111:2222:3333:4444", "2001:db8:1:2::/64"),
+        ("2001:db8:1:3::1", "2001:db8:1:3::/64"),
+        ("::ffff:192.0.2.7", "192.0.2.7"),
+        ("not-an-address", "not-an-address"),
+    ],
+)
+def test_client_bucket(address: str, expected: str) -> None:
+    assert client_bucket(address) == expected
+
+
+def test_the_global_budget_locks_every_login_and_expires() -> None:
+    limiter, clock = make()
+    limiter.global_max = 10
+    started = [limiter.fail(f"addr-{number}") for number in range(10)]
+    assert started == [False] * 9 + [True]
+    assert limiter.global_locked()
+    assert limiter.locked("never-seen")
+    clock.now = 15 * 60 - 1
+    assert limiter.locked("never-seen")
+    clock.now = 15 * 60
+    assert not limiter.global_locked()
+    assert not limiter.locked("never-seen")
+
+
+def test_failures_outside_the_window_do_not_count_toward_the_global_budget() -> None:
+    limiter, clock = make()
+    limiter.global_max = 10
+    for number in range(9):
+        limiter.fail(f"addr-{number}")
+    clock.now = 15 * 60 + 1
+    limiter.fail("late")
+    assert not limiter.global_locked()
 
 
 def test_a_form_token_verifies_only_its_own_pair() -> None:

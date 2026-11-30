@@ -9,6 +9,7 @@
 # Standard Library
 import hashlib
 import hmac
+import ipaddress
 import re
 import secrets
 import time
@@ -27,15 +28,36 @@ MAX_FAILURES = 5
 FAILURE_WINDOW = 15 * 60
 LOCKOUT_SECONDS = 15 * 60
 MAX_ADDRESSES = 1000
+GLOBAL_MAX_FAILURES = 50
 MAX_NEXT = 512
 
 _NEXT_RE = re.compile(r"^[\x20-\x7e]+$")
 
 
-class LoginLimiter:
-    """Per-address failure counting: too many failures in a window lock the address out.
+def client_bucket(address: str) -> str:
+    """The limiter key of a client: an IPv4 address as is, an IPv6 address as its /64 network.
 
-    A lockout expires by itself. At most ``cap`` addresses are kept, oldest dropped first.
+    An IPv4-mapped IPv6 address is keyed as the IPv4 address. A value that is not an address
+    is returned unchanged.
+    """
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return str(ip.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{address}/64", strict=False))
+    return str(ip)
+
+
+class LoginLimiter:
+    """Failure counting: too many failures in a window lock a client, or every client, out.
+
+    Per key (see ``client_bucket``), ``max_failures`` failures in ``window`` lock it out for
+    ``lockout`` seconds. Across all keys, ``global_max`` failures in ``window`` lock every
+    login out for ``lockout`` seconds. Lockouts expire by themselves. At most ``cap`` keys
+    with failures are kept, oldest dropped first; a key that is locked out is never dropped.
     """
 
     def __init__(
@@ -45,22 +67,25 @@ class LoginLimiter:
         window: float = FAILURE_WINDOW,
         lockout: float = LOCKOUT_SECONDS,
         cap: int = MAX_ADDRESSES,
+        global_max: int = GLOBAL_MAX_FAILURES,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.max_failures = max_failures
         self.window = window
         self.lockout = lockout
         self.cap = cap
+        self.global_max = global_max
         self._clock = clock
         self._failures: OrderedDict[str, deque[float]] = OrderedDict()
         self._locked: dict[str, float] = {}
+        self._global: deque[float] = deque()
+        self._global_until = 0.0
 
     def _prune(self, address: str) -> None:
         now = self._clock()
         until = self._locked.get(address)
         if until is not None and until <= now:
             del self._locked[address]
-            self._failures.pop(address, None)
         failures = self._failures.get(address)
         if failures is not None:
             while failures and failures[0] <= now - self.window:
@@ -68,26 +93,42 @@ class LoginLimiter:
             if not failures:
                 del self._failures[address]
 
+    def global_locked(self) -> bool:
+        """True while every login is locked out."""
+        return self._global_until > self._clock()
+
     def locked(self, address: str) -> bool:
-        """True while the address is locked out."""
+        """True while the address, or every address, is locked out."""
         self._prune(address)
-        return address in self._locked
+        return address in self._locked or self.global_locked()
 
     def fail(self, address: str) -> bool:
-        """Count a failure; return True when it locks the address out."""
+        """Count a failure; return True when it starts a lockout."""
         self._prune(address)
-        if address in self._locked:
+        if address in self._locked or self.global_locked():
             return False
+        now = self._clock()
+        self._global.append(now)
+        while self._global and self._global[0] <= now - self.window:
+            self._global.popleft()
+        started = False
+        if len(self._global) >= self.global_max:
+            self._global_until = now + self.lockout
+            self._global.clear()
+            started = True
         failures = self._failures.setdefault(address, deque())
         self._failures.move_to_end(address)
-        failures.append(self._clock())
-        locked = len(failures) >= self.max_failures
-        if locked:
-            self._locked[address] = self._clock() + self.lockout
+        failures.append(now)
+        if len(failures) >= self.max_failures:
+            # a locked key lives only in _locked, so dropping old failures never frees it
+            del self._failures[address]
+            self._locked[address] = now + self.lockout
+            started = True
         while len(self._failures) > self.cap:
-            dropped, _ = self._failures.popitem(last=False)
-            self._locked.pop(dropped, None)
-        return locked
+            self._failures.popitem(last=False)
+        if len(self._locked) > self.cap:
+            self._locked = {key: until for key, until in self._locked.items() if until > now}
+        return started
 
     def succeed(self, address: str) -> None:
         """Forget the failures of an address after a good login."""

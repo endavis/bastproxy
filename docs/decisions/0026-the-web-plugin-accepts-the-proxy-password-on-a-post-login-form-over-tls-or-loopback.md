@@ -26,7 +26,7 @@ ADR-0022's "The proxy password over HTTP" and "POST handlers" rejections no long
 - The POST is served only over TLS or from a loopback peer. Elsewhere it is refused before any body is read. `X-Forwarded-For` is never trusted.
 - The body is read only for this route: urlencoded, at most 2048 bytes, with a read timeout. Every other POST still gets 405.
 - Passwords are compared with `hmac.compare_digest`, always both candidates. The password is never logged, rendered or recorded.
-- Failures are limited per client address: 5 failures in 15 minutes lock the address out for 15 minutes, and the lockout expires on its own. Every failure, including a correct password during a lockout, gets the same 401 and the same delay. Failures and lockouts are logged with the address only.
+- Failures are limited per client, an IPv4 address or an IPv6 /64 network: 5 failures in 15 minutes lock the client out for 15 minutes, and the lockout expires on its own. A global budget of 50 failures in 15 minutes across all clients locks every login out for 15 minutes. The tracking table is capped and never drops a client that is locked out. Every failure, including a correct password during a lockout, gets the same 401 and the same delay. Failures and lockouts are logged with the address only.
 - CSRF: a `Sec-Fetch-Site` and `Origin` check, plus a stateless double-submit token (a `bplogin` cookie and an HMAC form field). The CSP still forbids framing.
 - Login is refused while the proxy password is still the default.
 - An unauthenticated `/webclient/` request redirects to `/login?next=/webclient/` instead of answering 401.
