@@ -28,7 +28,11 @@ MAX_FAILURES = 5
 FAILURE_WINDOW = 15 * 60
 LOCKOUT_SECONDS = 15 * 60
 MAX_ADDRESSES = 1000
-GLOBAL_MAX_FAILURES = 50
+# past this many failures across all clients within the window, each failed attempt is delayed
+# SLOWDOWN_STEP seconds more per extra failure, up to SLOWDOWN_MAX seconds
+SLOWDOWN_THRESHOLD = 50
+SLOWDOWN_STEP = 0.5
+SLOWDOWN_MAX = 30.0
 MAX_NEXT = 512
 
 _NEXT_RE = re.compile(r"^[\x20-\x7e]+$")
@@ -52,12 +56,14 @@ def client_bucket(address: str) -> str:
 
 
 class LoginLimiter:
-    """Failure counting: too many failures in a window lock a client, or every client, out.
+    """Failure counting: too many failures in a window lock a client out, and slow every client.
 
     Per key (see ``client_bucket``), ``max_failures`` failures in ``window`` lock it out for
-    ``lockout`` seconds. Across all keys, ``global_max`` failures in ``window`` lock every
-    login out for ``lockout`` seconds. Lockouts expire by themselves. At most ``cap`` keys
-    with failures are kept, oldest dropped first; a key that is locked out is never dropped.
+    ``lockout`` seconds; this is the only hard refusal. Across all keys, failures past
+    ``threshold`` within ``window`` make ``slowdown`` grow by ``step`` seconds per extra
+    failure, up to ``max_delay``; it never refuses anything and ends with the window. Lockouts
+    expire by themselves. At most ``cap`` keys with failures are kept, oldest dropped first; a
+    key that is locked out is never dropped.
     """
 
     def __init__(
@@ -67,19 +73,23 @@ class LoginLimiter:
         window: float = FAILURE_WINDOW,
         lockout: float = LOCKOUT_SECONDS,
         cap: int = MAX_ADDRESSES,
-        global_max: int = GLOBAL_MAX_FAILURES,
+        threshold: int = SLOWDOWN_THRESHOLD,
+        step: float = SLOWDOWN_STEP,
+        max_delay: float = SLOWDOWN_MAX,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.max_failures = max_failures
         self.window = window
         self.lockout = lockout
         self.cap = cap
-        self.global_max = global_max
+        self.threshold = threshold
+        self.step = step
+        self.max_delay = max_delay
         self._clock = clock
         self._failures: OrderedDict[str, deque[float]] = OrderedDict()
         self._locked: dict[str, float] = {}
-        self._global: deque[float] = deque()
-        self._global_until = 0.0
+        # old entries drop with the window; the bound keeps a flood from growing it
+        self._global: deque[float] = deque(maxlen=threshold + int(max_delay / step) + 2)
 
     def _prune(self, address: str) -> None:
         now = self._clock()
@@ -93,29 +103,30 @@ class LoginLimiter:
             if not failures:
                 del self._failures[address]
 
-    def global_locked(self) -> bool:
-        """True while every login is locked out."""
-        return self._global_until > self._clock()
-
-    def locked(self, address: str) -> bool:
-        """True while the address, or every address, is locked out."""
-        self._prune(address)
-        return address in self._locked or self.global_locked()
-
-    def fail(self, address: str) -> bool:
-        """Count a failure; return True when it starts a lockout."""
-        self._prune(address)
-        if address in self._locked or self.global_locked():
-            return False
+    def slowdown(self) -> float:
+        """Extra seconds to delay a failed attempt now; 0 while few clients are failing."""
         now = self._clock()
-        self._global.append(now)
         while self._global and self._global[0] <= now - self.window:
             self._global.popleft()
+        over = len(self._global) - self.threshold
+        if over < 0:
+            return 0.0
+        return min(self.max_delay, self.step * (over + 1))
+
+    def locked(self, address: str) -> bool:
+        """True while the address is locked out."""
+        self._prune(address)
+        return address in self._locked
+
+    def fail(self, address: str) -> bool:
+        """Count a failure; return True when it locks the address out."""
+        self._prune(address)
+        if address in self._locked:
+            return False
+        now = self._clock()
+        self.slowdown()
+        self._global.append(now)
         started = False
-        if len(self._global) >= self.global_max:
-            self._global_until = now + self.lockout
-            self._global.clear()
-            started = True
         failures = self._failures.setdefault(address, deque())
         self._failures.move_to_end(address)
         failures.append(now)

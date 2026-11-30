@@ -235,15 +235,73 @@ async def test_an_ipv6_64_shares_one_bucket() -> None:
     assert (await login.post(FULL, client="2001:db8:1:3::1", tls=True)).status == 303
 
 
-async def test_many_addresses_lock_login_globally_until_it_expires() -> None:
+async def test_failures_across_many_addresses_are_delayed_more_and_more_up_to_a_cap() -> None:
     login = Login()
-    login.app.limiter.global_max = 12
-    for number in range(12):
+    limiter = login.app.limiter
+    limiter.threshold = 3
+    limiter.step = 2.0
+    limiter.max_delay = 5.0
+    for number in range(7):
         await login.post("bad", client=f"203.0.113.{number}", tls=True)
-    assert login.app.limiter.global_locked()
-    assert (await login.post(FULL, client="198.51.100.1", tls=True)).status == 401
+    # the base delay each time; from the third failure 2, 4, then the 5 second cap
+    assert login.delays == [1.0, 1.0, 1.0, 2.0, 1.0, 4.0, 1.0, 5.0, 1.0, 5.0, 1.0, 5.0]
+
+
+async def test_a_correct_password_is_not_delayed_or_refused_during_the_slowdown() -> None:
+    login = Login()
+    login.app.limiter.threshold = 3
+    for number in range(8):
+        await login.post("bad", client=f"203.0.113.{number}", tls=True)
+    login.delays.clear()
+    response = await login.post(FULL, client="198.51.100.1", tls=True)
+    assert response.status == 303
+    assert login.delays == []
+
+
+async def test_the_slowdown_expires() -> None:
+    login = Login()
+    login.app.limiter.threshold = 3
+    for number in range(8):
+        await login.post("bad", client=f"203.0.113.{number}", tls=True)
     login.clock.now = 15 * 60
-    assert (await login.post(FULL, client="198.51.100.1", tls=True)).status == 303
+    login.delays.clear()
+    await login.post("bad", client="203.0.113.99", tls=True)
+    assert login.delays == [1.0]
+
+
+async def test_a_locked_client_is_still_refused_during_the_slowdown() -> None:
+    login = Login()
+    login.app.limiter.threshold = 3
+    for _ in range(5):
+        await login.post("bad", client="203.0.113.7", tls=True)
+    assert (await login.post(FULL, client="203.0.113.7", tls=True)).status == 401
+
+
+async def test_concurrent_delayed_responses_are_bounded() -> None:
+    login = Login()
+    login.app.limiter.threshold = 0
+    login.app._max_slow_pending = 3
+    gate = asyncio.Event()
+
+    async def slow_sleep(seconds: float) -> None:
+        if seconds > 1.0:
+            await gate.wait()
+
+    login.app._sleep = slow_sleep
+    tasks = [
+        asyncio.ensure_future(login.post("bad", client=f"203.0.113.{n}", tls=True))
+        for n in range(10)
+    ]
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert login.app._slow_pending == 3
+    done = [task for task in tasks if task.done()]
+    assert len(done) == 7
+    assert {task.result().status for task in done} == {401}
+    gate.set()
+    results = await asyncio.gather(*tasks)
+    assert {r.status for r in results} == {401}
+    assert login.app._slow_pending == 0
 
 
 # ---- CSRF ----

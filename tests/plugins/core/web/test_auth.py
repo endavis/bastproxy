@@ -65,7 +65,7 @@ def test_the_address_table_is_capped() -> None:
 
 
 def test_cap_overflow_keeps_an_active_lockout() -> None:
-    limiter = LoginLimiter(cap=3, global_max=10_000)
+    limiter = LoginLimiter(cap=3, threshold=10_000)
     for _ in range(5):
         limiter.fail("victim")
     assert limiter.locked("victim")
@@ -78,7 +78,7 @@ def test_cap_overflow_keeps_an_active_lockout() -> None:
 def test_locked_entries_are_dropped_only_after_they_expire() -> None:
     limiter, clock = make()
     limiter.cap = 2
-    limiter.global_max = 10_000
+    limiter.threshold = 10_000
     for name in ("a", "b", "c"):
         for _ in range(5):
             limiter.fail(name)
@@ -104,28 +104,36 @@ def test_client_bucket(address: str, expected: str) -> None:
     assert client_bucket(address) == expected
 
 
-def test_the_global_budget_locks_every_login_and_expires() -> None:
-    limiter, clock = make()
-    limiter.global_max = 10
-    started = [limiter.fail(f"addr-{number}") for number in range(10)]
-    assert started == [False] * 9 + [True]
-    assert limiter.global_locked()
-    assert limiter.locked("never-seen")
-    clock.now = 15 * 60 - 1
-    assert limiter.locked("never-seen")
-    clock.now = 15 * 60
-    assert not limiter.global_locked()
+def test_the_slowdown_grows_past_the_threshold_up_to_the_cap_and_never_locks() -> None:
+    limiter, _ = make()
+    limiter.threshold = 10
+    limiter.step = 0.5
+    limiter.max_delay = 2.0
+    delays = []
+    for number in range(16):
+        assert limiter.fail(f"addr-{number}") is False
+        delays.append(limiter.slowdown())
+    assert delays[:9] == [0.0] * 9
+    assert delays[9:] == [0.5, 1.0, 1.5, 2.0, 2.0, 2.0, 2.0]
     assert not limiter.locked("never-seen")
 
 
-def test_failures_outside_the_window_do_not_count_toward_the_global_budget() -> None:
+def test_the_slowdown_ends_with_the_window() -> None:
     limiter, clock = make()
-    limiter.global_max = 10
-    for number in range(9):
+    limiter.threshold = 10
+    for number in range(12):
         limiter.fail(f"addr-{number}")
-    clock.now = 15 * 60 + 1
-    limiter.fail("late")
-    assert not limiter.global_locked()
+    assert limiter.slowdown() > 0
+    clock.now = 15 * 60
+    assert limiter.slowdown() == 0.0
+
+
+def test_the_slowdown_history_is_bounded() -> None:
+    limiter, _ = make()
+    for number in range(5000):
+        limiter.fail(f"addr-{number}")
+    assert len(limiter._global) <= 50 + 60 + 2
+    assert limiter.slowdown() == 30.0
 
 
 def test_a_form_token_verifies_only_its_own_pair() -> None:
