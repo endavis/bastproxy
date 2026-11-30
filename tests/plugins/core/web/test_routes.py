@@ -225,7 +225,7 @@ async def test_no_session_forged_or_expired_session_is_401_with_the_hint(
     assert (await env.get(path, "forged-session-id"))[0] == 401
     sid = await env.login()
     assert (await env.get(path, sid))[0] == 200
-    env.app.sessions._clock = lambda: time.monotonic() + 13 * 3600  # reason: expire the session
+    env.app.sessions._clock = lambda: time.time() + 13 * 3600  # reason: expire the session
     assert (await env.get(path, sid))[0] == 401
 
 

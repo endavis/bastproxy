@@ -5,6 +5,7 @@ import logging
 import socket
 import ssl
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -40,6 +41,8 @@ HELPERS = (
     "_refuse",
     "_escape",
     "_remove_routes",
+    "_sessions_file",
+    "_apply_session_persistence",
 )
 
 
@@ -102,8 +105,10 @@ class _Stub:
             "keyfile": "",
             "publicurl": "",
             "sessionhours": 12,
+            "persistsessions": True,
             "clientdir": "",
         }
+        self.plugin_info = SimpleNamespace(data_directory=base / "plugin_data")
         self.caller = "plugins.test.caller"
         self.unloaded = ""
         self.current_event = ""
@@ -162,6 +167,7 @@ def test_settings_and_defaults(stub: Any) -> None:
         "keyfile": "",
         "publicurl": "",
         "sessionhours": 12,
+        "persistsessions": True,
         "clientdir": "",
     }
 

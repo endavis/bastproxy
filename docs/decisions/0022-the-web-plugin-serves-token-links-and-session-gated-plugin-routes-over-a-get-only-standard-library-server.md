@@ -27,7 +27,7 @@ This ADR records the whole design so the three parts follow one decision.
 ## Decision
 
 - **Standard library only.** A minimal GET-only HTTP/1.1 handler on `asyncio.start_server`, with TLS from `ssl.SSLContext`. No dependency is added. `http.server` is not used: it blocks and runs in threads, and the proxy's API, records and plugins are not thread-safe.
-- **A core plugin, off by default.** `plugins.core.web` is loaded as every core plugin is (the loader marks them required), and listens only when `enabled` is true. Settings: `enabled`, `port` (9998), `bindaddress` (`127.0.0.1`), `certfile`, `keyfile`, `publicurl`, and with sessions `sessionhours`.
+- **A core plugin, off by default.** `plugins.core.web` is loaded as every core plugin is (the loader marks them required), and listens only when `enabled` is true. Settings: `enabled`, `port` (9998), `bindaddress` (`127.0.0.1`), `certfile`, `keyfile`, `publicurl`, and with sessions `sessionhours` and `persistsessions`.
 - **The server starts in a queued task.** asyncio's accept callback copies the context current when `start_server` is called, so a server started from a command would give every connection that command's record context. Start and restart go through `libs.asynch:task.add`, which creates the task with a fresh context.
 - **Unload order.** An `uninitialize` hook at priority 10 closes the listener, aborts open connections and bumps a generation counter so a queued start exits, before the base hook at 100 raises `ev_plugin_unloaded`.
 - **Page links with tokens, not the password.** `plugins.core.web:web.page.add(owner, title, lines) -> url` stores a page in memory (at most 50, one hour, oldest dropped first) behind `/p/<secrets.token_urlsafe(32)>`. The link is the credential. The proxy password is never used over HTTP. The API returns `""` when the server is disabled so callers can say so. Pages are rendered once when added.
@@ -63,7 +63,7 @@ Tokens in the URL give a link that works in any browser and expires, without sen
 
 - The web plugin is always loaded, because it is a core plugin; `enabled` decides whether it listens.
 - Page links appear in command replies, so in client scrollback and in the record of the command. They expire with the page.
-- Pages and sessions are in memory; a restart drops them. A reload of the web plugin carries the pages over.
+- Pages are in memory; a restart drops them. A reload of the web plugin carries the pages over. Sessions are kept across a restart while `persistsessions` (default on) is set: only the SHA-256 hash of each token, its kind and its absolute expiry are saved, in `sessions.json` in the plugin data directory (mode 0600, written atomically); with it off sessions are in memory only (issue #910).
 - A handler that does slow work must use `asyncio.to_thread` on a snapshot; API calls are not thread-safe, so colour conversion and page rendering stay on the loop.
 - Parts 2 and 3 add to this plugin without changing the part 1 behaviour: the dispatch order is method check, `/p/<token>`, then (later) static, login, `/`, routes, and 404.
 - [ADR-0025](0025-the-web-plugin-serves-pages-and-a-client-websocket-from-one-listener-with-shared-sessions-and-data-providers.md) amends this: data providers sit alongside routes in the same table (issue #840), and the listener later also accepts WebSocket upgrades. Successful files under `/webclient/` (issue #846) carry the ADR-0022 policy plus `connect-src 'self'` and `font-src 'self'`.
@@ -78,6 +78,7 @@ Tokens in the URL give a link that works in any browser and expires, without sen
 - Issue #909: `POST /login` accepts the proxy password over TLS or loopback (ADR-0026)
 - Issue #842: `/ws` is answered on the same listener, with the same sessions (ADR-0025)
 - Issue #861: `bindaddress` takes a comma-separated list, such as `0.0.0.0,::`; the loopback rule applies to every entry, so plain http needs all of them loopback
+- Issue #910: sessions are kept across a restart (`persistsessions`), as token hashes in a 0600 file
 - endavis/bastproxy-aardwolf#127: Aardwolf mapper pages
 - endavis/bastproxy-aardwolf#128: statdb tables and charts
 

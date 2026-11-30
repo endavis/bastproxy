@@ -7,14 +7,20 @@
 """The in-memory stores: pages, login tokens, sessions and routes."""
 
 # Standard Library
+import contextlib
 import copy
+import hashlib
 import inspect
+import json
+import math
+import os
 import re
 import secrets
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from bastproxy.libs.logger import get_logger
@@ -117,49 +123,81 @@ class LoginTokens:
         return self.take(token) is not None
 
 
-class SessionStore:
-    """Login sessions, in memory only, capped, oldest dropped first."""
+SESSION_FILE_VERSION = 1
+_HASH_RE = re.compile(r"[0-9a-f]{64}")
 
-    def __init__(self, cap: int = 20, clock: Callable[[], float] = time.monotonic) -> None:
+
+def _token_hash(token: str) -> str:
+    """The SHA-256 hex digest of a session token; only this is kept or saved."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+class SessionStore:
+    """Login sessions, capped, oldest dropped first, optionally kept in a file.
+
+    Sessions are keyed by the SHA-256 of the cookie token, so a token is never held after
+    ``create`` returns it. Expiries are wall-clock times, so a saved session keeps its
+    original expiry across a restart. With persistence on (``set_persistence``) every change
+    is saved to a file that holds hashes only, with owner-only permissions, written atomically.
+    """
+
+    def __init__(self, cap: int = 20, clock: Callable[[], float] = time.time) -> None:
         self.cap = cap
         self._clock = clock
         self._sessions: OrderedDict[str, float] = OrderedDict()
         self._view: set[str] = set()
+        self._path: Path | None = None
+
+    def _drop(self, key: str) -> None:
+        self._sessions.pop(key, None)
+        self._view.discard(key)
 
     def _prune(self) -> None:
         now = self._clock()
-        for sid in [s for s, expires in self._sessions.items() if expires <= now]:
-            del self._sessions[sid]
-            self._view.discard(sid)
+        expired = [s for s, expires in self._sessions.items() if expires <= now]
+        for key in expired:
+            self._drop(key)
+        if expired:
+            self._save()
+
+    def _evict(self) -> bool:
+        """Drop the oldest sessions beyond the cap; True when any were dropped."""
+        dropped = False
+        while len(self._sessions) > self.cap:
+            oldest = next(iter(self._sessions))
+            self._drop(oldest)
+            dropped = True
+        return dropped
 
     def create(self, lifetime_s: float, *, view_only: bool = False) -> str:
         """Start a session that lasts ``lifetime_s`` seconds and return its id."""
         self._prune()
         sid = secrets.token_urlsafe(32)
-        self._sessions[sid] = self._clock() + lifetime_s
+        key = _token_hash(sid)
+        self._sessions[key] = self._clock() + lifetime_s
         if view_only:
-            self._view.add(sid)
-        while len(self._sessions) > self.cap:
-            dropped, _ = self._sessions.popitem(last=False)
-            self._view.discard(dropped)
+            self._view.add(key)
+        self._evict()
+        self._save()
         return sid
 
     def is_view_only(self, sid: str | None) -> bool:
         """True when the id belongs to a live view-only session."""
-        self._prune()
-        return sid is not None and sid in self._sessions and sid in self._view
+        return self.lookup(sid) is True
 
     def is_valid(self, sid: str | None) -> bool:
         """True when the id belongs to a live session."""
-        self._prune()
-        return sid is not None and sid in self._sessions
+        return self.lookup(sid) is not None
 
     def lookup(self, sid: str | None) -> bool | None:
         """Read a session once: None when there is no live session, else True when view-only."""
         self._prune()
-        if sid is None or sid not in self._sessions:
+        if sid is None:
             return None
-        return sid in self._view
+        key = _token_hash(sid)
+        if key not in self._sessions:
+            return None
+        return key in self._view
 
     def clear(self) -> int:
         """End every session and return how many there were."""
@@ -167,12 +205,110 @@ class SessionStore:
         count = len(self._sessions)
         self._sessions.clear()
         self._view.clear()
+        self._save()
         return count
 
     def count(self) -> int:
         """Return the number of live sessions."""
         self._prune()
         return len(self._sessions)
+
+    def set_persistence(self, path: Path, *, enabled: bool) -> None:
+        """Turn the session file on or off.
+
+        On: load the file, merge it with the sessions held in memory, apply the cap and save.
+        Off: stop writing and remove the file. Calling it again with the same arguments changes
+        nothing.
+        """
+        if not enabled:
+            self._path = None
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                get_logger(LOGGER_NAME).error("could not remove %s", path, exc_info=True)
+            return
+        self._path = path
+        merged: OrderedDict[str, float] = OrderedDict()
+        # file entries come first, so the sessions held in memory count as the newest
+        for key, (expires, view) in self._load(path).items():
+            if key not in self._sessions:
+                merged[key] = expires
+                if view:
+                    self._view.add(key)
+        merged.update(self._sessions)
+        self._sessions = merged
+        self._prune()
+        self._evict()
+        self._save()
+
+    def _load(self, path: Path) -> dict[str, tuple[float, bool]]:
+        """Read the live, valid entries of a session file, newest ``cap`` only."""
+        log = get_logger(LOGGER_NAME)
+        try:
+            raw = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return {}
+        except (OSError, UnicodeDecodeError):
+            log.warning("could not read the session file %s; starting empty", path, exc_info=True)
+            return {}
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            log.warning("the session file %s is not valid JSON; starting empty", path)
+            return {}
+        if (
+            not isinstance(data, dict)
+            or data.get("version") != SESSION_FILE_VERSION
+            or not isinstance(data.get("sessions"), list)
+        ):
+            log.warning("the session file %s has an unknown format; starting empty", path)
+            return {}
+        now = self._clock()
+        found: dict[str, tuple[float, bool]] = {}
+        for entry in data["sessions"]:
+            if not isinstance(entry, dict):
+                continue
+            key, expires, view = entry.get("hash"), entry.get("expires"), entry.get("view_only")
+            if (
+                not isinstance(key, str)
+                or not _HASH_RE.fullmatch(key)
+                or isinstance(expires, bool)
+                or not isinstance(expires, int | float)
+                or not math.isfinite(expires)
+                or expires <= now
+                or not isinstance(view, bool)
+            ):
+                continue
+            found.pop(key, None)
+            found[key] = (float(expires), view)
+        return dict(list(found.items())[-self.cap :]) if self.cap > 0 else {}
+
+    def _save(self) -> None:
+        """Write the sessions atomically with owner-only permissions; a failure is logged."""
+        path = self._path
+        if path is None:
+            return
+        document = {
+            "version": SESSION_FILE_VERSION,
+            "sessions": [
+                {"hash": key, "expires": expires, "view_only": key in self._view}
+                for key, expires in self._sessions.items()
+            ],
+        }
+        temp = path.with_name(path.name + ".tmp")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            # created 0600 and set to 0600 before any data is written
+            descriptor = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            if hasattr(os, "fchmod"):
+                os.fchmod(descriptor, 0o600)
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                json.dump(document, handle)
+            os.replace(temp, path)
+        except OSError:
+            get_logger(LOGGER_NAME).error("could not save the sessions to %s", path, exc_info=True)
+            with contextlib.suppress(OSError):
+                temp.unlink(missing_ok=True)
 
 
 SUBPATH_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*(/[a-z0-9][a-z0-9_-]*)*$")

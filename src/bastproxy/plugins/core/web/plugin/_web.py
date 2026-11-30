@@ -150,12 +150,39 @@ class WebPlugin(BasePlugin):
         )
         add(
             self.plugin_id,
+            "persistsessions",
+            True,
+            bool,
+            "keep login sessions across a restart (hashes in a file in the plugin data directory)",
+        )
+        add(
+            self.plugin_id,
             "clientdir",
             "",
             str,
             "the directory of the built web client, served at /webclient/; "
             "relative to BASTPROXY_HOME, empty is off",
         )
+
+    def _sessions_file(self) -> Path:
+        """The file that holds the persisted sessions."""
+        return Path(self.plugin_info.data_directory) / "sessions.json"
+
+    def _apply_session_persistence(self) -> None:
+        """Turn the session file on or off from the setting."""
+        self.sessions.set_persistence(
+            self._sessions_file(), enabled=bool(self._setting("persistsessions"))
+        )
+
+    @RegisterPluginHook("after_load", priority=75)
+    def _phook_session_persistence(self) -> None:
+        """Apply the persistence setting once the settings are initialised."""
+        self._apply_session_persistence()
+
+    @RegisterToEvent(event_name="ev_{plugin_id}_var_persistsessions_modified")
+    def _eventcb_persistsessions_modified(self) -> None:
+        """The persistence setting changed."""
+        self._apply_session_persistence()
 
     @RegisterPluginHook("after_load", priority=80)
     def _phook_start(self) -> None:

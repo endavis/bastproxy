@@ -39,6 +39,7 @@ Change them with `#bp.core.web.set <name> <value>`. A change to `enabled`, `port
 | `keyfile` | empty | The private key file (PEM) of the certificate. |
 | `publicurl` | empty | The base URL put in links, for example `https://bastproxy.example.net`. The proxy cannot know the name a client reaches it by. When empty, links use the bind address and port. When the proxy serves TLS itself and the value names no port, the listening port is added (`https://bastproxy.example.net` becomes `https://bastproxy.example.net:9998`), unless it is the scheme's default port (443 for `https`, 80 for `http`). A value with a port, and any value while the proxy serves plain HTTP (Setup B), is used as written. When it starts with `https://`, the session cookie is marked `Secure`. |
 | `sessionhours` | `12` | How long a login session lasts, in hours (1 to 720). It is read when a session starts. |
+| `persistsessions` | `true` | Keep login sessions across a restart. The sessions are saved as hashes in `sessions.json` in the plugin's data directory, with owner-only permissions. When `false`, sessions live in memory only and the file is removed. |
 | `clientdir` | empty | The directory of the built web client, served at `/webclient/` (see [Web client bundle](#web-client-bundle)). A relative path is relative to `BASTPROXY_HOME`. Empty turns it off. It is read on each request. |
 
 **Upgrade note:** `certfile`, `keyfile` and `clientdir` were once resolved under `BASTPROXY_HOME/data/` by mistake. If you put files or symlinks there as a workaround, change the settings to paths relative to `BASTPROXY_HOME` (or absolute).
@@ -79,7 +80,7 @@ Change them with `#bp.core.web.set <name> <value>`. A change to `enabled`, `port
   The page you get from a link contains no script at all. Only table pages of routes load a script (see below).
 - **One static script.** The web plugin serves `/static/table.js`, a vanilla JS file shipped in the package, without a session. It is the only script: pages never carry an inline script, and the policy `script-src 'self'` allows nothing else. Table pages link to it with `<script src="/static/table.js" defer>`. It sorts and filters the rows in the browser when a result fits on one page, writes only through `textContent` and moved nodes, and never uses `innerHTML`, `eval` or `fetch`. Any other `/static/` path returns 404. Plugins cannot add scripts.
 - **Column long names.** A table column may carry an optional `long` name (for example `Level` for the label `Lvl`). Its header shows the long name on a first line and the short label in brackets, smaller and muted, on a second; both stay inside the one sort link. A column without `long` shows its label alone. See [Tables](claude/web_system.md#tables).
-- **Sessions.** The cookie is `HttpOnly`, `SameSite=Strict` and `Path=/`, and `Secure` with TLS or an `https://` `publicurl`. Login links work once and last 5 minutes; sessions last `sessionhours` and live in memory only.
+- **Sessions.** The cookie is `HttpOnly`, `SameSite=Strict` and `Path=/`, and `Secure` with TLS or an `https://` `publicurl`. Login links work once and last 5 minutes; sessions last `sessionhours`. With `persistsessions` on, only the SHA-256 hash of each session token is saved, never the token, in a file only the owner can read.
 - **Tokens show up in places.** The link is in the command's reply, so it is in the client's scrollback and in the record of that command (`#bp.debug.records` trees hold the reply text). Treat the reply like a password until the page expires, and do not paste it in a shared channel.
 - **Logs never hold a full token.** At most the first 6 characters are logged.
 
@@ -90,7 +91,7 @@ Pages that plugins serve at a path of their own (routes, see the [web system](cl
 1. Run `#bp.core.web.login`. The reply is a link, `<base>/login/<token>`, built like the page links. You are already logged in to the proxy, so the proxy password does not go over HTTP.
 2. Open the link. It works once and expires after 5 minutes. The server starts a session, sends `303` to `/` and sets the cookie.
 3. `/` lists the registered pages by plugin and title.
-4. `#bp.core.web.logout` ends every session. A restart ends them too, because sessions are kept in memory only.
+4. `#bp.core.web.logout` ends every session and empties the session file. A restart keeps them while `persistsessions` is on, until each session's original expiry (a restart never extends it); with it off, a restart ends them.
 5. `#bp.core.web.viewlogin` gives a link that is used the same way, but the session it starts is view-only: every socket opened with that session is a view-only proxy client (see Client socket).
 
 ### Password login
@@ -114,7 +115,7 @@ The session cookie, `bpsession`, holds a random id (`secrets.token_urlsafe(32)`)
 | `Max-Age` | `sessionhours` times 3600. |
 | `Secure` | When the server uses TLS, or when `publicurl` starts with `https://`. The second case covers a reverse proxy that ends TLS (Setup B). |
 
-At most 20 sessions are held; the oldest goes first. Without a valid session (none, expired or forged), `/` and every route return 401 with a page that tells you to run `#bp.core.web.login`, shown with your command prefix. An unknown path returns 404 with or without a session. The login link is a credential like a page link: see the notes on tokens below.
+At most 20 sessions are held, in memory and in the file; the oldest goes first, also when the file is loaded. Without a valid session (none, expired or forged), `/` and every route return 401 with a page that tells you to run `#bp.core.web.login`, shown with your command prefix. An unknown path returns 404 with or without a session. The login link is a credential like a page link: see the notes on tokens below.
 
 ## Setup A: built-in TLS
 

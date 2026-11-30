@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -11,6 +12,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from bastproxy import __version__
+from bastproxy.plugins.core.web.libs._store import SessionStore
 from bastproxy.plugins.core.web.plugin._web import WebPlugin
 
 from .conftest import get_request, http_get
@@ -315,3 +317,42 @@ async def test_viewlogin_link_starts_a_view_only_socket_and_login_a_full_one(stu
                 break
             await asyncio.sleep(0.01)
     assert views == {"_command_viewlogin": True, "_command_login": False}
+
+
+def sessions_file(stub: Any) -> Path:
+    path: Path = stub.plugin_info.data_directory / "sessions.json"
+    return path
+
+
+def test_persistence_is_applied_from_the_setting(stub: Any) -> None:
+    WebPlugin._phook_session_persistence(stub)
+    token = stub.sessions.create(3600)
+    assert sessions_file(stub).exists()
+    restarted = SessionStore()
+    restarted.set_persistence(sessions_file(stub), enabled=True)
+    assert restarted.is_valid(token)
+
+
+def test_logout_empties_the_session_file(stub: Any) -> None:
+    WebPlugin._phook_session_persistence(stub)
+    stub.sessions.create(3600)
+    assert WebPlugin._command_logout(stub).message == ["ended 1 web session"]
+    assert json.loads(sessions_file(stub).read_text(encoding="utf-8"))["sessions"] == []
+
+
+def test_turning_the_setting_off_removes_the_file(stub: Any) -> None:
+    WebPlugin._phook_session_persistence(stub)
+    token = stub.sessions.create(3600)
+    stub.settings["persistsessions"] = False
+    WebPlugin._eventcb_persistsessions_modified(stub)
+    assert not sessions_file(stub).exists()
+    stub.sessions.create(3600)
+    assert not sessions_file(stub).exists()
+    assert stub.sessions.is_valid(token)
+
+
+def test_with_the_setting_off_nothing_is_written(stub: Any) -> None:
+    stub.settings["persistsessions"] = False
+    WebPlugin._phook_session_persistence(stub)
+    stub.sessions.create(3600)
+    assert not sessions_file(stub).exists()
