@@ -162,10 +162,11 @@ self.api("plugins.core.web:web.provider.add")(
     self.plugin_id, "mobsleft", self._mobs_snapshot,
     columns=[{"name": "mob", "label": "Mob"}, {"name": "left", "label": "Left", "type": "int"}],
     kind="table", event="ev_aardwolf_cp_mobs_changed", title="Campaign mobs left",
+    hints={"fields": [{"name": "mob", "label": "Mob"}], "open_on_change": True, "empty": "No campaign"},
 )
 ```
 
-`web.provider.add(owner, name, snapshot, columns=None, kind="json", event=None, title=None) -> str | None`
+`web.provider.add(owner, name, snapshot, columns=None, kind="json", event=None, title=None, hints=None) -> str | None`
 
 | Argument | Meaning |
 | :--- | :--- |
@@ -176,6 +177,7 @@ self.api("plugins.core.web:web.provider.add")(
 | `kind` | `json` (the default) or `table`. |
 | `event` | Optional. An event name that means the data changed. |
 | `title` | Optional text. The page heading, the HTML `<title>` and the entry in the `/data/` index. It defaults to the topic. A value that is not text is refused. |
+| `hints` | Optional dict of display hints for socket clients (see Display hints). Not a mapping, an unknown key or a wrong type refuses the provider. |
 
 - **Topic and page.** The topic is the path without the leading `/`, with `.` for `/`. `plugins.aardwolf.cp` with `mobsleft` is the topic `aardwolf.cp.mobsleft`, served at `/data/aardwolf/cp/mobsleft`. `add` returns the topic.
 - **json.** The page is the snapshot as JSON. **table.** The snapshot is every row (one cell per column, a cell may be a `{"text", "href"}` link); the web plugin filters, sorts and pages it for the request and escapes the cell text, so the snapshot returns plain MUD text. A bad table query is a 400, as for a table route.
@@ -183,6 +185,7 @@ self.api("plugins.core.web:web.provider.add")(
 - **Colour columns.** A column dict with `colour: True` (text columns only) leaves its cell text, or a link cell's text, unescaped, so colour codes in it are converted like a route page's. Other columns stay escaped, and no raw HTML is possible. A `colour` that is not a bool, or set on an int or float column, is refused.
 - **Refusals.** The call logs an error and returns `None` for an owner that is not the caller, a bad name, kind or columns, or a path another plugin serves. A provider is served at `/data/<plugin path>/<name>` (the topic leaves out `/data`), so it can share a name with a route of the same plugin; both are served, and `web.route.remove` drops both. Added in #877; before it a provider sat at the route path and a clash was refused. The same owner adding the same name again replaces the provider.
 - **Socket and unavailable.** A table provider whose snapshot has `unavailable` sends `data: null` and a top-level `unavailable` string in its `snapshot` and `update` (the optional field is in `socket-v1.schema.json`, so `v` stays 1). Any other snapshot, and every `json` provider, sends `data` only, as before. Added in #876.
+- **Display hints.** `hints` is sent to socket clients in `hello.topic_hints`, a mapping of topic to hints that lists only topics with hints and is left out of `hello` when no provider has any. Core checks the form and passes the hints on; it never reads what they mean. The vocabulary is fixed: `title` (non-empty text; defaults to the `title` argument when that is set), `fields` (a list of `{name, label}` to show, where unlisted fields are hidden; with no `fields` every field is shown; the names are not checked against `columns`), `countdown` (a list of names of fields holding an end time in epoch seconds, which a client may show as time left), `open_on_change` (a bool, strictly: a suggestion that a client open the topic's window when its data changes) and `empty` (non-empty text to show when the snapshot is empty or null). `RouteTable.add_provider` raises `ValueError` for anything else, so `web.provider.add` logs an error and returns `None`. The hints are stored as a normalized plain copy on `Provider.hints`; `RouteTable.topic_hints()` builds the mapping. They ride in `hello` so a client can open windows from `hello.topics` before it subscribes, and so they are not repeated in every `snapshot`. A provider added after a socket connected is not announced to it, hints included. The optional field is in `socket-v1.schema.json`, so `v` stays 1; a client that validates messages against an older copy of the schema must update it. Added in #907.
 - **Changed.** `web.provider.changed.raise(owner, name) -> bool` tells the listeners the data changed. It returns `False` and logs an error for a provider that is not the caller's or is unknown. The `event` argument does the same whenever that event is raised; the web plugin registers one handler per followed event and unregisters it when no provider follows it.
 - **List.** `web.provider.list() -> list[str]` returns the sorted topics. The index at `/data/` lists the providers by owner (topic, kind, link; an empty list says so), behind the same session guard as `/`, and `/data` without the slash is a 404. The index at `/` lists only plain pages and links to `/data/`. `RouteTable.pages_by_owner()` and `providers_by_owner()` build the two lists. Also, `#bp.core.web.status` shows a `Providers` line next to `Routes` (which counts plain routes only), each provider as `topic (path)`.
 - **Removal.** `web.route.remove(owner)` and the unload of the plugin remove its providers and their event registrations. A reload of the web plugin keeps the providers, and re-registers their events.

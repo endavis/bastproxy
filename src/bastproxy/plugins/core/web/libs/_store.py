@@ -7,6 +7,7 @@
 """The in-memory stores: pages, login tokens, sessions and routes."""
 
 # Standard Library
+import copy
 import inspect
 import re
 import secrets
@@ -192,6 +193,7 @@ class Provider:
     kind: str
     event: str | None = None
     snapshot: Callable[[], Any] | None = field(default=None, compare=False)
+    hints: dict[str, Any] | None = field(default=None, compare=False)
 
 
 async def run_snapshot(snapshot: Callable[[], Any]) -> Any:
@@ -308,6 +310,83 @@ def socket_fields(provider: Provider, data: Any) -> dict[str, Any]:
         if snapshot.unavailable is not None:
             return {"data": None, "unavailable": snapshot.unavailable}
     return {"data": data}
+
+
+PROVIDER_HINT_KEYS = ("title", "fields", "countdown", "open_on_change", "empty")
+
+
+def _hint_text(hints: Mapping[str, Any], key: str) -> str | None:
+    """A hint that must be a non-empty string, or None when it is not given."""
+    value = hints.get(key)
+    if value is not None and (not isinstance(value, str) or not value):
+        msg = f"hint {key} must be a non-empty string"
+        raise ValueError(msg)
+    return value
+
+
+def _hint_fields(value: Any) -> list[dict[str, str]]:
+    """The ``fields`` hint as a list of ``{name, label}`` dicts."""
+    if not isinstance(value, list):
+        msg = "hint fields must be a list of {name, label}"
+        raise ValueError(msg)
+    found: list[dict[str, str]] = []
+    for item in value:
+        if not isinstance(item, Mapping) or set(item) != {"name", "label"}:
+            msg = "each hint field must be a mapping with exactly name and label"
+            raise ValueError(msg)
+        name, label = item["name"], item["label"]
+        if not isinstance(name, str) or not name or not isinstance(label, str):
+            msg = "a hint field name must be a non-empty string and its label a string"
+            raise ValueError(msg)
+        found.append({"name": name, "label": label})
+    return found
+
+
+def read_hints(hints: object, title: str | None = None) -> dict[str, Any] | None:
+    """Check a provider's display hints and return a normalized plain copy.
+
+    The vocabulary is ``title`` (text), ``fields`` (a list of ``{name, label}``),
+    ``countdown`` (a list of field names), ``open_on_change`` (a bool) and ``empty`` (text).
+    Core never reads what they mean. ``title`` is filled from the provider's ``title``
+    argument when the hints give none. None gives None.
+
+    Raises:
+        ValueError: The hints are not a mapping, have an unknown key or a bad value.
+
+    """
+    if hints is None:
+        return None
+    if not isinstance(hints, Mapping):
+        msg = "provider hints must be a mapping"
+        raise ValueError(msg)
+    unknown = sorted(str(key) for key in hints if key not in PROVIDER_HINT_KEYS)
+    if unknown:
+        msg = f"unknown provider hint keys {unknown}: use {sorted(PROVIDER_HINT_KEYS)}"
+        raise ValueError(msg)
+    result: dict[str, Any] = {}
+    text = _hint_text(hints, "title") or title
+    if text is not None:
+        result["title"] = text
+    if hints.get("fields") is not None:
+        result["fields"] = _hint_fields(hints["fields"])
+    countdown = hints.get("countdown")
+    if countdown is not None:
+        if not isinstance(countdown, list) or not all(
+            isinstance(name, str) and name for name in countdown
+        ):
+            msg = "hint countdown must be a list of field names"
+            raise ValueError(msg)
+        result["countdown"] = list(countdown)
+    open_on_change = hints.get("open_on_change")
+    if open_on_change is not None:
+        if not isinstance(open_on_change, bool):
+            msg = "hint open_on_change must be true or false"
+            raise ValueError(msg)
+        result["open_on_change"] = open_on_change
+    empty = _hint_text(hints, "empty")
+    if empty is not None:
+        result["empty"] = empty
+    return copy.deepcopy(result)
 
 
 def _colour_indexes(
@@ -439,6 +518,7 @@ class RouteTable:
         escape: Callable[[str], str],
         *,
         title: object = None,
+        hints: object = None,
     ) -> str:
         """Add a data provider served at ``/data/<prefix>/<name>`` and return its topic.
 
@@ -448,11 +528,12 @@ class RouteTable:
         mapping of ``rows``, ``lines`` (shown above the table) and ``unavailable`` (a message
         shown in place of the table). ``title`` is the heading and the index entry; it defaults
         to the topic. A column dict with ``colour: True`` keeps the colour codes of its text.
+        ``hints`` are display hints for socket clients, checked by ``read_hints``.
 
         Raises:
             ValueError: The name is empty or invalid, the kind is unknown, columns are
                 missing for a table or given for json, the title is not text, a column
-                colour is invalid, or the path is taken.
+                colour or the hints are invalid, or the path is taken.
 
         """
         if title is not None and not isinstance(title, str):
@@ -470,6 +551,7 @@ class RouteTable:
         if kind == "json" and columns is not None:
             msg = "a json provider takes no columns"
             raise ValueError(msg)
+        read = read_hints(hints, title)
         declared = make_columns(columns) if columns is not None else None
         path = self._claim(owner, name, provider=True)
         topic = path.removeprefix(f"/{DATA_SEGMENT}/").replace("/", ".")
@@ -478,7 +560,7 @@ class RouteTable:
             _colour_indexes(declared, columns) if declared is not None and columns else frozenset()
         )
         handler = _provider_handler(snapshot, kind, shown, declared, escape, raw=raw)
-        provider = Provider(name, topic, kind, event, snapshot)
+        provider = Provider(name, topic, kind, event, snapshot, read)
         self._routes[path] = Route(owner, path, name, handler, shown, declared, True, provider)
         return topic
 
@@ -490,6 +572,14 @@ class RouteTable:
     def topics(self) -> list[str]:
         """The topics of all providers, sorted."""
         return [r.provider.topic for r in self.providers() if r.provider]
+
+    def topic_hints(self) -> dict[str, dict[str, Any]]:
+        """The hints of the providers that have any, by topic."""
+        return {
+            r.provider.topic: copy.deepcopy(r.provider.hints)
+            for r in self.providers()
+            if r.provider and r.provider.hints
+        }
 
     def provider_for_topic(self, topic: str) -> Route | None:
         """Return the provider route of a topic, or None (a plain route is not a provider)."""

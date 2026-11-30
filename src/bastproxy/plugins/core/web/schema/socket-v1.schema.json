@@ -227,6 +227,63 @@
           "items": {
             "type": "string"
           }
+        },
+        "topic_hints": {
+          "$ref": "#/$defs/topicHints"
+        }
+      },
+      "additionalProperties": false
+    },
+    "topicHints": {
+      "description": "Display hints by topic, only for topics whose provider set hints; left out of hello when no provider has any. Core passes them on without reading them.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/providerHints"
+      }
+    },
+    "providerHints": {
+      "description": "Display hints of one provider, from a fixed vocabulary. A client may use them to show a topic; unlisted fields are hidden when fields is set.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "label"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "label": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "countdown": {
+          "description": "Names of fields holding an end time in epoch seconds.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "open_on_change": {
+          "type": "boolean"
+        },
+        "empty": {
+          "description": "Text to show when the snapshot is empty or null.",
+          "type": "string",
+          "minLength": 1
         }
       },
       "additionalProperties": false

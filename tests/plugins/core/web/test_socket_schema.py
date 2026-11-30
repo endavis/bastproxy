@@ -698,3 +698,57 @@ async def test_unavailable_table_messages_are_valid() -> None:
     for message in connection.sent:
         assert message["unavailable"] == "No database."
         assert_valid(wire(message))
+
+
+HINTED_HELLO: dict[str, Any] = {
+    "v": 1,
+    "type": "hello",
+    "protocol": 1,
+    "proxy": "1",
+    "connection": "c",
+    "topics": ["a.b"],
+    "topic_hints": {
+        "a.b": {
+            "title": "T",
+            "fields": [{"name": "n", "label": "N"}],
+            "countdown": ["n"],
+            "open_on_change": True,
+            "empty": "none",
+        }
+    },
+}
+
+
+def test_a_hello_with_topic_hints_is_valid() -> None:
+    assert_valid(HINTED_HELLO)
+    assert_valid({**HINTED_HELLO, "topic_hints": {}})
+
+
+@pytest.mark.parametrize(
+    "hints",
+    [
+        [],
+        {"a.b": []},
+        {"a.b": {"colour": "red"}},
+        {"a.b": {"title": 5}},
+        {"a.b": {"fields": [{"name": "n"}]}},
+        {"a.b": {"fields": [{"name": "n", "label": "N", "x": 1}]}},
+        {"a.b": {"countdown": "n"}},
+        {"a.b": {"open_on_change": "yes"}},
+        {"a.b": {"empty": 1}},
+    ],
+)
+def test_a_malformed_topic_hints_is_invalid(hints: Any) -> None:
+    assert not valid({**HINTED_HELLO, "topic_hints": hints})
+
+
+async def test_a_live_hello_with_topic_hints_is_valid(live: Live) -> None:
+    app = live.server._app
+    assert app is not None
+    app.routes.add_provider(
+        OWNER, "hinted", lambda: [], None, "json", None, str, hints={"empty": "none"}
+    )
+    async with await live.open() as conn:
+        hello = await receive(conn)
+    assert hello["topic_hints"] == {"test.caller.hinted": {"empty": "none"}}
+    assert_valid(hello)

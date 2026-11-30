@@ -1,0 +1,123 @@
+"""Display hints a data provider sends to socket clients (#907)."""
+
+from typing import Any
+
+import pytest
+
+from bastproxy.plugins.core.web.libs._server import WebApp
+from bastproxy.plugins.core.web.libs._store import PageStore, RouteTable, SessionStore, read_hints
+
+from .test_routes import OWNER
+
+FULL: dict[str, Any] = {
+    "title": "Widgets",
+    "fields": [{"name": "id", "label": "Id"}, {"name": "ends", "label": "Ends"}],
+    "countdown": ["ends"],
+    "open_on_change": True,
+    "empty": "Nothing here",
+}
+
+
+def escape(text: str) -> str:
+    return text
+
+
+def add(table: RouteTable, name: str = "gizmos", **kwargs: Any) -> str:
+    return table.add_provider(OWNER, name, lambda: [], None, "json", None, escape, **kwargs)
+
+
+def hinted_hello(table: RouteTable) -> dict[str, Any]:
+    app = WebApp(PageStore(), sessions=SessionStore(), allowed_origins=list, proxy_version="1")
+    app.routes = table
+    return app.hello("c1")
+
+
+def test_none_hints_give_none_and_the_provider_is_left_out() -> None:
+    table = RouteTable()
+    topic = add(table)
+    route = table.provider_for_topic(topic)
+    assert route is not None
+    assert route.provider is not None
+    assert route.provider.hints is None
+    assert table.topic_hints() == {}
+
+
+def test_valid_hints_are_stored_normalized_and_independent_of_the_caller() -> None:
+    table = RouteTable()
+    given = {k: (list(v) if isinstance(v, list) else v) for k, v in FULL.items()}
+    given["fields"] = [dict(f) for f in FULL["fields"]]
+    topic = add(table, hints=given)
+    given["fields"][0]["label"] = "changed"
+    given["countdown"].append("x")
+    stored = table.topic_hints()
+    assert stored == {topic: FULL}
+    assert [f["name"] for f in stored[topic]["fields"]] == ["id", "ends"]
+    stored[topic]["empty"] = "mutated"
+    assert table.topic_hints()[topic]["empty"] == "Nothing here"
+
+
+def test_title_is_filled_from_the_title_argument_unless_hints_give_one() -> None:
+    table = RouteTable()
+    one = add(table, "one", title="Arg", hints={"open_on_change": False})
+    two = add(table, "two", title="Arg", hints={"title": "Own"})
+    three = add(table, "three", hints={"empty": "none"})
+    found = table.topic_hints()
+    assert found[one] == {"title": "Arg", "open_on_change": False}
+    assert found[two] == {"title": "Own"}
+    assert found[three] == {"empty": "none"}
+
+
+def test_a_title_alone_gives_no_hints_without_a_hints_mapping() -> None:
+    table = RouteTable()
+    add(table, title="Arg")
+    assert table.topic_hints() == {}
+
+
+@pytest.mark.parametrize(
+    "hints",
+    [
+        "title",
+        ["title"],
+        {"colour": "red"},
+        {"title": 5},
+        {"title": ""},
+        {"fields": "id"},
+        {"fields": ["id"]},
+        {"fields": [{"name": "id"}]},
+        {"fields": [{"name": "id", "label": 3}]},
+        {"fields": [{"name": "", "label": "x"}]},
+        {"fields": [{"name": "id", "label": "x", "extra": 1}]},
+        {"countdown": "ends"},
+        {"countdown": [3]},
+        {"open_on_change": 1},
+        {"open_on_change": "yes"},
+        {"empty": 0},
+        {"empty": ""},
+    ],
+)
+def test_bad_hints_are_refused(hints: Any) -> None:
+    with pytest.raises(ValueError, match="hint"):
+        read_hints(hints)
+
+
+def test_refused_hints_claim_no_path() -> None:
+    table = RouteTable()
+    with pytest.raises(ValueError, match="hint"):
+        add(table, hints={"nope": 1})
+    assert table.providers() == []
+    assert add(table, hints={"empty": "x"}) == "test.web.gizmos"
+
+
+def test_hello_omits_topic_hints_without_hints() -> None:
+    table = RouteTable()
+    add(table)
+    assert "topic_hints" not in hinted_hello(table)
+
+
+def test_hello_lists_only_the_hinted_topics() -> None:
+    table = RouteTable()
+    add(table, "plain")
+    topic = add(table, "shown", hints=FULL)
+    hello = hinted_hello(table)
+    assert hello["topics"] == ["test.web.plain", topic]
+    assert hello["topic_hints"] == {topic: FULL}
