@@ -1,8 +1,11 @@
 """Tests for the mapper graph and pathfinder."""
 
 from collections.abc import Callable
+from typing import Any
 
 from bastproxy.plugins.client.mapper.libs._graph import (
+    ASSUMED_EXTRA_COST,
+    AssumedExits,
     Exit,
     MapGraph,
     find_path,
@@ -336,3 +339,198 @@ def test_frozen_view_keeps_its_parallel_index() -> None:
     graph.remove_exit("G", "w")
     assert graph.parallel_exits() == []
     assert {e.dir for e in view.parallel_exits()} == {"w", "open w;w"}
+
+
+# ---- assumed exits (#905) ----
+
+
+def _grid(walls: frozenset[str] = frozenset(), width: int = 5, height: int = 3) -> AssumedExits:
+    def provider(uid: str) -> list[dict[str, Any]]:
+        x, y = int(uid[1]), int(uid[2])
+        steps = {"e": (1, 0), "w": (-1, 0), "n": (0, -1), "s": (0, 1)}
+        return [
+            {"dir": d, "touid": f"c{x + dx}{y + dy}"}
+            for d, (dx, dy) in steps.items()
+            if 0 <= x + dx < width and 0 <= y + dy < height and f"c{x + dx}{y + dy}" not in walls
+        ]
+
+    return AssumedExits(provider)
+
+
+def _grid_graph() -> MapGraph:
+    """The two end cells are stored; each has exits to unexplored rooms."""
+    graph = MapGraph()
+    for uid in ("c00", "c40"):
+        graph.set_room(uid)
+    for direction in ("e", "s"):
+        graph.set_exit(Exit("c00", direction))
+    for direction in ("w", "s"):
+        graph.set_exit(Exit("c40", direction))
+    return graph
+
+
+def _assumed_path(
+    graph: MapGraph,
+    start: str,
+    target: str,
+    assumed: Callable[[str], list[Exit]] | None,
+    allowed: Callable[[Exit], bool] = _allow,
+    depth: int = 300,
+) -> tuple[int, list[str], list[bool]] | None:
+    result = find_path(graph, start, target, max_depth=depth, allowed=allowed, assumed=assumed)
+    if result is None:
+        return None
+    return result.cost, [s.dir for s in result.steps], [s.assumed for s in result.steps]
+
+
+def test_assumed_path_crosses_unstored_cells() -> None:
+    """A path runs over cells the graph never stored, each step marked assumed."""
+    found = _assumed_path(_grid_graph(), "c00", "c40", _grid())
+    assert found == (4 * (1 + ASSUMED_EXTRA_COST), ["e"] * 4, [True] * 4)
+
+
+def test_assumed_exit_dict_has_the_assumed_key_only_when_assumed() -> None:
+    """to_dict adds assumed for an assumed exit, and stored exits are unchanged."""
+    result = find_path(_grid_graph(), "c00", "c40", max_depth=300, allowed=_allow, assumed=_grid())
+    assert result is not None
+    assert result.steps[0].to_dict()["assumed"] is True
+    assert "assumed" not in Exit("A", "n", "B").to_dict()
+    assert set(Exit("A", "n", "B").to_dict()) == {"fromuid", "touid", "dir", "cost", "requirement"}
+
+
+def test_assumed_path_goes_around_a_wall() -> None:
+    """The provider leaves out an impassable cell, so the search detours."""
+    found = _assumed_path(_grid_graph(), "c00", "c40", _grid(frozenset({"c20"})))
+    assert found is not None
+    cost, dirs, _flags = found
+    assert dirs.count("e") == 4
+    assert len(dirs) == 6
+    assert cost == 6 * (1 + ASSUMED_EXTRA_COST)
+
+
+def test_assumed_path_none_when_walled_off() -> None:
+    """A wall across the grid leaves no path."""
+    walls = frozenset({"c20", "c21", "c22"})
+    assert _assumed_path(_grid_graph(), "c00", "c40", _grid(walls)) is None
+
+
+def test_stored_route_of_equal_cost_beats_fewer_assumed_steps() -> None:
+    """One assumed step costs 2, as does two stored steps; the stored route wins."""
+    graph = MapGraph()
+    for uid in ("S", "M", "T"):
+        graph.set_room(uid)
+    graph.set_exit(Exit("S", "a", "M"))
+    graph.set_exit(Exit("M", "b", "T"))
+    graph.set_exit(Exit("S", "x"))
+    extra = AssumedExits(lambda uid: [{"dir": "x", "touid": "T"}] if uid == "S" else [])
+    assert _assumed_path(graph, "S", "T", extra) == (2, ["a", "b"], [False, False])
+
+
+def test_cheaper_stored_route_wins_and_cheaper_assumed_route_wins() -> None:
+    """The lower total cost wins whichever kind of step makes it."""
+    graph = MapGraph()
+    for uid in ("S", "M", "T"):
+        graph.set_room(uid)
+    graph.set_exit(Exit("S", "x"))
+    extra = AssumedExits(lambda uid: [{"dir": "x", "touid": "T", "cost": 0}] if uid == "S" else [])
+    graph.set_exit(Exit("S", "a", "M", 1))
+    graph.set_exit(Exit("M", "b", "T", 1))
+    assert _assumed_path(graph, "S", "T", extra) == (1, ["x"], [True])
+    graph.set_exit(Exit("S", "a", "T", 1))
+    assert _assumed_path(graph, "S", "T", extra) == (1, ["a"], [False])
+
+
+def test_equal_cost_equal_assumed_steps_prefers_fewer_steps() -> None:
+    """With no assumed step on either route, the fewer-steps rule of find_path holds."""
+    graph = MapGraph()
+    for uid in ("S", "M", "T"):
+        graph.set_room(uid)
+    graph.set_exit(Exit("S", "a", "M", 1))
+    graph.set_exit(Exit("M", "b", "T", 1))
+    graph.set_exit(Exit("S", "c", "T", 2))
+    extra = AssumedExits(lambda uid: [])
+    assert _assumed_path(graph, "S", "T", extra) == (2, ["c"], [False])
+
+
+def _merge_graph() -> MapGraph:
+    graph = MapGraph()
+    graph.set_room("X")
+    graph.set_exit(Exit("X", "n", "Y"))
+    graph.set_exit(Exit("X", "e"))
+    return graph
+
+
+def _merge_provider(uid: str) -> list[dict[str, Any]]:
+    if uid != "X":
+        return []
+    return [
+        {"dir": "n", "touid": "Z"},
+        {"dir": "e", "touid": "W"},
+        {"dir": "s", "touid": "V"},
+    ]
+
+
+def test_stored_room_uses_an_assumed_exit_only_for_an_unexplored_stored_exit() -> None:
+    """From a stored room, only the exit stored as unexplored is replaced."""
+    graph = _merge_graph()
+    extra = AssumedExits(_merge_provider)
+    assert _assumed_path(graph, "X", "W", extra) == (2, ["e"], [True])
+    assert _assumed_path(graph, "X", "Z", extra) is None  # n is stored, to Y
+    assert _assumed_path(graph, "X", "V", extra) is None  # no stored s exit
+    assert _assumed_path(graph, "X", "Y", extra) == (1, ["n"], [False])
+
+
+def test_unstored_start_uses_every_assumed_exit() -> None:
+    """A node the graph does not store takes all the provider's exits."""
+    extra = AssumedExits(_merge_provider)
+    assert _assumed_path(MapGraph(), "X", "V", extra) == (2, ["s"], [True])
+
+
+def test_assumed_exits_are_filtered_by_allowed_blocked_and_depth() -> None:
+    """The allowed filter and max_depth apply to assumed steps too."""
+    graph = _grid_graph()
+    assert _assumed_path(graph, "c00", "c40", _grid(), allowed=lambda e: e.fromuid != "c00") is None
+    assert _assumed_path(graph, "c00", "c40", _grid(), depth=3) is None
+    assert _assumed_path(graph, "c00", "c40", _grid(), depth=4) is not None
+
+
+def test_no_assumed_exits_leaves_the_search_unchanged() -> None:
+    """With assumed=None the stored-only results are the same as before."""
+    assert _path("A", "E") == (4, ["n", "n", "e", "e"])
+    graph = _grid_graph()
+    assert _assumed_path(graph, "c00", "c40", None) is None
+
+
+def test_assumed_exits_validates_items_and_never_raises() -> None:
+    """Bad items are dropped and counted; a raising provider keeps its first error."""
+    items: list[Any] = [
+        {"dir": "e", "touid": "b"},
+        {"dir": "w", "touid": "b", "cost": 0},
+        {"dir": "n", "touid": "-1"},
+        {"dir": "s", "touid": "*"},
+        {"dir": "u", "touid": "**"},
+        {"dir": "d", "touid": "a"},
+        {"dir": "x", "touid": "b", "cost": True},
+        {"dir": "y", "touid": "b", "cost": -1},
+        {"dir": "", "touid": "b"},
+        {"dir": "z", "touid": 5},
+        "junk",
+    ]
+    wrapped = AssumedExits(lambda _uid: items)
+    exits = wrapped("a")
+    assert [(e.dir, e.cost, e.assumed, e.fromuid) for e in exits] == [
+        ("e", 1 + ASSUMED_EXTRA_COST, True, "a"),
+        ("w", ASSUMED_EXTRA_COST, True, "a"),
+    ]
+    assert wrapped.bad == 9
+    assert wrapped.error is None
+
+    def boom(_uid: str) -> list[Any]:
+        raise RuntimeError("first")
+
+    failing = AssumedExits(boom)
+    assert failing("a") == []
+    assert failing("b") == []
+    assert isinstance(failing.error, RuntimeError)
+    assert str(failing.error) == "first"
+    assert AssumedExits(lambda _uid: 5)("a") == []

@@ -9,7 +9,7 @@ from bastproxy.plugins._baseplugin import BasePlugin
 from bastproxy.plugins.client.mapper.plugin._mapper import FIND_LIMIT, MapperPlugin
 from bastproxy.plugins.core.commands import CommandResult
 
-from .conftest import Harness
+from .conftest import Harness, build_grid, grid_factory
 
 
 def _run(h: Harness, name: str, **args: Any) -> CommandResult:
@@ -555,3 +555,38 @@ def test_speedwalk_takes_the_preferred_exit_on_a_tie(harness: Harness) -> None:
     _tie_commands_map(harness)
     _run(harness, "speedwalk", start="G", target="X")
     assert "open w;w" in _sent(harness)
+
+
+# ---- assumed exits (#905) ----
+
+
+def _grid_commands(h: Harness, **kwargs: Any) -> None:
+    build_grid(h.plugin)
+    h.plugin._api_exit_extra_register("game", grid_factory(**kwargs))
+    h.plugin.current_room = "c00"
+
+
+def test_goto_crosses_the_grid(harness: Harness) -> None:
+    """goto sends the whole path over cells never stored."""
+    _grid_commands(harness)
+    assert _run(harness, "goto", uid="c40").success is True
+    assert harness.mud == ["e"] * 4
+
+
+def test_goto_detours_around_an_impassable_cell(harness: Harness) -> None:
+    """goto leaves the walled cell out of the path."""
+    _grid_commands(harness, walls=frozenset({"c20"}))
+    assert _run(harness, "goto", uid="c40").success is True
+    assert len(harness.mud) == 6
+    assert harness.mud.count("e") == 4
+
+
+def test_walkto_crosses_the_grid(harness: Harness) -> None:
+    """walkto sends the first assumed step and follows the arrivals."""
+    _grid_commands(harness)
+    assert _run(harness, "walkto", uid="c40").success is True
+    assert harness.mud == ["e"]
+    for uid in ("c10", "c20", "c30", "c40"):
+        harness.plugin._api_room_current_set(uid)
+    assert harness.mud == ["e"] * 4
+    assert harness.plugin._api_walk_get()["state"] == "idle"

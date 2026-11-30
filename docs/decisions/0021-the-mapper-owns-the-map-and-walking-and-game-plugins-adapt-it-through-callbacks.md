@@ -33,7 +33,8 @@ Issue #754: bastproxy has no mapper, and the only mappers so far (the old Aardwo
 - **Area map labels.** The area page shows each room's number and markers inside its box, its name under it and a terrain fill, and `area?uid=<area>&room=<uid>` adds a script-free details panel. The core stays game-neutral: `room.marker.register(owner_id, callback(room) -> list[str])` and `terrain.color.register(owner_id, {terrain: "#rgb"})` (with their `unregister`) are the adapter's hooks, run on the event loop like the other callbacks; markers are not stored. (amended 2026-11-27 by #868)
 - **Doors and refused steps.** The mapper does not know door state. A game adapter calls `walk.refusal.set(kind, command="")` when the MUD refuses the current walk step: `closed` with a command sends it and the move again, once per step; `blocked`, `closed` without a command or a repeated `closed` blocks the exit for this walk only, in memory and never in the map, and searches around it from the current room under the `reroute` setting and the reroute limit, ending in `walk_failed` with the reason `blocked exit` or `no route around blocked exit`. `walk.step.register(owner_id, callback(step) -> list[str])` lets an adapter add commands before a walk step's move; `goto` asks it for each step of its path and sends a step's commands before that step's move, splitting the path into parts for the movement callback. The core holds no game message text. (amended 2026-11-29 by #892, #895)
 - **Exit preference.** `exit.preference.register(owner_id, callback)` with `callback(exit_dict) -> bool`, True meaning preferred (#896). `find_path` takes an optional `preferred` and relaxes the preferred exits of a room first, so on an equal cost and step count a preferred exit beats another exit to the same room, whatever the storage order. A lower cost still wins and the fewer-steps rule is unchanged; the preference only breaks the tie between exits from one room to one room. A callback that raises means not preferred. It runs on the loop, only for the exits the graph indexes as parallel, and the worker thread reads the answers.
-- **Names.** The API names follow ADR-0004's closed action list, which has no `find`, `search`, `resume`, `purge` or `stop`: `path.get`, `exit.preference.register`, `exit.preference.unregister`, `room.list` and `room.list.unexplored`, `walk.restart`, `walk.clear`, `area.remove`, `room.flag.add` and `room.flag.remove`, and, with ADR-0004's `set` and `register`, `walk.refusal.set` and `walk.step.register`. Commands keep the issue's names: `find`, `goto`, `walkto`, `next`, `resume`, `stop`, `where`, `speedwalk`, `showroom`, `purge`, `note`, `accept`, `ignoreexits`. (amended 2026-11-25 by #796, #797, #799)
+- **Assumed exits.** `exit.extra.register(owner_id, factory)` and `exit.extra.unregister(owner_id)` let an adapter add exits the map never stored to a path search (#905), for grid-shaped areas whose cells are stored only after a visit. `factory({"start", "target"})` runs on the loop once per search and returns a provider (or None); `provider(uid) -> [{"dir", "touid", "cost"}]` runs in the worker thread over the snapshot the factory took, and must be pure and thread-safe. The adapter supplies the node ids and they must be the uids the MUD reports on arrival, since `Walk.arrived` compares them with `touid`; core treats them as opaque and makes no synthetic keys. An assumed exit costs its cost plus 1, and on an equal cost the path with fewer assumed steps wins, then the fewer steps. From a stored room an assumed exit is used only where a stored exit in the same direction leads to an unexplored room. Assumed exits are never stored, and a refused or wrongly arrived assumed step is blocked for the walk. Core wraps the provider so it never raises and logs its failures once on the loop after the search.
+- **Names.** The API names follow ADR-0004's closed action list, which has no `find`, `search`, `resume`, `purge` or `stop`: `path.get`, `exit.preference.register`, `exit.preference.unregister`, `exit.extra.register`, `exit.extra.unregister`, `room.list` and `room.list.unexplored`, `walk.restart`, `walk.clear`, `area.remove`, `room.flag.add` and `room.flag.remove`, and, with ADR-0004's `set` and `register`, `walk.refusal.set` and `walk.step.register`. Commands keep the issue's names: `find`, `goto`, `walkto`, `next`, `resume`, `stop`, `where`, `speedwalk`, `showroom`, `purge`, `note`, `accept`, `ignoreexits`. (amended 2026-11-25 by #796, #797, #799)
 
 ## Rationale
 
@@ -54,11 +55,17 @@ Rooms, exits, costs and paths are the same in every game, while requirements, po
 - **A stored preference field on exits.** Rejected: it needs a schema change on `exits`, and the mark is a game rule the adapter already knows.
 - **Ranking by `len(dir)`.** Rejected: it is the old proxy's Aardwolf rule; core holds none.
 - **Breaking ties between different predecessor rooms.** Rejected: it needs a verdict for every exit in the map on the loop for every search.
+- **Synthetic node keys for unstored cells.** Rejected: a walk compares the uid the MUD reports with the step's `touid`, so a synthetic one never matches and a reverse map would be needed in core; stored rooms can already point at unstored uids, which would give one cell two ids.
+- **Storing assumed exits.** Rejected: they are guesses, and a stored guess would outlive the wrong ones and change the map database.
+- **Grid knowledge in core.** Rejected: coordinates and grid formulas are game rules; core holds none.
+- **A provider call per node on the loop.** Rejected: the search runs in a worker thread, and the loop would wait for every node.
+- **An extra cost with no tie-break.** Rejected: on an equal cost an assumed route with fewer steps would beat a stored one.
 - **Preference before fewer steps.** Rejected: a longer path whose last exit is preferred would beat a shorter one.
 
 ## Consequences
 
 - A game plugin needs an adapter before the mapper is useful. Importing an existing MUSHclient database is adapter work.
+- An adapter that cannot predict the uid the MUD reports for a cell gains nothing from assumed exits, and its provider must stay pure and thread-safe.
 - The depth limit prunes by step count, so a target whose cheapest route is longer than the limit is unreachable even when a costlier, shorter route exists.
 - The map is held in memory as well as in the database, and written to both.
 - `path.get` still searches on the event loop, and the graph is still loaded synchronously at plugin load.
@@ -81,6 +88,7 @@ Rooms, exits, costs and paths are the same in every game, while requirements, po
 - Issue #868: room numbers, names, markers, terrain colours and a details panel on the area map
 - Issue #892: a walk opens a closed door, or reroutes around one that will not open
 - Issue #896: on an equal cost the path search prefers an exit the adapter marks
+- Issue #905: let a MUD plugin supply assumed exits to the path search
 
 ## Related Documentation
 
