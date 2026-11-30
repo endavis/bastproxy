@@ -97,7 +97,14 @@ def test_unload_removes_only_that_owners_routes(stub: Any) -> None:
 async def test_init_keeps_routes_and_sessions_across_a_reload() -> None:
     plugin = SimpleNamespace()
     WebPlugin._phook_init_plugin(plugin)
-    assert set(plugin.attributes_to_save_on_reload) == {"pages", "routes", "sessions", "logins"}
+    assert set(plugin.attributes_to_save_on_reload) == {
+        "pages",
+        "routes",
+        "sessions",
+        "logins",
+        "login_limiter",
+        "login_forms",
+    }
     for name in plugin.attributes_to_save_on_reload:
         assert hasattr(plugin, name)
 

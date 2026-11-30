@@ -175,3 +175,4 @@ The Issue contains the full discussion; the ADR summarizes the outcome.
 | [0023](0023-user-plugin-packages-import-under-their-own-name.md) | User plugin packages import under their own name | Accepted |
 | [0024](0024-plugins-add-commands-under-another-plugins-name-only-when-that-plugin-accepts-them.md) | Plugins add commands under another plugin's name only when that plugin accepts them | Accepted |
 | [0025](0025-the-web-plugin-serves-pages-and-a-client-websocket-from-one-listener-with-shared-sessions-and-data-providers.md) | The web plugin serves pages and a client WebSocket from one listener, with shared sessions and data providers | Accepted |
+| [0026](0026-the-web-plugin-accepts-the-proxy-password-on-a-post-login-form-over-tls-or-loopback.md) | The web plugin accepts the proxy password on a POST login form over TLS or loopback | Accepted |

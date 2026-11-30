@@ -4,7 +4,10 @@
 # File Description: HTTP requests and responses for the web plugin
 #
 # By: Bast
-"""A minimal HTTP/1.1 request reader and response writer (no body is ever read)."""
+"""A minimal HTTP/1.1 request reader and response writer.
+
+A body is read only through ``read_form``, which the login form alone uses.
+"""
 
 # Standard Library
 import asyncio
@@ -27,6 +30,9 @@ READ_TIMEOUT = 10
 HANDLER_TIMEOUT = 30
 MAX_CONNECTIONS = 32
 MAX_QUERY_FIELDS = 50
+MAX_BODY = 2048
+MAX_FORM_FIELDS = 10
+FORM_TYPE = "application/x-www-form-urlencoded"
 
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
@@ -64,6 +70,9 @@ class Request:
     headers: dict[str, str] = field(default_factory=dict)
     subpath: str = ""
     table: "TableQuery | None" = None
+    form: dict[str, str] = field(default_factory=dict)
+    client: str = ""
+    tls: bool = False
 
 
 @dataclass
@@ -147,6 +156,45 @@ async def read_head(reader: asyncio.StreamReader) -> bytes:
     except asyncio.IncompleteReadError as exc:
         raise HttpError(HTTPStatus.BAD_REQUEST) from exc
     return head
+
+
+async def read_form(reader: asyncio.StreamReader, request: Request) -> dict[str, str]:
+    """Read the urlencoded body of a request and return its fields.
+
+    Raises HttpError: 411 without a Content-Length, 413 over MAX_BODY, 501 for a
+    Transfer-Encoding, 415 for another content type, 400 for a bad length, body or fields.
+    TimeoutError is raised when the client is too slow.
+    """
+    headers = request.headers
+    if "transfer-encoding" in headers:
+        raise HttpError(HTTPStatus.NOT_IMPLEMENTED)
+    raw_length = headers.get("content-length")
+    if raw_length is None:
+        raise HttpError(HTTPStatus.LENGTH_REQUIRED)
+    if not raw_length.isascii() or not raw_length.isdigit():
+        raise HttpError(HTTPStatus.BAD_REQUEST)
+    length = int(raw_length)
+    if length > MAX_BODY:
+        raise HttpError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+    content_type = headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type != FORM_TYPE:
+        raise HttpError(HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+    try:
+        async with asyncio.timeout(READ_TIMEOUT):
+            body = await reader.readexactly(length)
+    except asyncio.IncompleteReadError as exc:
+        raise HttpError(HTTPStatus.BAD_REQUEST) from exc
+    try:
+        parsed = urllib.parse.parse_qs(
+            body.decode("utf-8"),
+            keep_blank_values=True,
+            strict_parsing=bool(body),
+            errors="strict",
+            max_num_fields=MAX_FORM_FIELDS,
+        )
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise HttpError(HTTPStatus.BAD_REQUEST) from exc
+    return {key: values[0] for key, values in parsed.items()}
 
 
 async def read_request(reader: asyncio.StreamReader) -> Request:

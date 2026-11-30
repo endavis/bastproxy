@@ -117,3 +117,60 @@ async def test_idle_connection_is_closed_after_the_timeout(
     # the server still answers the next client
     status, _, _ = await http_get(running.port, get_request("/nothing"))
     assert status == 404
+
+
+# ---- read_form (#909) ----
+
+
+def _form_request(**headers: str) -> _http.Request:
+    return _http.Request("POST", "/login", headers=headers)
+
+
+async def _form(body: bytes, **headers: str) -> dict[str, str]:
+    reader = asyncio.StreamReader()
+    reader.feed_data(body)
+    reader.feed_eof()
+    return await _http.read_form(reader, _form_request(**headers))
+
+
+_URLENC = "application/x-www-form-urlencoded"
+
+
+async def test_read_form_parses_the_fields() -> None:
+    body = b"password=a%20b&next=%2Fx"
+    fields = await _form(
+        body,
+        **{"content-length": str(len(body)), "content-type": _URLENC + "; charset=utf-8"},
+    )
+    assert fields == {"password": "a b", "next": "/x"}
+
+
+@pytest.mark.parametrize(
+    ("headers", "body", "status"),
+    [
+        ({"content-type": _URLENC}, b"", 411),
+        (
+            {"content-length": "5", "content-type": _URLENC, "transfer-encoding": "chunked"},
+            b"a=b&c",
+            501,
+        ),
+        ({"content-length": "99999", "content-type": _URLENC}, b"", 413),
+        ({"content-length": "-1", "content-type": _URLENC}, b"", 400),
+        ({"content-length": "3", "content-type": "text/plain"}, b"a=b", 415),
+        ({"content-length": "3"}, b"a=b", 415),
+        ({"content-length": "10", "content-type": _URLENC}, b"a=b", 400),
+        ({"content-length": "3", "content-type": _URLENC}, b"a%ff", 400),
+        ({"content-length": "3", "content-type": _URLENC}, b"abc", 400),
+    ],
+)
+async def test_read_form_errors(headers: dict[str, str], body: bytes, status: int) -> None:
+    with pytest.raises(_http.HttpError) as caught:
+        await _form(body, **headers)
+    assert caught.value.status == status
+
+
+async def test_read_form_too_many_fields() -> None:
+    body = "&".join(f"k{i}=1" for i in range(11)).encode()
+    with pytest.raises(_http.HttpError) as caught:
+        await _form(body, **{"content-length": str(len(body)), "content-type": _URLENC})
+    assert caught.value.status == 400

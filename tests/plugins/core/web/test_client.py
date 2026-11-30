@@ -150,10 +150,13 @@ async def test_a_session_gets_the_bundle_with_the_client_policy(env: Env, bundle
     assert (status, body) == (200, b"console.log(1)")
 
 
-async def test_no_session_is_401_with_the_default_policy(env: Env, bundle: Path) -> None:
+async def test_no_session_redirects_to_the_login_form_with_the_default_policy(
+    env: Env, bundle: Path
+) -> None:
     env.app._client_dir = lambda: bundle
     status, headers, body = await env.get("/webclient/")
-    assert status == 401
+    assert status == 303
+    assert headers["location"] == "/login?next=/webclient/"
     assert headers["content-security-policy"] == CSP
     assert b"index" not in body
 

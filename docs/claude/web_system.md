@@ -68,7 +68,7 @@ self.api("plugins.core.web:web.route.add")(self.plugin_id, "area", self._area_pa
 - **URL derivation.** `plugins.` is dropped from the owner id and the dots become slashes. `plugins.aardwolf.mapper` with subpath `area` is served at `/aardwolf/mapper/area`; with `""` it is `/aardwolf/mapper`. A plugin cannot pick a path outside its own prefix. A prefix that starts with `p`, `login`, `static`, `ws`, `webclient` or `data` is reserved and refused, and so is a path that another plugin already serves.
 - **Refusals.** The call logs an error and returns `None` when `owner` is not the calling plugin (`libs.api:caller.owner.get`), is not a valid plugin id, or the route table refuses the subpath or prefix. On success it returns the path.
 - **Removal.** `web.route.remove(owner) -> int` removes a plugin's routes and returns how many. The web plugin also removes them when the plugin unloads (`ev_plugin_unloaded`), so a plugin only calls it to take routes down while it stays loaded. A reload of the web plugin itself keeps the routes, the sessions and the login tokens.
-- **Methods.** GET only. A handler never sees a POST: it gets 405. A change of data would need CSRF protection, which is a later design.
+- **Methods.** GET only. A handler never sees a POST: it gets 405. The core web plugin alone takes a POST, at `POST /login` (the password form, see [Web server](../web-server.md#password-login)); a plugin cannot add one. A change of data would need CSRF protection of its own.
 - **No import of the web plugin.** Plugins call the API; the handler returns a plain dict.
 
 ### The request
@@ -83,6 +83,8 @@ The handler receives a frozen dataclass, `Request`, which it only reads.
 | `cookies` | The cookies, as `dict[str, str]`. |
 | `subpath` | The `subpath` the route was registered with. |
 | `table` | A validated `TableQuery` on a route registered with `columns`, otherwise `None`. |
+
+The dataclass also has `form`, `client` and `tls`; they are filled only for the login form, and a plugin handler sees them empty.
 
 A query value is untrusted text. A page that reads a database runs fixed, parameterised queries and binds the values; it never builds SQL from the request.
 

@@ -59,11 +59,11 @@ Change them with `#bp.core.web.set <name> <value>`. A change to `enabled`, `port
 
 ## Security model for page links
 
-- **The link is the credential.** Each page has a random token (`secrets.token_urlsafe(32)`, 256 bits) in its URL, `/p/<token>`. Anyone who has the link can read that page until it expires; nobody can guess one. The proxy password is never used, because sending it over HTTP would expose it.
+- **The link is the credential.** Each page has a random token (`secrets.token_urlsafe(32)`, 256 bits) in its URL, `/p/<token>`. Anyone who has the link can read that page until it expires; nobody can guess one. Page links never use the proxy password. The password is accepted at one place only, `POST /login`, over TLS or from a loopback peer (see [Password login](#password-login)).
 - **Pages are kept in memory only.** At most 50 pages are held, and a page lasts one hour. The oldest page goes first. A restart drops them all. A reload of the web plugin keeps them.
 - **Unknown or expired tokens return 404.** An unknown path returns 404 too. The index and the plugin routes return 401 without a session; see [Sessions and login](#sessions-and-login).
-- **GET only.** Any other method returns 405.
-- **Limits.** The request head is at most 8 KiB (larger gets 431), a client has 10 seconds to send it, at most 32 connections are open at once (more are closed at once), the TLS handshake has 10 seconds, and no request body is ever read. Every response closes the connection.
+- **GET only.** Any other method returns 405. The one exception is `/login`, which also takes POST (`Allow: GET, POST`); every other method on it returns 405.
+- **Limits.** The request head is at most 8 KiB (larger gets 431), a client has 10 seconds to send it, at most 32 connections are open at once (more are closed at once), the TLS handshake has 10 seconds, and no request body is read except the login form: only `POST /login`, once the transport check passed, reads one (at most 2048 bytes, `Content-Length` required, `application/x-www-form-urlencoded` only, at most 10 fields). Every response closes the connection.
 - **Output is escaped.** The text of a page is MUD output, so it is HTML-escaped. Colour codes become `span` elements with inline colours, and raw terminal escape sequences are dropped.
 - **Response headers.** Every response, including errors, carries these:
 
@@ -87,11 +87,22 @@ Change them with `#bp.core.web.set <name> <value>`. A change to `enabled`, `port
 
 Pages that plugins serve at a path of their own (routes, see the [web system](claude/web_system.md#serving-a-route)) and the index at `/` need a session. A one-off page link does not.
 
-1. Run `#bp.core.web.login`. The reply is a link, `<base>/login/<token>`, built like the page links. You are already logged in to the proxy, so the proxy password never goes over HTTP.
+1. Run `#bp.core.web.login`. The reply is a link, `<base>/login/<token>`, built like the page links. You are already logged in to the proxy, so the proxy password does not go over HTTP.
 2. Open the link. It works once and expires after 5 minutes. The server starts a session, sends `303` to `/` and sets the cookie.
 3. `/` lists the registered pages by plugin and title.
 4. `#bp.core.web.logout` ends every session. A restart ends them too, because sessions are kept in memory only.
 5. `#bp.core.web.viewlogin` gives a link that is used the same way, but the session it starts is view-only: every socket opened with that session is a view-only proxy client (see Client socket).
+
+### Password login
+
+`GET /login` shows a form; `POST /login` takes the proxy password and starts a session, the same `bpsession` cookie the links start. The proxy password starts a full session and the view password (`proxypwview`) a view-only one. `/login?next=/webclient/` goes back to that path after login. An unauthenticated request to `/webclient/` redirects (`303`) to `/login?next=/webclient/`.
+
+- **Transport.** The form and the login are refused (`403`) unless the connection uses TLS or the peer address of the socket is a loopback address. The body of a refused POST is never read. `X-Forwarded-For` is never trusted, so behind a TLS front end that connects from a non-loopback address, terminate TLS in the proxy or use a link.
+- **Off while the password is the default.** While the proxy password is `defaultpass` or empty, login is refused with `403` and a message naming the `proxypw` command. A view password that is `defaultviewpass` or empty never matches.
+- **CSRF.** A request whose `Sec-Fetch-Site` is not `same-origin` or `none`, or whose `Origin` is missing from the proxy's own origins (`null` included), is refused with `403`. The form also carries a double-submit token: the `bplogin` cookie (`HttpOnly`, `SameSite=Strict`, `Path=/login`, 10 minutes, `Secure` like the session cookie) and a hidden field that is its HMAC under a per-process secret. A POST needs both and they must match; a refusal is `403`, with no delay, and does not count as a failed login.
+- **Rate limit.** 5 failed passwords from one address within 15 minutes lock that address out for 15 minutes; the lockout ends by itself, and while it lasts even the right password fails. Every failure (wrong password or locked out) is the same `401` page, after a 1 second delay. At most 1000 addresses are tracked. The limit is per peer address, so behind a TLS front end that connects from one address all users share one bucket.
+- **Passwords.** Both passwords are always compared, in constant time (`hmac.compare_digest`). A password is never logged or echoed. The log holds only `web login failed from <address>` and `web login locked out <address> for <n> seconds`.
+- **`next`.** Only a relative path that starts with a single `/` is followed; anything else goes to `/`.
 
 The session cookie, `bpsession`, holds a random id (`secrets.token_urlsafe(32)`) and has these attributes:
 
