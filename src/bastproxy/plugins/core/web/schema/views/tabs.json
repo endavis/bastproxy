@@ -1,0 +1,168 @@
+{
+  "v": 1,
+  "type": "view",
+  "body": [
+    {
+      "type": "tabs",
+      "tabs": [
+        {
+          "type": "tab",
+          "id": "summary",
+          "label": "Summary",
+          "body": [
+            {
+              "type": "text",
+              "lines": [
+                {
+                  "spans": [
+                    {
+                      "text": "Everything is running.",
+                      "fg": null,
+                      "bg": null,
+                      "bold": false
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "tab",
+          "id": "details",
+          "label": "Details",
+          "body": [
+            {
+              "type": "table",
+              "columns": [
+                {
+                  "id": "key",
+                  "header": [
+                    {
+                      "text": "Key",
+                      "fg": null,
+                      "bg": null,
+                      "bold": false
+                    }
+                  ]
+                },
+                {
+                  "id": "value",
+                  "header": [
+                    {
+                      "text": "Value",
+                      "fg": null,
+                      "bg": null,
+                      "bold": false
+                    }
+                  ],
+                  "align": "right"
+                }
+              ],
+              "rows": [
+                {
+                  "type": "row",
+                  "cells": [
+                    [
+                      {
+                        "text": "uptime",
+                        "fg": null,
+                        "bg": null,
+                        "bold": false
+                      }
+                    ],
+                    [
+                      {
+                        "text": "3 days",
+                        "fg": null,
+                        "bg": null,
+                        "bold": false
+                      }
+                    ]
+                  ]
+                },
+                {
+                  "type": "row",
+                  "cells": [
+                    [
+                      {
+                        "text": "jobs",
+                        "fg": null,
+                        "bg": null,
+                        "bold": false
+                      }
+                    ],
+                    [
+                      {
+                        "text": "12",
+                        "fg": null,
+                        "bg": null,
+                        "bold": false
+                      }
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "tab",
+          "id": "more",
+          "label": "More",
+          "body": [
+            {
+              "type": "tabs",
+              "tabs": [
+                {
+                  "type": "tab",
+                  "id": "one",
+                  "label": "One",
+                  "body": [
+                    {
+                      "type": "text",
+                      "lines": [
+                        {
+                          "spans": [
+                            {
+                              "text": "Nested tab one.",
+                              "fg": null,
+                              "bg": null,
+                              "bold": false
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "tab",
+                  "id": "two",
+                  "label": "Two",
+                  "body": [
+                    {
+                      "type": "text",
+                      "lines": [
+                        {
+                          "spans": [
+                            {
+                              "text": "Nested tab two.",
+                              "fg": null,
+                              "bg": null,
+                              "bold": false
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

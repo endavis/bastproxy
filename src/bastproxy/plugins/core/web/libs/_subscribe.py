@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from bastproxy.libs.logger import get_logger
+from bastproxy.libs.webview import ViewError
 
 from . import _http
 from ._store import ProviderListeners, RouteTable, run_snapshot, socket_fields
@@ -94,6 +95,14 @@ class Subscriptions:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
+    @staticmethod
+    def _log_failure(topic: str, owner: str, err: Exception) -> None:
+        """Log a failed snapshot; a refused view gives its reason, anything else a traceback."""
+        if isinstance(err, ViewError):
+            get_logger(LOGGER_NAME).error("refused the view of %s (%s): %s", topic, owner, err)
+        else:
+            get_logger(LOGGER_NAME).error("snapshot of %s failed", topic, exc_info=err)
+
     async def _flush(self, topic: str) -> None:
         """Send the topic's snapshot to everyone who follows it."""
         if not self._followers(topic):
@@ -106,8 +115,8 @@ class Subscriptions:
             async with asyncio.timeout(_http.HANDLER_TIMEOUT):
                 data = await run_snapshot(route.provider.snapshot)
                 fields = socket_fields(route.provider, data)
-        except Exception:
-            get_logger(LOGGER_NAME).error("snapshot of %s failed", topic, exc_info=True)
+        except Exception as err:
+            self._log_failure(topic, route.owner, err)
             message = error_message(
                 "snapshot_failed", f"the snapshot of {topic} failed", topic=topic
             )
@@ -136,8 +145,8 @@ class Subscriptions:
             fields = socket_fields(route.provider, data)
         except TimeoutError:
             raise  # the generic handler timeout answers
-        except Exception:
-            get_logger(LOGGER_NAME).error("snapshot of %s failed", topic, exc_info=True)
+        except Exception as err:
+            self._log_failure(topic, route.owner, err)
             connection.send(
                 error_message(
                     "snapshot_failed", f"the snapshot of {topic} failed", "subscribe", topic=topic

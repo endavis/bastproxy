@@ -1,0 +1,95 @@
+---
+title: "ADR-0028: Data providers send structured views that core checks with a hand-written validator"
+description: A data provider of kind view sends a versioned tree of typed nodes that core checks with a hand-written validator, while jsonschema stays a dev dependency.
+date: 2026-12-01
+audience:
+  - contributors
+tags:
+  - adr
+---
+
+# ADR-0028: Data providers send structured views that core checks with a hand-written validator
+
+## Status
+
+Accepted
+
+## Context
+
+A data provider sends plain data: `json` as it is, `table` as rows that a client lays out. A plugin that wants a window with tabs, text and tables of its own design (the quest window in bastproxy-aardwolf is the first) has no way to say so, and the web client would need one component per window. The format has to be neutral: core stays MUD-agnostic, and the client owns layout, fonts and theme.
+
+## Decision
+
+- **A new provider kind, `view`**, beside `json` and `table`. Topics, change events, snapshots, `hello` and the socket schema do not change, so the protocol stays `v` 1. The whole view is sent on each change (no diffs), as for other providers.
+- **Format v1:** a tree of typed nodes, `{"v": 1, "type": "view", "body": [...], "title"?, "header"?, "footer"?}`. Content and meaning only: spans (the socket span plus optional `italic`, `underline` and `link`), line alignment, and the nodes `text`, `table` (columns with id, header, alignment and optional width; rows of cells; optional header and footer rows) and `tabs`. No HTML and no CSS. Every object is closed. Within a version changes are additive: core refuses a node type it does not know, and a client skips one it does not know.
+- **Links** carry the `command` and `args` of a socket `call`. A click goes through the socket `call`, so session permissions and the view-only refusal apply with no new server code.
+- **Builder and validator in `bastproxy.libs.webview`**, not in the web plugin: plugins never import plugins, and `libs/` is importable by both. `ViewBuilder` takes the colour converter by injection (as `argp.py` takes its tokenizer); a plugin passes `self.api("plugins.core.colors:colorcode.to.spans")`, so `libs` knows nothing about colour codes. `validate_view` is hand-written and also enforces limits: nesting depth 24, 20000 objects, 262144 bytes. These are design choices, not measurements.
+- **Checked at send time**, for the socket (`snapshot` and `update`) and for the `/data` page. A view that fails is logged against its provider and its owner without a traceback and never sent: the socket gets `snapshot_failed`, the page a 500. A failed subscribe is not followed.
+- **Contract for clients:** [`view-v1.schema.json`](../../src/bastproxy/plugins/core/web/schema/view-v1.schema.json) (JSON Schema draft 2020-12) and example views in `schema/views/`. The web client (bastproxy-webclient#46) vendors both from a release tag and renders the same examples in its tests. The schema cannot say one cell per column, unique ids or the limits; the validator does.
+- **`jsonschema` is a dev dependency only.** Tests check that every example and the builder's output pass the schema, that the schema's constants equal the code, and that a list of invalid views fails both the schema and the validator, so the two cannot drift.
+- **Hints and views.** `hints` stay allowed on a view provider (`title`, `open_on_change` and the others still apply); hints suit simple field providers, while a view carries its own layout. `columns` are refused for a view.
+- **`/data` pages** show the view JSON after the same check. HTML rendering of a view is #922.
+
+## Rationale
+
+A tree of typed nodes lets a client render any plugin's window with a fixed set of components, and lets the format grow by adding node types. Content-only nodes keep layout in the client, where the theme is. Reusing the socket `call` for links reuses its permission checks.
+
+Validating at send time keeps a bad view from reaching a client, and the log names the provider that built it. Running `jsonschema` at send time was measured by the repo owner with a draft schema (text and table nodes), `jsonschema` 4.26.0 and a precompiled validator:
+
+| View | Size | `validate` | `json.dumps` |
+|---|---|---|---|
+| 5 text lines, 5 rows | <1 KiB | 0.67 ms | 0.007 ms |
+| 50 rows | 4 KiB | 3.41 ms | 0.031 ms |
+| 500 rows | 36 KiB | 31.04 ms | 0.279 ms |
+
+The schema compiles in 5.89 ms, once. Validation runs on the event loop, and runtime use would add `jsonschema` and its four dependencies, including the compiled `rpds-py`, to every install.
+
+The hand-written check was measured on the same host as the implementation. Each view has n text lines and n rows of 4 cells, so it is larger than the owner's views; the time is `validate_view` alone, which includes the size check. The throwaway script was run from the worktree and deleted afterwards:
+
+```python
+import json, timeit
+from bastproxy.libs.webview import ViewBuilder, validate_view
+
+def conv(t): return [{"text": t, "fg": 2, "bg": None, "bold": False}]
+b = ViewBuilder(conv)
+for n in (5, 50, 500):
+    cols = [b.column("name", "Name"), b.column("lvl", "Level", align="right"), b.column("area", "Area"), b.column("note", "Note")]
+    rows = [b.row(f"mob {i}", str(i), "some area", "a short note") for i in range(n)]
+    v = b.view(b.text(*[f"line {i}" for i in range(n)]), b.table(cols, rows), title="t")
+    size = len(json.dumps(v, separators=(",", ":")).encode())
+    runs = 200 if n < 500 else 50
+    t = timeit.timeit(lambda: validate_view(v), number=runs) / runs * 1000
+    print(f"{n} text lines + {n} rows: {size/1024:.1f} KiB, validate_view {t:.3f} ms")
+```
+
+```text
+$ BASTPROXY_HOME=$PWD/tmp/bh uv run python tmp/agents/claude/bench-917.py
+5 text lines + 5 rows: 1.8 KiB, validate_view 0.071 ms
+50 text lines + 50 rows: 14.6 KiB, validate_view 0.561 ms
+500 text lines + 500 rows: 143.6 KiB, validate_view 5.320 ms
+```
+
+## Alternatives Considered
+
+- **`jsonschema` at send time (a runtime dependency).** Rejected: about 31 ms on the event loop for a 36 KiB view and five more installed packages, one of them compiled, for a check the hand-written validator makes in 5.3 ms on a 143.6 KiB view (measured above).
+- **One web client component per window.** Rejected: every new window would need a client release, and core would carry knowledge of each plugin's data.
+- **HTML or CSS from the plugin.** Rejected: the client owns layout and theme, and HTML needs escaping and sanitizing on every path.
+- **Diffs instead of whole views.** Rejected for now: no other provider sends diffs, and a view is small next to its limits.
+
+## Consequences
+
+- A plugin gets structured windows with one builder call; clients need one renderer for all of them.
+- The validator and the schema are two descriptions of one format. The parity tests are the guard; a format change edits both.
+- A view above the limits is refused, so a plugin with a very large table uses a `table` provider.
+
+## Related Issues
+
+- Issue #917: data providers can send structured views with tabs, text and tables
+- Issue #922: render a view on the `/data` page
+
+## Related Documentation
+
+- [Web System: Views](../claude/web_system.md#views)
+- [Web server](../web-server.md)
+- [`view-v1.schema.json`](../../src/bastproxy/plugins/core/web/schema/view-v1.schema.json)
+- [ADR-0025](0025-the-web-plugin-serves-pages-and-a-client-websocket-from-one-listener-with-shared-sessions-and-data-providers.md): amended, a provider may be of kind `view`

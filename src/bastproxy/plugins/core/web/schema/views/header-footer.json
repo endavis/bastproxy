@@ -1,0 +1,57 @@
+{
+  "v": 1,
+  "type": "view",
+  "body": [
+    {
+      "type": "text",
+      "lines": [
+        {
+          "spans": [
+            {
+              "text": "The body of the view.",
+              "fg": null,
+              "bg": null,
+              "bold": false
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "header": [
+    {
+      "spans": [
+        {
+          "text": "Service status",
+          "fg": 14,
+          "bg": null,
+          "bold": true
+        }
+      ],
+      "align": "center"
+    }
+  ],
+  "footer": [
+    {
+      "spans": [
+        {
+          "text": "Updated a moment ago",
+          "fg": null,
+          "bg": null,
+          "bold": false
+        }
+      ]
+    },
+    {
+      "spans": [
+        {
+          "text": "warnings: 1",
+          "fg": 11,
+          "bg": null,
+          "bold": false
+        }
+      ],
+      "align": "right"
+    }
+  ]
+}

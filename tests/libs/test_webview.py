@@ -1,0 +1,287 @@
+"""The view validator and builder (#917)."""
+
+import copy
+import json
+from typing import Any
+
+import pytest
+
+from bastproxy.libs import webview
+from bastproxy.libs.webview import ViewBuilder, ViewError, validate_view
+
+
+def span(text: str = "x", **extra: Any) -> dict[str, Any]:
+    return {"text": text, "fg": None, "bg": None, "bold": False, **extra}
+
+
+def line(text: str = "x", **extra: Any) -> dict[str, Any]:
+    return {"spans": [span(text)], **extra}
+
+
+def table(cells: int = 2, columns: int = 2) -> dict[str, Any]:
+    row = {"type": "row", "cells": [[span()] for _ in range(cells)]}
+    return {
+        "type": "table",
+        "columns": [{"id": f"c{i}", "header": [span()]} for i in range(columns)],
+        "rows": [row],
+    }
+
+
+def view(*body: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    return {"v": 1, "type": "view", "body": list(body), **extra}
+
+
+def tab(ident: str = "a", body: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    return {"type": "tab", "id": ident, "label": "A", "body": body or []}
+
+
+def nested_tabs(levels: int) -> dict[str, Any]:
+    node: dict[str, Any] = {"type": "text", "lines": []}
+    for _ in range(levels):
+        node = {"type": "tabs", "tabs": [tab("a", [node])]}
+    return view(node)
+
+
+def test_valid_views_pass() -> None:
+    validate_view(view())
+    validate_view(view({"type": "text", "lines": [line()]}, table(), title="t"))
+    validate_view(view({"type": "tabs", "tabs": [tab("a"), tab("b-1_x")]}))
+    validate_view(view(header=[line(align="center")], footer=[line()]))
+    validate_view(
+        view(
+            {
+                "type": "text",
+                "lines": [
+                    {
+                        "spans": [
+                            span(italic=True, underline=True, link={"command": "c", "args": ["a"]}),
+                            span(link={"command": "c", "args": "a b"}),
+                        ]
+                    }
+                ],
+            }
+        )
+    )
+
+
+def with_table(**changes: Any) -> dict[str, Any]:
+    node = table()
+    node.update(changes)
+    return view(node)
+
+
+BAD: list[tuple[str, dict[str, Any] | Any, str]] = [
+    ("not an object", [], "view: must be an object"),
+    ("version", {**view(), "v": 2}, "v: must be 1"),
+    ("version bool", {**view(), "v": True}, "v: must be 1"),
+    ("root type", {**view(), "type": "page"}, "type: must be 'view'"),
+    ("missing body", {"v": 1, "type": "view"}, "missing body"),
+    ("extra key", {**view(), "extra": 1}, "unknown keys extra"),
+    ("unknown node", view({"type": "chart"}), "body[0]: unknown node type 'chart'"),
+    ("node not object", view("x"), "body[0]: must be an object"),  # type: ignore[arg-type]
+    ("newline", view({"type": "text", "lines": [line("a\nb")]}), "must not contain a newline"),
+    ("fg range", view({"type": "text", "lines": [{"spans": [span(fg=256)]}]}), "fg"),
+    ("fg bool", view({"type": "text", "lines": [{"spans": [span(fg=True)]}]}), "fg"),
+    ("bold not bool", view({"type": "text", "lines": [{"spans": [span(bold=1)]}]}), "bold"),
+    ("align", view({"type": "text", "lines": [line(align="middle")]}), "align"),
+    ("width 0", with_table(columns=[{"id": "a", "header": [], "width": 0}]), "width"),
+    ("width 1001", with_table(columns=[{"id": "a", "header": [], "width": 1001}]), "width"),
+    ("width bool", with_table(columns=[{"id": "a", "header": [], "width": True}]), "width"),
+    ("column id", with_table(columns=[{"id": "A-b", "header": []}]), "columns[0].id"),
+    (
+        "duplicate column",
+        with_table(columns=[{"id": "a", "header": []}] * 2),
+        "duplicate column id",
+    ),
+    (
+        "row cells",
+        with_table(rows=[{"type": "row", "cells": [[]] * 3}]),
+        "body[0].rows[0].cells: 3 cells for 2 columns",
+    ),
+    (
+        "header cells",
+        with_table(header={"type": "row", "cells": []}),
+        "body[0].header.cells: 0 cells for 2 columns",
+    ),
+    (
+        "footer cells",
+        with_table(footer={"type": "row", "cells": [[]]}),
+        "body[0].footer.cells: 1 cells for 2 columns",
+    ),
+    ("row type", with_table(rows=[{"type": "cell", "cells": [[], []]}]), "rows[0].type"),
+    (
+        "duplicate tab",
+        view({"type": "tabs", "tabs": [tab("a"), tab("a")]}),
+        "duplicate tab id",
+    ),
+    (
+        "tab id",
+        view({"type": "tabs", "tabs": [tab("A B")]}),
+        "tabs[0].id",
+    ),
+    (
+        "tab without label",
+        view({"type": "tabs", "tabs": [{"type": "tab", "id": "a", "body": []}]}),
+        "missing label",
+    ),
+    (
+        "empty link",
+        view({"type": "text", "lines": [{"spans": [span(link={"command": ""})]}]}),
+        "link.command",
+    ),
+    (
+        "long link",
+        view({"type": "text", "lines": [{"spans": [span(link={"command": "c" * 257})]}]}),
+        "link.command",
+    ),
+    (
+        "link args",
+        view({"type": "text", "lines": [{"spans": [span(link={"command": "c", "args": [1]})]}]}),
+        "link.args",
+    ),
+    (
+        "link args type",
+        view({"type": "text", "lines": [{"spans": [span(link={"command": "c", "args": 5})]}]}),
+        "link.args",
+    ),
+    ("tuple", view({"type": "text", "lines": ({"spans": []},)}), "lines: must be a list"),
+    ("set", view({"type": "text", "lines": [{"spans": {1}}]}), "spans: must be a list"),
+    ("key not text", view({"type": "text", "lines": [], 1: 2}), "keys must be text"),  # type: ignore[dict-item]
+    ("float", view({"type": "text", "lines": [{"spans": [span(fg=1.5)]}]}), "fg"),
+]
+
+
+@pytest.mark.parametrize(("label", "data", "reason"), BAD, ids=[b[0] for b in BAD])
+def test_an_invalid_view_is_refused_with_its_location(label: str, data: Any, reason: str) -> None:
+    with pytest.raises(ViewError) as caught:
+        validate_view(data)
+    assert reason in str(caught.value)
+
+
+def test_a_tabs_node_may_be_nested_up_to_the_depth_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(webview, "MAX_VIEW_DEPTH", 4)
+    # the outer tabs node sits at depth 1, each tab body one level deeper, and the text
+    # node inside the innermost tab is one level below its tabs node
+    validate_view(nested_tabs(3))
+    with pytest.raises(ViewError, match="nested deeper than 4"):
+        validate_view(nested_tabs(4))
+
+
+def test_the_object_count_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(webview, "MAX_VIEW_NODES", 12)
+    # the view, the text node, the line and n spans: n + 3 objects
+    validate_view(view({"type": "text", "lines": [{"spans": [span()] * 9}]}))
+    with pytest.raises(ViewError, match="more than 12 objects"):
+        validate_view(view({"type": "text", "lines": [{"spans": [span()] * 10}]}))
+
+
+def test_the_size_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    node = {"type": "text", "lines": [line("é" * 10)]}
+    size = len(json.dumps(view(node), separators=(",", ":"), ensure_ascii=False).encode())
+    monkeypatch.setattr(webview, "MAX_VIEW_BYTES", size)
+    validate_view(view(node))
+    monkeypatch.setattr(webview, "MAX_VIEW_BYTES", size - 1)
+    with pytest.raises(ViewError, match="bytes, more than"):
+        validate_view(view(node))
+
+
+def test_a_cyclic_view_is_refused_not_looped() -> None:
+    tabs: dict[str, Any] = {"type": "tabs", "tabs": [tab("a")]}
+    tabs["tabs"][0]["body"].append(tabs)
+    with pytest.raises(ViewError, match="nested deeper"):
+        validate_view(view(tabs))
+
+
+def fake(text: str) -> list[dict[str, Any]]:
+    fake.calls.append(text)  # type: ignore[attr-defined]
+    return [{"text": text, "fg": 3, "bg": None, "bold": False}]
+
+
+fake.calls = []  # type: ignore[attr-defined]
+
+
+@pytest.fixture
+def builder() -> ViewBuilder:
+    fake.calls.clear()  # type: ignore[attr-defined]
+    return ViewBuilder(fake)
+
+
+def test_the_converter_is_called_once_per_line_and_lines_split(builder: ViewBuilder) -> None:
+    node = builder.text("a\nb", "c", "")
+    assert fake.calls == ["a", "b", "c", ""]  # type: ignore[attr-defined]
+    assert [ln["spans"][0]["text"] for ln in node["lines"]] == ["a", "b", "c", ""]
+
+
+def test_style_flags_and_link_reach_every_span(builder: ViewBuilder) -> None:
+    link = builder.link("go", ["x"])
+    node = builder.text("a", "b", bold=True, italic=True, underline=True, link=link, align="right")
+    for ln in node["lines"]:
+        assert ln["align"] == "right"
+        assert ln["spans"][0] | {"text": ""} == span(
+            "", fg=3, bold=True, italic=True, underline=True, link=link
+        )
+    validate_view(builder.view(node))
+
+
+def test_defaults_add_no_optional_keys(builder: ViewBuilder) -> None:
+    assert builder.text("a")["lines"] == [
+        {"spans": [{"text": "a", "fg": 3, "bg": None, "bold": False}]}
+    ]
+
+
+def test_view_with_every_builder_method_is_valid(builder: ViewBuilder) -> None:
+    columns = [builder.column("a", "A", "right", 10), builder.column("b", [span("B")])]
+    rows = [builder.row("1", [span("2")])]
+    result = builder.view(
+        builder.tabs(
+            builder.tab(
+                "t1",
+                "One",
+                builder.table(columns, rows, builder.row("h", "h"), builder.row("f", "f")),
+            )
+        ),
+        title="T",
+        header=["head", builder.line("x", "center")],
+        footer=["foot"],
+    )
+    validate_view(result)
+    assert result["title"] == "T"
+
+
+def test_view_refuses_a_bad_align(builder: ViewBuilder) -> None:
+    with pytest.raises(ViewError, match="align"):
+        builder.view(builder.text("a", align="middle"))
+
+
+def test_a_newline_in_a_cell_is_refused_by_view(builder: ViewBuilder) -> None:
+    table_node = builder.table([builder.column("a", "A")], [builder.row("x\ny")])
+    with pytest.raises(ViewError, match="newline"):
+        builder.view(table_node)
+
+
+@pytest.mark.parametrize("where", ["rows", "header", "footer"])
+def test_table_checks_the_cell_count(builder: ViewBuilder, where: str) -> None:
+    columns = [builder.column("a", "A"), builder.column("b", "B")]
+    short = builder.row("x")
+    kwargs: dict[str, Any] = {"rows": [builder.row("x", "y")]}
+    if where == "rows":
+        kwargs["rows"] = [short]
+    else:
+        kwargs[where] = short
+    with pytest.raises(ViewError, match="1 cells for 2 columns"):
+        builder.table(columns, **kwargs)
+
+
+def test_inputs_are_not_mutated(builder: ViewBuilder) -> None:
+    link = builder.link("go", ["x"])
+    node = builder.text("a", link=link)
+    column = builder.column("a", "A")
+    row = builder.row("x")
+    tab_node = builder.tab("t", "T", node)
+    before = copy.deepcopy((link, node, column, row, tab_node))
+    result = builder.view(
+        tab_node and builder.tabs(tab_node), builder.table([column], [row], row, row)
+    )
+    result["body"][0]["tabs"][0]["body"][0]["lines"].clear()
+    result["body"][1]["rows"][0]["cells"].clear()
+    assert (link, node, column, row, tab_node) == before

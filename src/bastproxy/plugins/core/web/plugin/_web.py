@@ -491,10 +491,13 @@ class WebPlugin(BasePlugin):
         @Ysnapshot@w   = a sync or async function returning the whole data: any json value
                          for ``json``; for ``table`` a list of rows (one cell per column) or a
                          mapping of ``rows``, ``lines`` (shown above the table) and
-                         ``unavailable`` (a message shown in place of the table)
+                         ``unavailable`` (a message shown in place of the table); for ``view``
+                         a view built with ``bastproxy.libs.webview.ViewBuilder``, checked each
+                         time it is served or sent (a view that fails is logged and never sent)
         @Ycolumns@w    = for ``table``, a list of dicts with name, label, type and optional
-                         long, and optionally ``colour: True`` to keep colour codes in a text column
-        @Ykind@w       = ``json`` or ``table``
+                         long, and optionally ``colour: True`` to keep colour codes in a text
+                         column; ``json`` and ``view`` providers refuse columns
+        @Ykind@w       = ``json``, ``table`` or ``view``
         @Yevent@w      = an event name; when it is raised, listeners are told the data changed
         @Ytitle@w      = the page heading, ``<title>`` and index entry; defaults to the topic
         @Yhints@w      = display hints sent to socket clients in ``hello.topic_hints``; core

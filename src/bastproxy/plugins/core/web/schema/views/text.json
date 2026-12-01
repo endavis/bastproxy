@@ -1,0 +1,40 @@
+{
+  "v": 1,
+  "type": "view",
+  "body": [
+    {
+      "type": "text",
+      "lines": [
+        {
+          "spans": [
+            {
+              "text": "Backup finished",
+              "fg": null,
+              "bg": null,
+              "bold": false
+            }
+          ],
+          "align": "left"
+        },
+        {
+          "spans": [
+            {
+              "text": "All 3 volumes",
+              "fg": 10,
+              "bg": null,
+              "bold": false
+            },
+            {
+              "text": " were copied.",
+              "fg": 7,
+              "bg": null,
+              "bold": false
+            }
+          ],
+          "align": "left"
+        }
+      ]
+    }
+  ],
+  "title": "Backup"
+}

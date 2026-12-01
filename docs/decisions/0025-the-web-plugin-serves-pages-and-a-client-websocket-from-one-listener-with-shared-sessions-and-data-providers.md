@@ -55,6 +55,7 @@ Accepted in issue #869, after all its parts merged. The text above was corrected
 - Issue #876: a table provider may carry a `title`, return a mapping of `rows`, `lines` and `unavailable`, and mark text columns `colour`. An unavailable table sends `data` null and an `unavailable` string in `snapshot` and `update`; the field is optional, so protocol `v` stays 1.
 - Issue #907: a provider may pass `hints` from a fixed vocabulary (`title`, `fields`, `countdown`, `open_on_change`, `empty`). They reach socket clients in an optional `hello.topic_hints` (topic to hints, left out when empty), so `v` stays 1.
 - Issue #870: spans are exactly `{text, fg, bg, bold}`, `output` carries one `record`, and the output queue closes with 1008. These were corrected with the schema.
+- Issue #917: a provider may be of kind `view`: a versioned tree of typed nodes (text, table, tabs) that core checks at send time and never sends when invalid. Topics, snapshots and updates are unchanged, so `v` stays 1 (ADR-0028).
 
 ## Rationale
 
@@ -94,6 +95,7 @@ One listener keeps one port, one TLS setup and one login, and the upgrade check 
 - Issue #845: command calls with structured replies over the socket
 - Issue #846: the client bundle served from `clientdir`
 - Issue #870: a JSON Schema of the socket messages, checked by tests
+- Issue #917: a provider of kind `view` sends a structured view (ADR-0028)
 - Issue #869: the ADR accepted and matched to the merged code
 - The core issues filed with this ADR, listed in its PR
 
@@ -105,5 +107,6 @@ One listener keeps one port, one TLS setup and one login, and the upgrade check 
 - [Colour system](../claude/colors_system.md)
 - [ADR-0027](0027-optional-web-features-live-in-pluginsweb-and-reach-the-server-through-pluginscoreweb-apis.md): amended, optional web features are plugins in `plugins.web` that use these APIs
 - [Data flow](../claude/data_flow.md)
+- [ADR-0028](0028-data-providers-send-structured-views-that-core-checks-with-a-hand-written-validator.md): amended, a provider may be of kind `view`
 - [ADR-0008](0008-the-colors-tokenizer-is-the-single-definition-of-the-colour-code-syntax.md)
 - [ADR-0022](0022-the-web-plugin-serves-token-links-and-session-gated-plugin-routes-over-a-get-only-standard-library-server.md)
