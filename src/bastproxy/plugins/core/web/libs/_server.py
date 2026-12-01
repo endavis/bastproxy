@@ -273,6 +273,9 @@ class WebApp:
         """The login form with a fresh token pair; its cookie is set on the response."""
         cookie_value, field_value = self.forms.new()
         response = text_response(status, render_login(field_value, next_path, message))
+        # a form POST under no-referrer sends `Origin: null`, which the CSRF check refuses;
+        # same-origin gives the real Origin and still sends no referrer cross-origin (#914)
+        response.referrer_policy = "same-origin"
         response.headers.append(
             ("Set-Cookie", self._login_cookie(cookie_value, LOGIN_COOKIE_SECONDS))
         )

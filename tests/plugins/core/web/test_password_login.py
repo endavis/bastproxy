@@ -5,13 +5,14 @@ import dataclasses
 import hmac
 import logging
 import re
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from bastproxy.plugins.core.web.libs import _server
 from bastproxy.plugins.core.web.libs._auth import LoginLimiter
-from bastproxy.plugins.core.web.libs._http import CSP, Request
+from bastproxy.plugins.core.web.libs._http import CSP, Request, serialize
 from bastproxy.plugins.core.web.libs._server import WebApp, WebServer
 from bastproxy.plugins.core.web.libs._store import PageStore
 
@@ -545,6 +546,67 @@ async def test_a_full_login_over_a_real_listener() -> None:
         assert (await http_get(port, bad))[0] == 415
         none = b"POST /login HTTP/1.1\r\nHost: x\r\n\r\n"
         assert (await http_get(port, none))[0] == 411
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+# ---- the referrer policy of the login form (#914) ----
+
+
+def referrer_of(response: Any) -> str:
+    head = serialize(response).decode("latin-1").split("\r\n\r\n")[0]
+    headers = dict(line.split(": ", 1) for line in head.split("\r\n")[1:])
+    return headers["Referrer-Policy"]
+
+
+async def test_the_login_form_has_the_same_origin_referrer_policy() -> None:
+    login = Login()
+    response = await login.app.dispatch(Request("GET", "/login", client="127.0.0.1"))
+    assert response.status == 200
+    assert response.referrer_policy == "same-origin"
+    assert referrer_of(response) == "same-origin"
+
+
+async def test_a_wrong_password_form_has_the_same_origin_referrer_policy() -> None:
+    response = await Login().post("bad")
+    assert response.status == 401
+    assert referrer_of(response) == "same-origin"
+
+
+async def test_other_login_responses_keep_no_referrer(tmp_path: Path) -> None:
+    login = Login()
+    login.app._client_dir = lambda: tmp_path
+    good = await login.post(FULL, headers={"origin": ORIGIN})
+    assert good.status == 303
+    assert referrer_of(good) == "no-referrer"
+    for path in ("/", "/p/unknown"):
+        response = await login.app.dispatch(Request("GET", path, client="127.0.0.1"))
+        assert referrer_of(response) == "no-referrer"
+    redirect = await login.app.dispatch(Request("GET", "/webclient/", client="127.0.0.1"))
+    assert redirect.status == 303
+    assert referrer_of(redirect) == "no-referrer"
+
+
+async def test_the_form_post_needs_the_real_origin_not_null() -> None:
+    login = Login()
+    assert (await login.post(FULL, headers={"origin": "null"})).status == 403
+    assert (await login.post(FULL, headers={"origin": ORIGIN})).status == 303
+
+
+async def test_the_referrer_policy_over_a_real_listener() -> None:
+    login = Login()
+    server = WebServer()
+    port = await server.start("127.0.0.1", 0, login.app, None)
+    try:
+        for path, expected in (("/login", "same-origin"), ("/p/unknown", "no-referrer")):
+            raw = f"GET {path} HTTP/1.1\r\nHost: x\r\n\r\n".encode()
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(raw)
+            await writer.drain()
+            data = await reader.read()
+            writer.close()
+            assert f"Referrer-Policy: {expected}\r\n".encode() in data
     finally:
         server.close()
         await server.wait_closed()

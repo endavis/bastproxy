@@ -40,9 +40,10 @@ CSP = (
 )
 # the policy for the web client bundle: the page above plus its own fetches and fonts
 CLIENT_CSP = CSP + "; connect-src 'self'; font-src 'self'"
+REFERRER_POLICY = "no-referrer"
 SECURITY_HEADERS: tuple[tuple[str, str], ...] = (
     ("Content-Security-Policy", CSP),
-    ("Referrer-Policy", "no-referrer"),
+    ("Referrer-Policy", REFERRER_POLICY),
     ("Cache-Control", "no-store"),
     ("X-Content-Type-Options", "nosniff"),
 )
@@ -84,6 +85,7 @@ class Response:
     body: bytes
     headers: list[tuple[str, str]] = field(default_factory=list)
     csp: str = CSP
+    referrer_policy: str = REFERRER_POLICY
 
 
 def _parse_cookies(value: str) -> dict[str, str]:
@@ -213,7 +215,8 @@ def serialize(response: Response) -> bytes:
         ("Content-Length", str(len(response.body))),
         ("Connection", "close"),
         ("Content-Security-Policy", response.csp),
-        *SECURITY_HEADERS[1:],
+        ("Referrer-Policy", response.referrer_policy),
+        *SECURITY_HEADERS[2:],
         *response.headers,
     ]
     head = f"HTTP/1.1 {response.status} {phrase}\r\n"
