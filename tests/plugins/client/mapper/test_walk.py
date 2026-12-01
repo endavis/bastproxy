@@ -1,7 +1,7 @@
 """Tests for the walk state machine."""
 
 from bastproxy.plugins.client.mapper.libs._graph import Exit
-from bastproxy.plugins.client.mapper.libs._walk import Walk
+from bastproxy.plugins.client.mapper.libs._walk import GotoTarget, Walk
 
 STEPS = [Exit("A", "n", "B"), Exit("B", "n", "C")]
 
@@ -111,3 +111,43 @@ def test_door_state_blocked_and_retry() -> None:
     assert walk.retry() is True
     walk.unblock_all()
     assert walk.blocked == set()
+
+
+def test_goto_target_defaults() -> None:
+    """A goto target keeps portals and recalls on by default."""
+    target = GotoTarget("C")
+    assert (target.target, target.portals, target.recalls) == ("C", True, True)
+
+
+def test_stopped_walk_ends_quietly_at_its_target() -> None:
+    """Arriving at the target of a stopped walk sets idle and gives no update."""
+    walk = _started()
+    walk.stop()
+    assert walk.arrived("B").kind == "ignored"
+    assert walk.state == "stopped"
+    assert walk.arrived("C").kind == "ignored"
+    assert walk.state == "idle"
+    assert walk.can_resume() is False
+
+
+def test_walking_arrival_at_target_is_done_off_path() -> None:
+    """Reaching the target ends a walk even when it is not the step's room."""
+    walk = Walk()
+    walk.start("C", STEPS, "A")
+    assert walk.arrived("C").kind == "done"
+    assert walk.state == "idle"
+
+
+def test_can_resume_states() -> None:
+    """A walk resumes when stopped or walking with a target, not idle or searching."""
+    walk = Walk()
+    assert walk.can_resume() is False
+    walk.start("C", STEPS, "A")
+    assert walk.can_resume() is True
+    walk.stop()
+    assert walk.can_resume() is True
+    assert walk.can_restart() is True
+    walk.searching("C", "A")
+    assert walk.can_resume() is False
+    walk.finish()
+    assert walk.can_resume() is False

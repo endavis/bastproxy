@@ -23,8 +23,8 @@ The plugin can be unloaded. Its commands are `#bp.client.mapper.<name>`.
 | `goto <uid>` | Sends the whole path to the MUD at once, through the game plugin's movement callback when it has one. Commands the game plugin wants before a step, such as opening a door it knows is closed, go before that step's move. See [goto compared with walkto](#goto-compared-with-walkto). |
 | `walkto <uid> [-n]` | Walks to the room one step at a time. Each step is sent after the previous one is confirmed. It uses the portal and recall exits (the exits from `*` and `**`) unless `-n` (`--noportals`) is given. |
 | `next [index] [-n]` | Walks to the next unvisited room of the last `find`, like `walkto` (portals and recalls unless `-n`). `next 3` walks to row 3 of the table and the next `next` goes to row 4. It fails at the end of the list, with an index out of range, or before any `find`. |
-| `stop` | Stops the walk and keeps its target. |
-| `resume` | Walks on to the target of a stopped walk, from the current room. |
+| `stop` | Stops the walk, keeping its target, and forgets the stored `goto` target. Fails when there is nothing to stop. |
+| `resume` | Carries on from the current room: the last `goto` when one is stored (the remaining path is sent at once), else a stopped or stalled walk. It does nothing, and says so, when you are already in the target room. Fails when the current room is not known or there is nothing to resume. |
 | `where <uid>` | Shows the directions and cost of the path without moving. |
 | `speedwalk <start> <target>` | Shows the compressed path between two stored rooms, such as `A to D, cost 3: 2ne`. Runs of plain directions are compressed (`3n2e`); a custom exit, such as `enter portal` or a portal or recall exit, is its own segment, and segments are joined with the proxy's command separator: `2n\|enter portal\|2es` (shown with `\|` here because the table uses the same character). It uses portals and recalls, like `where`. |
 | `showroom [uid]` | Shows a room (default the current room): name, area, terrain, coordinates, flags, details, note and exits. The details are one `key: value` line each, or `(none)`. |
@@ -66,7 +66,7 @@ Doors: when the MUD refuses a step because a door is closed, a game plugin can h
 
 `goto` asks the game plugin for commands to send before each step of the path, such as opening a door the plugin knows is closed, and sends them before that step's move. A game plugin that only knows the current room's doors can in practice add commands to the first step; later steps go as before. A path with commands on later steps is sent in parts, each part going through the movement callback.
 
-`goto` still sends the path at once, so it cannot react to the MUD. A refused move in the middle cannot be retried or rerouted, and `stop`, `resume` and the reroute limit do not apply. Use `walkto` when the path may meet a door the game plugin does not know about.
+`goto` still sends the path at once, so it cannot react to the MUD. A refused move in the middle cannot be retried or rerouted, and the reroute limit does not apply. A `goto` whose path has steps stores its target, with the portal and recall options it used; `resume` searches from where you are and sends the rest at once, and `stop` forgets the target. The target is cleared when you reach it, when you start a `walkto` or `next`, or when you run `goto` again, and it survives a MUD disconnect. A `goto` newer than a stopped walk wins `resume`; the `walk.restart` API still restarts the walk. Use `walkto` when the path may meet a door the game plugin does not know about.
 
 ## Web pages
 

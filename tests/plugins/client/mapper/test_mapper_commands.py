@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 
 from bastproxy.plugins._baseplugin import BasePlugin
+from bastproxy.plugins.client.mapper.libs._walk import GotoTarget
 from bastproxy.plugins.client.mapper.plugin._mapper import FIND_LIMIT, MapperPlugin
 from bastproxy.plugins.core.commands import CommandResult
 
@@ -590,3 +591,148 @@ def test_walkto_crosses_the_grid(harness: Harness) -> None:
         harness.plugin._api_room_current_set(uid)
     assert harness.mud == ["e"] * 4
     assert harness.plugin._api_walk_get()["state"] == "idle"
+
+
+def _goto_setup(h: Harness) -> None:
+    h.plugin.current_room = "A"
+    h.plugin._api_movement_register("g", lambda steps: ["run " + "".join(s["dir"] for s in steps)])
+
+
+def test_goto_then_partial_arrival_then_resume(test_map: Harness) -> None:
+    """resume sends the rest of a goto path as a speedwalk from where the character is."""
+    p = test_map.plugin
+    _goto_setup(test_map)
+    assert _run(test_map, "goto", uid="C").success is True
+    assert test_map.mud == ["run nn"]
+    assert p.goto_target is not None
+    assert p.goto_target.target == "C"
+    p._api_room_current_set("B")
+    assert p.goto_target is not None
+    assert _run(test_map, "resume").success is True
+    assert test_map.mud == ["run nn", "run n"]
+    p._api_room_current_set("C")
+    assert p.goto_target is None
+    result = _run(test_map, "resume")
+    assert result.success is False
+    assert "there is nothing to resume" in _text(result)
+
+
+def test_goto_with_no_steps_stores_no_target(test_map: Harness) -> None:
+    """goto to the room the character is in stores nothing."""
+    _goto_setup(test_map)
+    assert _run(test_map, "goto", uid="A").success is True
+    assert test_map.plugin.goto_target is None
+
+
+def test_walkto_stalled_resume_restarts_without_failing(test_map: Harness) -> None:
+    """resume on a stalled walk restarts it from the current room, with no walk_failed."""
+    p = test_map.plugin
+    p.current_room = "A"
+    _run(test_map, "walkto", uid="C")
+    assert p._api_walk_refusal_set("closed", "open n") is True
+    assert test_map.mud == ["n", "open n", "n"]
+    assert _run(test_map, "resume").success is True
+    assert test_map.mud == ["n", "open n", "n", "n"]
+    assert "walk_failed" not in test_map.names()
+    assert p.walk.state == "walking"
+
+
+def test_walkto_arrival_then_resume_has_nothing(test_map: Harness) -> None:
+    """After a finished walk, resume says there is nothing to resume."""
+    p = test_map.plugin
+    p.current_room = "A"
+    _run(test_map, "walkto", uid="C")
+    p._api_room_current_set("B")
+    p._api_room_current_set("C")
+    result = _run(test_map, "resume")
+    assert result.success is False
+    assert "there is nothing to resume" in _text(result)
+
+
+def test_resume_in_the_target_room_does_nothing(test_map: Harness) -> None:
+    """A stopped walk whose character is already in the target room does not move."""
+    p = test_map.plugin
+    p.current_room = "A"
+    _run(test_map, "walkto", uid="C")
+    _run(test_map, "stop")
+    p.current_room = "C"  # arrived without the walk hearing of it
+    test_map.mud.clear()
+    result = _run(test_map, "resume")
+    assert result.success is True
+    assert "already in C, nothing to resume" in _text(result)
+    assert test_map.mud == []
+    assert p.walk.state == "idle"
+
+
+def test_resume_in_the_goto_target_room_does_nothing(test_map: Harness) -> None:
+    """A stored goto target equal to the current room is cleared and not walked."""
+    p = test_map.plugin
+    _goto_setup(test_map)
+    _run(test_map, "goto", uid="C")
+    p.current_room = "C"
+    result = _run(test_map, "resume")
+    assert result.success is True
+    assert "already in C, nothing to resume" in _text(result)
+    assert p.goto_target is None
+    assert test_map.mud == ["run nn"]
+
+
+def test_resume_without_a_known_room_fails(test_map: Harness) -> None:
+    """resume needs the current room."""
+    result = _run(test_map, "resume")
+    assert result.success is False
+    assert "the current room is not known" in _text(result)
+
+
+def test_stop_clears_the_goto_target(test_map: Harness) -> None:
+    """stop forgets a goto target and fails when there is nothing to stop."""
+    p = test_map.plugin
+    _goto_setup(test_map)
+    _run(test_map, "goto", uid="C")
+    result = _run(test_map, "stop")
+    assert result.success is True
+    assert "goto to C cleared" in _text(result)
+    assert p.goto_target is None
+    result = _run(test_map, "stop")
+    assert result.success is False
+    assert "there is nothing to stop" in _text(result)
+
+
+def test_walkto_clears_the_goto_target(test_map: Harness) -> None:
+    """walkto after goto drops the goto target."""
+    p = test_map.plugin
+    _goto_setup(test_map)
+    _run(test_map, "goto", uid="C")
+    assert p.goto_target is not None
+    _run(test_map, "walkto", uid="C")
+    assert p.goto_target is None
+
+
+def test_goto_after_stopped_walk_wins_resume(test_map: Harness) -> None:
+    """resume follows the goto; walk.restart still restarts the stopped walk."""
+    p = test_map.plugin
+    _goto_setup(test_map)
+    _run(test_map, "walkto", uid="C")
+    _run(test_map, "stop")
+    _run(test_map, "goto", uid="C")
+    test_map.mud.clear()
+    p._api_room_current_set("B")
+    assert _run(test_map, "resume").success is True
+    assert test_map.mud == ["run n"]
+    assert p.walk.state == "stopped"
+    assert p._api_walk_restart() is True
+    assert p.walk.state == "walking"
+
+
+def test_resume_goto_without_a_path_keeps_the_target(test_map: Harness) -> None:
+    """A resume search that finds no path keeps the goto target."""
+    p = test_map.plugin
+    _goto_setup(test_map)
+    p.goto_target = GotoTarget("C", portals=False, recalls=False)
+    p.current_room = "E"  # without the recall exit, E has no way out
+    test_map.mud.clear()
+    test_map.client.clear()
+    assert _run(test_map, "resume").success is True
+    assert "no path to C" in _sent(test_map)
+    assert p.goto_target is not None
+    assert test_map.mud == []

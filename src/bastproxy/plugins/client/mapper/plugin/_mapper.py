@@ -53,7 +53,14 @@ from bastproxy.plugins.client.mapper.libs._schema import (
     UNKNOWN_UID,
 )
 from bastproxy.plugins.client.mapper.libs._store import MapStore, room_differences
-from bastproxy.plugins.client.mapper.libs._walk import MAX_REROUTES, SEARCHING, Walk, WalkUpdate
+from bastproxy.plugins.client.mapper.libs._walk import (
+    MAX_REROUTES,
+    SEARCHING,
+    WALKING,
+    GotoTarget,
+    Walk,
+    WalkUpdate,
+)
 from bastproxy.plugins.core.commands import AddArgument, AddParser, CommandResult
 from bastproxy.plugins.core.events import RegisterToEvent
 
@@ -130,6 +137,7 @@ class MapperPlugin(BasePlugin):
         self.accepts_command_extensions_f = True
         self.current_room: str | None = None
         self.walk = Walk()
+        self.goto_target: GotoTarget | None = None
         self.requirement_callbacks: dict[str, Callable[[Any, dict[str, Any]], bool]] = {}
         self.movement_callbacks: dict[str, Callable[[list[dict[str, Any]]], list[str]]] = {}
         self.marker_callbacks: dict[str, Callable[[dict[str, Any]], list[str]]] = {}
@@ -679,6 +687,8 @@ class MapperPlugin(BasePlugin):
         """
         previous = self.current_room
         self.current_room = uid
+        if self.goto_target is not None and self.goto_target.target == uid:
+            self.goto_target = None
         self._raise("room_arrived", uid=uid, previous=previous)
         self._current_changed()
         if self._setting("shownotes") and (note := self.store.get_note(uid)):
@@ -1535,6 +1545,7 @@ class MapperPlugin(BasePlugin):
         if start is None:
             self._fail(target, "current room unknown")
             return False
+        self.goto_target = None
         self.walk.unblock_all()
         self._begin_walk(target, start, "start", report, portals=portals, recalls=recalls)
         return True
@@ -1746,20 +1757,44 @@ class MapperPlugin(BasePlugin):
         self._search(self.current_room, uid, done, "path")
         return f"finding a path to {uid}"
 
+    def _goto_search(self, uid: str, *, portals: bool, recalls: bool) -> str:
+        """Search a goto path from the current room; return the reply, empty when unknown."""
+        if self.current_room is None:
+            return ""
+        self._search(
+            self.current_room,
+            uid,
+            partial(self._goto_found, self.current_room, uid, portals, recalls),
+            "path",
+            portals=portals,
+            recalls=recalls,
+        )
+        return f"finding a path to {uid}"
+
     @AddParser(description="send the whole path to a room at once")
     @AddArgument("uid", help="the room uid")
     def _command_goto(self) -> CommandResult:
         """Go to a room, sending the whole path through the movement callback."""
         uid = self._args()["uid"]
-        reply = self._path_command(uid, partial(self._goto_found, self.current_room, uid))
+        self.goto_target = None
+        reply = self._goto_search(uid, portals=True, recalls=True)
         if not reply:
             return CommandResult(False, ["the current room is not known"])
         return CommandResult(True, [reply])
 
     def _goto_found(
-        self, start: str | None, uid: str, result: Any, error: Exception | None
+        self,
+        start: str | None,
+        uid: str,
+        portals: bool,
+        recalls: bool,
+        result: Any,
+        error: Exception | None,
     ) -> None:
-        """Send the path found for goto, unless the character moved or there is no path."""
+        """Send the path found for goto, unless the character moved or there is no path.
+
+        A path with steps stores the goto target for resume; no steps clears it.
+        """
         if error is not None:
             self._tell([f"the path search to {uid} failed"])
         elif self.current_room != start:
@@ -1768,6 +1803,7 @@ class MapperPlugin(BasePlugin):
             self._tell([f"no path to {uid}"])
         else:
             commands = self._goto_commands(result.steps)
+            self.goto_target = GotoTarget(uid, portals, recalls) if result.steps else None
             self._send_commands(commands)
             self._tell([f"going to {uid}: {', '.join(commands) or 'already there'}"])
 
@@ -1813,19 +1849,42 @@ class MapperPlugin(BasePlugin):
         self.last_find_next = position + 1
         return CommandResult(True, [f"finding a path to {uid}"])
 
-    @AddParser(description="resume a stopped walk")
+    @AddParser(description="resume the last goto or a stopped or stalled walk from here")
     def _command_resume(self) -> CommandResult:
-        """Resume a stopped walk."""
-        if self._restart_walk(True):
-            return CommandResult(True, [f"finding a path to {self.walk.target}"])
-        return CommandResult(False, ["there is no stopped walk to resume"])
+        """Resume the stored goto, else the walk, from the current room."""
+        if self.current_room is None:
+            return CommandResult(False, ["the current room is not known"])
+        goto = self.goto_target
+        if goto is not None:
+            if self.current_room == goto.target:
+                self.goto_target = None
+                return CommandResult(True, [f"already in {goto.target}, nothing to resume"])
+            reply = self._goto_search(goto.target, portals=goto.portals, recalls=goto.recalls)
+            return CommandResult(True, [reply])
+        if self.walk.can_resume():
+            target = self.walk.target
+            if self.current_room == target:
+                self.walk.finish()
+                return CommandResult(True, [f"already in {target}, nothing to resume"])
+            if self.walk.state == WALKING:
+                self.walk.stop()
+            if self._restart_walk(True):
+                return CommandResult(True, [f"finding a path to {target}"])
+        return CommandResult(False, ["there is nothing to resume"])
 
-    @AddParser(description="stop the walk")
+    @AddParser(description="stop the walk and forget the goto target")
     def _command_stop(self) -> CommandResult:
-        """Stop the walk."""
+        """Stop the walk and clear the goto target."""
+        lines: list[str] = []
+        goto = self.goto_target
         if self._api_walk_clear("stopped"):
-            return CommandResult(True, ["walk stopped"])
-        return CommandResult(False, ["there is no walk to stop"])
+            lines.append("walk stopped")
+        if goto is not None:
+            self.goto_target = None
+            lines.append(f"goto to {goto.target} cleared")
+        if lines:
+            return CommandResult(True, lines)
+        return CommandResult(False, ["there is nothing to stop"])
 
     @AddParser(description="show the path to a room without moving")
     @AddArgument("uid", help="the room uid")
