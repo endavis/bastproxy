@@ -77,6 +77,8 @@ Change them with `#bp.core.web.set <name> <value>`. A change to `enabled`, `port
 
   The one exception is a successful file response under `/webclient/`: its `Content-Security-Policy` is the policy above plus `connect-src 'self'; font-src 'self'`. Errors there carry the policy above.
 
+  The one exception for `Referrer-Policy` is the login form page, `GET /login` and the form shown again after a wrong password: it carries `same-origin`. Under `no-referrer` a browser sends `Origin: null` on the form POST, which the CSRF check refuses. `same-origin` gives the real `Origin` on that POST and still sends no referrer on cross-origin requests. The redirect after a good login and every other response keep `no-referrer`.
+
   The page you get from a link contains no script at all. Only table pages of routes load a script (see below).
 - **One static script.** The web plugin serves `/static/table.js`, a vanilla JS file shipped in the package, without a session. It is the only script: pages never carry an inline script, and the policy `script-src 'self'` allows nothing else. Table pages link to it with `<script src="/static/table.js" defer>`. It sorts and filters the rows in the browser when a result fits on one page, writes only through `textContent` and moved nodes, and never uses `innerHTML`, `eval` or `fetch`. Any other `/static/` path returns 404. Plugins cannot add scripts.
 - **Column long names.** A table column may carry an optional `long` name (for example `Level` for the label `Lvl`). Its header shows the long name on a first line and the short label in brackets, smaller and muted, on a second; both stay inside the one sort link. A column without `long` shows its label alone. See [Tables](claude/web_system.md#tables).
