@@ -1,0 +1,148 @@
+"""Data providers of kind view: registration, checking at send time and links (#917)."""
+
+import logging
+from typing import Any
+
+import pytest
+
+from bastproxy.libs.webview import ViewBuilder, ViewError
+from bastproxy.plugins.core.web.libs._http import Request
+from bastproxy.plugins.core.web.libs._store import (
+    PROVIDER_KINDS,
+    Provider,
+    RouteTable,
+    socket_fields,
+)
+from tests.plugins.core.web.schema_check import is_valid, load_schema
+
+from .test_call import Env as CallEnv
+from .test_call import FakeConnection as CallConnection
+from .test_subscribe import OWNER, TOPIC, Env
+
+SOCKET_SCHEMA = load_schema()
+BUILDER = ViewBuilder(lambda text: [{"text": text, "fg": None, "bg": None, "bold": False}])
+VALID = BUILDER.view(BUILDER.text("hello"), title="Mobs")
+INVALID: dict[str, Any] = {"v": 1, "type": "view", "body": [{"type": "chart"}]}
+
+
+class ViewEnv(Env):
+    """The subscribe test environment, with a view provider at the same topic."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.routes = RouteTable()
+        self.subs._routes = lambda: self.routes
+        self.data = VALID
+        self.routes.add_provider(OWNER, "mobs", self.snapshot, None, "view", None, str)
+
+
+@pytest.fixture
+def env() -> ViewEnv:
+    return ViewEnv()
+
+
+def test_a_view_provider_is_added_and_columns_are_refused() -> None:
+    routes = RouteTable()
+    assert "view" in PROVIDER_KINDS
+    topic = routes.add_provider(
+        OWNER,
+        "mobs",
+        lambda: VALID,
+        None,
+        "view",
+        None,
+        str,
+        hints={"title": "Mobs", "open_on_change": True},
+    )
+    assert topic == TOPIC
+    with pytest.raises(ValueError, match="no columns"):
+        routes.add_provider(
+            OWNER,
+            "other",
+            lambda: VALID,
+            [{"name": "a", "label": "A", "type": "text"}],
+            "view",
+            None,
+            str,
+        )
+
+
+def test_socket_fields_passes_a_valid_view_and_refuses_an_invalid_one() -> None:
+    provider = Provider("mobs", TOPIC, "view")
+    assert socket_fields(provider, VALID) == {"data": VALID}
+    with pytest.raises(ViewError):
+        socket_fields(provider, INVALID)
+
+
+async def test_the_data_page_serves_a_valid_view_as_json(env: ViewEnv) -> None:
+    route = env.routes.provider_for_topic(TOPIC)
+    assert route is not None
+    result = await route.handler(Request("GET", "/data/test/caller/mobs"))
+    assert result == {"kind": "json", "data": VALID}
+
+
+async def test_the_data_page_refuses_an_invalid_view_and_logs_it(
+    env: ViewEnv, caplog: pytest.LogCaptureFixture
+) -> None:
+    env.data = INVALID
+    route = env.routes.provider_for_topic(TOPIC)
+    assert route is not None
+    with caplog.at_level(logging.ERROR), pytest.raises(ViewError):
+        await route.handler(Request("GET", "/data/test/caller/mobs"))
+    messages = [r.getMessage() for r in caplog.records]
+    assert any(TOPIC in m and OWNER in m and "refused the view" in m for m in messages)
+
+
+async def test_subscribing_to_an_invalid_view_sends_only_snapshot_failed(
+    env: ViewEnv, caplog: pytest.LogCaptureFixture
+) -> None:
+    env.data = INVALID
+    connection = env.connect()
+    with caplog.at_level(logging.ERROR):
+        await env.send(connection, "subscribe", topic=TOPIC)
+    assert [(m["type"], m["code"]) for m in connection.sent] == [("error", "snapshot_failed")]
+    assert "data" not in str(connection.sent)
+    assert connection.subscriptions == set()
+    assert any(TOPIC in r.getMessage() and OWNER in r.getMessage() for r in caplog.records)
+    assert all(r.exc_info is None for r in caplog.records if "refused the view" in r.getMessage())
+
+
+async def test_an_invalid_update_sends_only_snapshot_failed_and_the_next_valid_one_goes(
+    env: ViewEnv,
+) -> None:
+    connection = env.connect()
+    await env.follow(connection)
+    env.data = INVALID
+    await env.subs._flush(TOPIC)
+    assert [(m["type"], m["code"]) for m in connection.sent] == [("error", "snapshot_failed")]
+    connection.sent.clear()
+    env.data = VALID
+    await env.subs._flush(TOPIC)
+    assert [m["type"] for m in connection.sent] == ["update"]
+    assert connection.sent[0]["data"] == VALID
+
+
+async def test_snapshot_and_update_of_a_view_pass_the_socket_schema(env: ViewEnv) -> None:
+    connection = env.connect()
+    await env.send(connection, "subscribe", topic=TOPIC)
+    await env.subs._flush(TOPIC)
+    assert [m["type"] for m in connection.sent] == ["snapshot", "update"]
+    for message in connection.sent:
+        assert is_valid(SOCKET_SCHEMA, message)
+
+
+def test_a_link_is_a_valid_socket_call() -> None:
+    link = BUILDER.link("core.web.status", ["-x", "a b"])
+    message = {"v": 1, "type": "call", "id": "1", **link}
+    assert is_valid(SOCKET_SCHEMA, message)
+
+
+async def test_a_link_is_refused_for_a_view_only_session_and_runs_otherwise() -> None:
+    env = CallEnv()
+    link = BUILDER.link("core.web.status", ["-x", "a b"])
+    view_only = CallConnection(view_only=True)
+    await env.send(view_only, id="1", **link)
+    assert env.runs == []
+    assert view_only.sent[0]["code"] == "view_only"
+    await env.send(CallConnection(), id="2", **link)
+    assert env.runs == [("core.web.status", "-x 'a b'")]

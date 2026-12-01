@@ -1,0 +1,272 @@
+{
+  "v": 1,
+  "type": "view",
+  "body": [
+    {
+      "type": "tabs",
+      "tabs": [
+        {
+          "type": "tab",
+          "id": "overview",
+          "label": "Overview",
+          "body": [
+            {
+              "type": "text",
+              "lines": [
+                {
+                  "spans": [
+                    {
+                      "text": "Build queue",
+                      "fg": 14,
+                      "bg": null,
+                      "bold": false
+                    }
+                  ]
+                },
+                {
+                  "spans": [
+                    {
+                      "text": "Jobs wait here until a worker is free.",
+                      "fg": null,
+                      "bg": null,
+                      "bold": false
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "columns": [
+                {
+                  "id": "job",
+                  "header": [
+                    {
+                      "text": "Job",
+                      "fg": null,
+                      "bg": null,
+                      "bold": false
+                    }
+                  ],
+                  "width": 24
+                },
+                {
+                  "id": "state",
+                  "header": [
+                    {
+                      "text": "State",
+                      "fg": null,
+                      "bg": null,
+                      "bold": false
+                    }
+                  ],
+                  "align": "center"
+                },
+                {
+                  "id": "secs",
+                  "header": [
+                    {
+                      "text": "Seconds",
+                      "fg": null,
+                      "bg": null,
+                      "bold": false
+                    }
+                  ],
+                  "align": "right"
+                }
+              ],
+              "rows": [
+                {
+                  "type": "row",
+                  "cells": [
+                    [
+                      {
+                        "text": "compile",
+                        "fg": null,
+                        "bg": null,
+                        "bold": false
+                      }
+                    ],
+                    [
+                      {
+                        "text": "running",
+                        "fg": 10,
+                        "bg": null,
+                        "bold": false
+                      }
+                    ],
+                    [
+                      {
+                        "text": "41",
+                        "fg": null,
+                        "bg": null,
+                        "bold": false
+                      }
+                    ]
+                  ]
+                },
+                {
+                  "type": "row",
+                  "cells": [
+                    [
+                      {
+                        "text": "lint",
+                        "fg": null,
+                        "bg": null,
+                        "bold": false
+                      }
+                    ],
+                    [
+                      {
+                        "text": "waiting",
+                        "fg": 11,
+                        "bg": null,
+                        "bold": false
+                      }
+                    ],
+                    [
+                      {
+                        "text": "0",
+                        "fg": null,
+                        "bg": null,
+                        "bold": false
+                      }
+                    ]
+                  ]
+                },
+                {
+                  "type": "row",
+                  "cells": [
+                    [
+                      {
+                        "text": "deploy",
+                        "fg": null,
+                        "bg": null,
+                        "bold": false
+                      }
+                    ],
+                    [
+                      {
+                        "text": "failed",
+                        "fg": 9,
+                        "bg": null,
+                        "bold": false
+                      }
+                    ],
+                    [
+                      {
+                        "text": "9",
+                        "fg": null,
+                        "bg": null,
+                        "bold": false
+                      }
+                    ]
+                  ]
+                }
+              ],
+              "footer": {
+                "type": "row",
+                "cells": [
+                  [
+                    {
+                      "text": "3 jobs",
+                      "fg": null,
+                      "bg": null,
+                      "bold": false
+                    }
+                  ],
+                  [
+                    {
+                      "text": "",
+                      "fg": null,
+                      "bg": null,
+                      "bold": false
+                    }
+                  ],
+                  [
+                    {
+                      "text": "50",
+                      "fg": null,
+                      "bg": null,
+                      "bold": false
+                    }
+                  ]
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "type": "tab",
+          "id": "actions",
+          "label": "Actions",
+          "body": [
+            {
+              "type": "text",
+              "lines": [
+                {
+                  "spans": [
+                    {
+                      "text": "Refresh the status with the link below.",
+                      "fg": null,
+                      "bg": null,
+                      "bold": false
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "lines": [
+                {
+                  "spans": [
+                    {
+                      "text": "show details",
+                      "fg": null,
+                      "bg": null,
+                      "bold": false,
+                      "underline": true,
+                      "link": {
+                        "command": "status",
+                        "args": [
+                          "--verbose"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "title": "Build service",
+  "header": [
+    {
+      "spans": [
+        {
+          "text": "Build service",
+          "fg": 14,
+          "bg": null,
+          "bold": true
+        }
+      ],
+      "align": "center"
+    }
+  ],
+  "footer": [
+    {
+      "spans": [
+        {
+          "text": "data from the example provider",
+          "fg": 7,
+          "bg": null,
+          "bold": false
+        }
+      ]
+    }
+  ]
+}

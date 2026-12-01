@@ -1,0 +1,195 @@
+{
+  "v": 1,
+  "type": "view",
+  "body": [
+    {
+      "type": "table",
+      "columns": [
+        {
+          "id": "name",
+          "header": [
+            {
+              "text": "Name",
+              "fg": null,
+              "bg": null,
+              "bold": false
+            }
+          ]
+        },
+        {
+          "id": "size",
+          "header": [
+            {
+              "text": "Size",
+              "fg": null,
+              "bg": null,
+              "bold": false
+            }
+          ],
+          "align": "right",
+          "width": 8
+        },
+        {
+          "id": "state",
+          "header": [
+            {
+              "text": "State",
+              "fg": null,
+              "bg": null,
+              "bold": false
+            }
+          ],
+          "align": "center"
+        }
+      ],
+      "rows": [
+        {
+          "type": "row",
+          "cells": [
+            [
+              {
+                "text": "photos",
+                "fg": null,
+                "bg": null,
+                "bold": false
+              }
+            ],
+            [
+              {
+                "text": "120",
+                "fg": null,
+                "bg": null,
+                "bold": false
+              }
+            ],
+            [
+              {
+                "text": "ok",
+                "fg": 10,
+                "bg": null,
+                "bold": false
+              }
+            ]
+          ]
+        },
+        {
+          "type": "row",
+          "cells": [
+            [
+              {
+                "text": "music",
+                "fg": null,
+                "bg": null,
+                "bold": false
+              }
+            ],
+            [
+              {
+                "text": "48",
+                "fg": null,
+                "bg": null,
+                "bold": false
+              }
+            ],
+            [
+              {
+                "text": "slow",
+                "fg": 11,
+                "bg": null,
+                "bold": false
+              }
+            ]
+          ]
+        },
+        {
+          "type": "row",
+          "cells": [
+            [
+              {
+                "text": "docs",
+                "fg": null,
+                "bg": null,
+                "bold": false
+              }
+            ],
+            [
+              {
+                "text": "7",
+                "fg": null,
+                "bg": null,
+                "bold": false
+              }
+            ],
+            [
+              {
+                "text": "failed",
+                "fg": 9,
+                "bg": null,
+                "bold": false
+              }
+            ]
+          ]
+        }
+      ],
+      "header": {
+        "type": "row",
+        "cells": [
+          [
+            {
+              "text": "Name",
+              "fg": 14,
+              "bg": null,
+              "bold": false
+            }
+          ],
+          [
+            {
+              "text": "GB",
+              "fg": 14,
+              "bg": null,
+              "bold": false
+            }
+          ],
+          [
+            {
+              "text": "State",
+              "fg": 14,
+              "bg": null,
+              "bold": false
+            }
+          ]
+        ]
+      },
+      "footer": {
+        "type": "row",
+        "cells": [
+          [
+            {
+              "text": "3 volumes",
+              "fg": null,
+              "bg": null,
+              "bold": false
+            }
+          ],
+          [
+            {
+              "text": "175",
+              "fg": null,
+              "bg": null,
+              "bold": false
+            }
+          ],
+          [
+            {
+              "text": "",
+              "fg": null,
+              "bg": null,
+              "bold": false
+            }
+          ]
+        ]
+      }
+    }
+  ],
+  "title": "Volumes"
+}

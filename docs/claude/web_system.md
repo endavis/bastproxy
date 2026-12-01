@@ -175,23 +175,80 @@ self.api("plugins.core.web:web.provider.add")(
 | `owner` | Your plugin id. It must be the plugin that makes the call. |
 | `name` | A non-empty subpath, with the same rules as a route subpath. |
 | `snapshot` | A sync or async function with no arguments that returns all the data as plain data. |
-| `columns` | For `table` only, a list of dicts with `name`, `label` and `type`, optional `long` (the full name shown in the header), and optionally `colour: True` on a text column. A `json` provider refuses columns. |
-| `kind` | `json` (the default) or `table`. |
+| `columns` | For `table` only, a list of dicts with `name`, `label` and `type`, optional `long` (the full name shown in the header), and optionally `colour: True` on a text column. `json` and `view` providers refuse columns. |
+| `kind` | `json` (the default), `table` or `view` (see Views). |
 | `event` | Optional. An event name that means the data changed. |
 | `title` | Optional text. The page heading, the HTML `<title>` and the entry in the `/data/` index. It defaults to the topic. A value that is not text is refused. |
 | `hints` | Optional dict of display hints for socket clients (see Display hints). Not a mapping, an unknown key or a wrong type refuses the provider. |
 
 - **Topic and page.** The topic is the path without the leading `/`, with `.` for `/`. `plugins.aardwolf.cp` with `mobsleft` is the topic `aardwolf.cp.mobsleft`, served at `/data/aardwolf/cp/mobsleft`. `add` returns the topic.
-- **json.** The page is the snapshot as JSON. **table.** The snapshot is every row (one cell per column, a cell may be a `{"text", "href"}` link); the web plugin filters, sorts and pages it for the request and escapes the cell text, so the snapshot returns plain MUD text. A bad table query is a 400, as for a table route.
+- **json.** The page is the snapshot as JSON. **view.** The snapshot is a view (see Views); the page shows the view as JSON. **table.** The snapshot is every row (one cell per column, a cell may be a `{"text", "href"}` link); the web plugin filters, sorts and pages it for the request and escapes the cell text, so the snapshot returns plain MUD text. A bad table query is a 400, as for a table route.
 - **Table snapshot mapping.** A `table` snapshot may return a mapping with keys from `rows`, `lines` and `unavailable` instead of a list. `lines` (a string or a list of strings) is shown above the table and is converted like a route page's lines. `unavailable` (a non-empty string) is shown in place of the table, after the lines; the page is still a 200 and `rows` may be left out. Without `unavailable`, `rows` is required. An unknown key or a wrong type is a `ValueError`: a 500 for the page and `snapshot_failed` over the socket. A plain list keeps today's behaviour. A `json` provider is never read this way.
 - **Colour columns.** A column dict with `colour: True` (text columns only) leaves its cell text, or a link cell's text, unescaped, so colour codes in it are converted like a route page's. Other columns stay escaped, and no raw HTML is possible. A `colour` that is not a bool, or set on an int or float column, is refused.
-- **Refusals.** The call logs an error and returns `None` for an owner that is not the caller, a bad name, kind or columns, or a path another plugin serves. A provider is served at `/data/<plugin path>/<name>` (the topic leaves out `/data`), so it can share a name with a route of the same plugin; both are served, and `web.route.remove` drops both. Added in #877; before it a provider sat at the route path and a clash was refused. The same owner adding the same name again replaces the provider.
+- **Refusals.** The call logs an error and returns `None` for an owner that is not the caller, a bad name, kind or columns (including columns on a `json` or `view` provider), or a path another plugin serves. A provider is served at `/data/<plugin path>/<name>` (the topic leaves out `/data`), so it can share a name with a route of the same plugin; both are served, and `web.route.remove` drops both. Added in #877; before it a provider sat at the route path and a clash was refused. The same owner adding the same name again replaces the provider.
 - **Socket and unavailable.** A table provider whose snapshot has `unavailable` sends `data: null` and a top-level `unavailable` string in its `snapshot` and `update` (the optional field is in `socket-v1.schema.json`, so `v` stays 1). Any other snapshot, and every `json` provider, sends `data` only, as before. Added in #876.
 - **Display hints.** `hints` is sent to socket clients in `hello.topic_hints`, a mapping of topic to hints that lists only topics with hints and is left out of `hello` when no provider has any. Core checks the form and passes the hints on; it never reads what they mean. The vocabulary is fixed: `title` (non-empty text; defaults to the `title` argument when that is set), `fields` (a list of `{name, label}` to show, where unlisted fields are hidden; with no `fields` every field is shown; the names are not checked against `columns`), `countdown` (a list of names of fields holding an end time in epoch seconds, which a client may show as time left), `open_on_change` (a bool, strictly: a suggestion that a client open the topic's window when its data changes) and `empty` (non-empty text to show when the snapshot is empty or null). `RouteTable.add_provider` raises `ValueError` for anything else, so `web.provider.add` logs an error and returns `None`. The hints are stored as a normalized plain copy on `Provider.hints`; `RouteTable.topic_hints()` builds the mapping. They ride in `hello` so a client can open windows from `hello.topics` before it subscribes, and so they are not repeated in every `snapshot`. A provider added after a socket connected is not announced to it, hints included. The optional field is in `socket-v1.schema.json`, so `v` stays 1; a client that validates messages against an older copy of the schema must update it. Added in #907.
 - **Changed.** `web.provider.changed.raise(owner, name) -> bool` tells the listeners the data changed. It returns `False` and logs an error for a provider that is not the caller's or is unknown. The `event` argument does the same whenever that event is raised; the web plugin registers one handler per followed event and unregisters it when no provider follows it.
 - **List.** `web.provider.list() -> list[str]` returns the sorted topics. The index at `/data/` lists the providers by owner (topic, kind, link; an empty list says so), behind the same session guard as `/`, and `/data` without the slash is a 404. The index at `/` lists only plain pages and links to `/data/`. `RouteTable.pages_by_owner()` and `providers_by_owner()` build the two lists. Also, `#bp.core.web.status` shows a `Providers` line next to `Routes` (which counts plain routes only), each provider as `topic (path)`.
 - **Removal.** `web.route.remove(owner)` and the unload of the plugin remove its providers and their event registrations. A reload of the web plugin keeps the providers, and re-registers their events.
 - **Listener interface.** Inside the web plugin, `ProviderListeners` (`add(listener)`, `remove(listener)`, `notify(topic)`) is held as `provider_listeners`. A listener is a function taking the topic. A listener that raises is logged and skipped. The client socket attaches here through `Subscriptions` (see Client socket). It is not saved on reload.
+
+### Views
+
+A `view` provider sends a structured view: a versioned tree of typed nodes with content and meaning only (spans, alignment, emphasis). The client owns layout, fonts and theme; there is no HTML or CSS. Topics, change events, snapshots and the socket schema are the same as for other providers, so the protocol stays `v` 1. The whole view is sent on each change, with no diffs. See [ADR-0028](../decisions/0028-data-providers-send-structured-views-that-core-checks-with-a-hand-written-validator.md).
+
+- **Format v1.** The root is `{"v": 1, "type": "view", "body": [node, ...], "title"?, "header"?, "footer"?}`; `header` and `footer` are lists of lines. A line is `{"spans": [...], "align"?: "left" | "center" | "right"}`. A span is the socket span (`text`, `fg`, `bg`, `bold`) plus optional `italic`, `underline` and `link`; `text` holds no newline. Body nodes are `text`, `table` and `tabs`. Every object is closed (no extra keys). Within version 1 changes are additive: core refuses a node type it does not know, and a client skips one it does not know.
+- **Text:** `{"type": "text", "lines": [line, ...]}`
+- **Table:** `{"type": "table", "columns": [{"id", "header": [span...], "align"?, "width"?}], "rows": [{"type": "row", "cells": [[span...], ...]}], "header"?: row, "footer"?: row}`. A row has exactly one cell per column, and so do the header and footer rows. Column ids match `[a-z0-9_]+` and are unique; `width` is an integer from 1 to 1000.
+- **Tabs:** `{"type": "tabs", "tabs": [{"type": "tab", "id", "label", "body": [node...]}]}`. Tab ids match `[a-z0-9_-]+` and are unique within the tabs node. Tabs may nest.
+- **Links.** A span's `link` is `{"command": "...", "args"?: "..." | ["..."]}`, the `command` (1 to 256 characters) and `args` of a socket `call`. A client runs it through the socket, so session permissions apply and a view-only session is refused (`view_only`).
+- **Examples.** A text view, a table, tabs, and header and footer lines (colours are 256-colour indexes):
+
+```json
+{"v": 1, "type": "view", "body": [{"type": "text", "lines": [{"spans": [{"text": "Hello", "fg": 10, "bg": null, "bold": false}]}]}]}
+```
+
+```json
+{"v": 1, "type": "view", "body": [{"type": "table",
+  "columns": [{"id": "name", "header": [{"text": "Name", "fg": null, "bg": null, "bold": true}]},
+              {"id": "left", "header": [{"text": "Left", "fg": null, "bg": null, "bold": true}], "align": "right", "width": 8}],
+  "rows": [{"type": "row", "cells": [[{"text": "Orc", "fg": null, "bg": null, "bold": false}],
+                                     [{"text": "5", "fg": null, "bg": null, "bold": false}]]}]}]}
+```
+
+```json
+{"v": 1, "type": "view", "body": [{"type": "tabs", "tabs": [
+  {"type": "tab", "id": "one", "label": "One", "body": []},
+  {"type": "tab", "id": "two", "label": "Two", "body": []}]}]}
+```
+
+```json
+{"v": 1, "type": "view", "body": [],
+ "header": [{"spans": [{"text": "Status", "fg": null, "bg": null, "bold": true}], "align": "center"}],
+ "footer": [{"spans": [{"text": "Updated now", "fg": null, "bg": null, "bold": false}], "align": "right"}]}
+```
+
+- **Building a view.** `bastproxy.libs.webview.ViewBuilder` takes a converter from text with `@` colour codes to spans and returns plain, checked view data. It lives in `libs` so any plugin can import it; the converter is passed in, so `libs` knows nothing about colour codes.
+
+```python
+from bastproxy.libs.webview import ViewBuilder
+
+def _view(self) -> dict[str, Any]:
+    b = ViewBuilder(self.api("plugins.core.colors:colorcode.to.spans"))
+    columns = [b.column("name", "@CName"), b.column("left", "@CLeft", align="right")]
+    rows = [b.row("@Rorc", "5"), b.row("@Gelf", "2")]
+    return b.view(
+        b.tabs(b.tab("mobs", "Mobs", b.table(columns, rows)),
+               b.tab("help", "Help", b.text("Kill them all.", link=b.link("help", "kill")))),
+        title="Campaign", footer=["@wupdated now"],
+    )
+```
+
+  Return that from the provider's snapshot. `text(*lines)` splits each argument at newlines and converts each line; `link`, `bold`, `italic` and `underline` apply to every span. `view()` checks the result and raises `ViewError`; so does `table()` for a row with the wrong cell count.
+- **Limits and refusal.** `validate_view` also refuses a view nested more than `MAX_VIEW_DEPTH` (24) levels, with more than `MAX_VIEW_NODES` (20000) objects or more than `MAX_VIEW_BYTES` (262144, compact UTF-8 JSON). The check runs each time a view is sent: a subscribe or an update over the socket, and a `/data` page. An invalid view is logged against its topic and owner, with the reason and the location (for example `body[2].rows[5].cells: 3 cells for 4 columns`), and is never sent. The socket gets `snapshot_failed` (a failed subscribe is not followed) and the page is a 500.
+- **Hints.** `hints` stay allowed on a view provider, and `title` and `open_on_change` still apply. They suit simple field providers; a view carries its own layout. `columns` are refused.
+- **`/data` page.** It shows the view JSON after the same check. Rendering a view as HTML is #922.
+- **Schema and examples.** [`view-v1.schema.json`](../../src/bastproxy/plugins/core/web/schema/view-v1.schema.json) and the example views in [`schema/views/`](../../src/bastproxy/plugins/core/web/schema/views/) ship in the package; the web client vendors both from a release tag and renders the same examples. The schema cannot express one cell per column, unique ids or the limits; the validator does. Tests check that every example, the builder's output and a list of invalid views agree between the schema and the validator. `jsonschema` is a dev dependency used by those tests only.
 
 ## Client socket
 

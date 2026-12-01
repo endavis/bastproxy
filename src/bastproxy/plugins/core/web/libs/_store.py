@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from bastproxy.libs.logger import get_logger
+from bastproxy.libs.webview import ViewError, validate_view
 
 from ._http import Request
 from ._table import Column, escape_cells, make_columns, page_rows
@@ -317,7 +318,7 @@ DATA_SEGMENT = "data"
 RESERVED_SEGMENTS = frozenset({"p", "login", "static", "ws", CLIENT_SEGMENT, DATA_SEGMENT})
 
 
-PROVIDER_KINDS = ("json", "table")
+PROVIDER_KINDS = ("json", "table", "view")
 
 
 @dataclass(frozen=True)
@@ -437,10 +438,15 @@ def socket_fields(provider: Provider, data: Any) -> dict[str, Any]:
 
     A table snapshot that is unavailable gives ``data`` null and the ``unavailable`` message.
 
+    A view is checked first: an invalid one is never sent.
+
     Raises:
         ValueError: A table snapshot mapping is malformed.
+        ViewError: A view provider's data is not a valid view.
 
     """
+    if provider.kind == "view":
+        validate_view(data)
     if provider.kind == "table" and isinstance(data, Mapping):
         snapshot = read_table_snapshot(data)
         if snapshot.unavailable is not None:
@@ -556,11 +562,21 @@ def _provider_handler(
     escape: Callable[[str], str],
     *,
     raw: frozenset[int] = frozenset(),
+    label: str = "",
 ) -> Callable[[Request], Any]:
-    """Build the route handler that serves a provider's snapshot."""
+    """Build the route handler that serves a provider's snapshot.
+
+    ``label`` names the provider in the log when a view is refused.
+    """
 
     async def handler(request: Request) -> dict[str, Any]:
         data = await run_snapshot(snapshot)
+        if kind == "view":
+            try:
+                validate_view(data)
+            except ViewError as err:
+                get_logger(LOGGER_NAME).error("refused the view of provider %s: %s", label, err)
+                raise
         if kind == "table" and columns is not None and request.table is not None:
             read = read_table_snapshot(data)
             if read.unavailable is not None:
@@ -659,7 +675,9 @@ class RouteTable:
         """Add a data provider served at ``/data/<prefix>/<name>`` and return its topic.
 
         The topic is the path without the leading ``/data/``, with ``.`` for ``/``. A ``json``
-        provider serves what ``snapshot`` returns; a ``table`` provider serves the rows
+        provider serves what ``snapshot`` returns; a ``view`` provider serves a structured view
+        (see ``bastproxy.libs.webview``) that is checked each time it is served or sent and is
+        refused when invalid; a ``table`` provider serves the rows
         ``snapshot`` returns (lists of cells, one per column), filtered, sorted and paged, or a
         mapping of ``rows``, ``lines`` (shown above the table) and ``unavailable`` (a message
         shown in place of the table). ``title`` is the heading and the index entry; it defaults
@@ -668,7 +686,7 @@ class RouteTable:
 
         Raises:
             ValueError: The name is empty or invalid, the kind is unknown, columns are
-                missing for a table or given for json, the title is not text, a column
+                missing for a table or given for json or view, the title is not text, a column
                 colour or the hints are invalid, or the path is taken.
 
         """
@@ -687,6 +705,9 @@ class RouteTable:
         if kind == "json" and columns is not None:
             msg = "a json provider takes no columns"
             raise ValueError(msg)
+        if kind == "view" and columns is not None:
+            msg = "a view provider takes no columns"
+            raise ValueError(msg)
         read = read_hints(hints, title)
         declared = make_columns(columns) if columns is not None else None
         path = self._claim(owner, name, provider=True)
@@ -695,7 +716,9 @@ class RouteTable:
         raw = (
             _colour_indexes(declared, columns) if declared is not None and columns else frozenset()
         )
-        handler = _provider_handler(snapshot, kind, shown, declared, escape, raw=raw)
+        handler = _provider_handler(
+            snapshot, kind, shown, declared, escape, raw=raw, label=f"{topic} ({owner})"
+        )
         provider = Provider(name, topic, kind, event, snapshot, read)
         self._routes[path] = Route(owner, path, name, handler, shown, declared, True, provider)
         return topic

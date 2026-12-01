@@ -1,0 +1,441 @@
+# Project: bastproxy
+# Filename: libs/webview.py
+#
+# File Description: structured views for web data providers: builder and validator
+#
+# By: Bast
+"""Structured views for web data providers (#917).
+
+A view is a versioned tree of typed nodes: content and meaning only (spans, alignment,
+emphasis); the client owns layout, fonts and theme. A plugin builds one with ``ViewBuilder``
+and returns it from the snapshot of a ``view`` provider. Core checks it with ``validate_view``
+at send time and never sends a view that fails. ``validate_view`` is hand-written; the JSON
+Schema file ``plugins/core/web/schema/view-v1.schema.json`` describes the same format for
+clients, and the tests check that the two agree.
+
+This module knows nothing about colour codes: the builder takes the converter as an argument,
+a function that turns text with ``@`` colour codes into spans.
+"""
+
+# Standard Library
+import copy
+import json
+import re
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
+
+VIEW_VERSION = 1
+ALIGNMENTS = ("left", "center", "right")
+MAX_VIEW_DEPTH = 24
+MAX_VIEW_NODES = 20_000
+MAX_VIEW_BYTES = 262_144
+MAX_LINK_COMMAND = 256
+MAX_COLUMN_WIDTH = 1000
+
+COLUMN_ID_RE = re.compile(r"[a-z0-9_]+")
+TAB_ID_RE = re.compile(r"[a-z0-9_-]+")
+
+_SPAN_REQUIRED = ("text", "fg", "bg", "bold")
+_SPAN_OPTIONAL = ("italic", "underline", "link")
+
+SpansConverter = Callable[[str], list[dict[str, Any]]]
+
+
+class ViewError(ValueError):
+    """A view that is not valid; the message names where."""
+
+
+def _fail(path: str, reason: str) -> ViewError:
+    """A ``ViewError`` for ``reason`` at ``path`` (empty for the view itself)."""
+    return ViewError(f"{path or 'view'}: {reason}")
+
+
+def _join(path: str, key: str) -> str:
+    return f"{path}.{key}" if path else key
+
+
+class _Walk:
+    """One validation run: counts the objects it has seen."""
+
+    def __init__(self) -> None:
+        self.nodes = 0
+
+    def obj(
+        self, value: object, path: str, required: Sequence[str], optional: Sequence[str] = ()
+    ) -> dict[str, Any]:
+        """Check a closed object: a dict with only string keys, all required keys, no others."""
+        if not isinstance(value, dict):
+            raise _fail(path, "must be an object")
+        self.nodes += 1
+        if self.nodes > MAX_VIEW_NODES:
+            raise _fail(path, f"more than {MAX_VIEW_NODES} objects")
+        for key in value:
+            if not isinstance(key, str):
+                raise _fail(path, "keys must be text")
+        missing = [key for key in required if key not in value]
+        if missing:
+            raise _fail(path, f"missing {', '.join(missing)}")
+        extra = sorted(key for key in value if key not in required and key not in optional)
+        if extra:
+            raise _fail(path, f"unknown keys {', '.join(extra)}")
+        return value
+
+    @staticmethod
+    def items(value: object, path: str) -> list[Any]:
+        if not isinstance(value, list):
+            raise _fail(path, "must be a list")
+        return value
+
+    @staticmethod
+    def text(value: object, path: str, *, single_line: bool = False) -> str:
+        if not isinstance(value, str):
+            raise _fail(path, "must be text")
+        if single_line and "\n" in value:
+            raise _fail(path, "text must not contain a newline")
+        return value
+
+    @staticmethod
+    def flag(value: object, path: str) -> None:
+        if not isinstance(value, bool):
+            raise _fail(path, "must be true or false")
+
+    @staticmethod
+    def colour(value: object, path: str) -> None:
+        if value is None:
+            return
+        if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 255:
+            raise _fail(path, "must be null or an integer from 0 to 255")
+
+    @staticmethod
+    def align(value: object, path: str) -> None:
+        if value not in ALIGNMENTS:
+            raise _fail(path, f"must be one of {ALIGNMENTS}")
+
+    def link(self, value: object, path: str) -> None:
+        link = self.obj(value, path, ("command",), ("args",))
+        command = link["command"]
+        if not isinstance(command, str) or not 0 < len(command) <= MAX_LINK_COMMAND:
+            raise _fail(
+                _join(path, "command"), f"must be text of 1 to {MAX_LINK_COMMAND} characters"
+            )
+        args = link.get("args")
+        if (
+            "args" in link
+            and not isinstance(args, str)
+            and (not isinstance(args, list) or not all(isinstance(arg, str) for arg in args))
+        ):
+            raise _fail(_join(path, "args"), "must be text or a list of text")
+
+    def spans(self, value: object, path: str) -> None:
+        for index, item in enumerate(self.items(value, path)):
+            here = f"{path}[{index}]"
+            span = self.obj(item, here, _SPAN_REQUIRED, _SPAN_OPTIONAL)
+            self.text(span["text"], _join(here, "text"), single_line=True)
+            self.colour(span["fg"], _join(here, "fg"))
+            self.colour(span["bg"], _join(here, "bg"))
+            for key in ("bold", "italic", "underline"):
+                if key in span:
+                    self.flag(span[key], _join(here, key))
+            if "link" in span:
+                self.link(span["link"], _join(here, "link"))
+
+    def lines(self, value: object, path: str) -> None:
+        for index, item in enumerate(self.items(value, path)):
+            here = f"{path}[{index}]"
+            line = self.obj(item, here, ("spans",), ("align",))
+            self.spans(line["spans"], _join(here, "spans"))
+            if "align" in line:
+                self.align(line["align"], _join(here, "align"))
+
+    def columns(self, value: object, path: str) -> int:
+        seen: set[str] = set()
+        columns = self.items(value, path)
+        for index, item in enumerate(columns):
+            here = f"{path}[{index}]"
+            column = self.obj(item, here, ("id", "header"), ("align", "width"))
+            ident = column["id"]
+            if not isinstance(ident, str) or COLUMN_ID_RE.fullmatch(ident) is None:
+                raise _fail(_join(here, "id"), "must be lower case letters, digits and _")
+            if ident in seen:
+                raise _fail(_join(here, "id"), f"duplicate column id {ident!r}")
+            seen.add(ident)
+            self.spans(column["header"], _join(here, "header"))
+            if "align" in column:
+                self.align(column["align"], _join(here, "align"))
+            width = column.get("width")
+            if "width" in column and (
+                not isinstance(width, int)
+                or isinstance(width, bool)
+                or not 1 <= width <= MAX_COLUMN_WIDTH
+            ):
+                raise _fail(
+                    _join(here, "width"), f"must be an integer from 1 to {MAX_COLUMN_WIDTH}"
+                )
+        return len(columns)
+
+    def row(self, value: object, path: str, column_count: int) -> None:
+        row = self.obj(value, path, ("type", "cells"))
+        if row["type"] != "row":
+            raise _fail(_join(path, "type"), "must be 'row'")
+        cells = self.items(row["cells"], _join(path, "cells"))
+        if len(cells) != column_count:
+            raise _fail(_join(path, "cells"), f"{len(cells)} cells for {column_count} columns")
+        for index, cell in enumerate(cells):
+            self.spans(cell, f"{_join(path, 'cells')}[{index}]")
+
+    def table(self, value: dict[str, Any], path: str) -> None:
+        table = self.obj(value, path, ("type", "columns", "rows"), ("header", "footer"))
+        count = self.columns(table["columns"], _join(path, "columns"))
+        rows = self.items(table["rows"], _join(path, "rows"))
+        for index, item in enumerate(rows):
+            self.row(item, f"{_join(path, 'rows')}[{index}]", count)
+        for key in ("header", "footer"):
+            if key in table:
+                self.row(table[key], _join(path, key), count)
+
+    def tabs(self, value: dict[str, Any], path: str, depth: int) -> None:
+        node = self.obj(value, path, ("type", "tabs"))
+        seen: set[str] = set()
+        for index, item in enumerate(self.items(node["tabs"], _join(path, "tabs"))):
+            here = f"{_join(path, 'tabs')}[{index}]"
+            tab = self.obj(item, here, ("type", "id", "label", "body"))
+            if tab["type"] != "tab":
+                raise _fail(_join(here, "type"), "must be 'tab'")
+            ident = tab["id"]
+            if not isinstance(ident, str) or TAB_ID_RE.fullmatch(ident) is None:
+                raise _fail(_join(here, "id"), "must be lower case letters, digits, _ and -")
+            if ident in seen:
+                raise _fail(_join(here, "id"), f"duplicate tab id {ident!r}")
+            seen.add(ident)
+            label = tab["label"]
+            if not isinstance(label, str) or not label:
+                raise _fail(_join(here, "label"), "must be non-empty text")
+            self.body(tab["body"], _join(here, "body"), depth + 1)
+
+    def node(self, value: object, path: str, depth: int) -> None:
+        if depth > MAX_VIEW_DEPTH:
+            raise _fail(path, f"nested deeper than {MAX_VIEW_DEPTH} levels")
+        if not isinstance(value, dict):
+            raise _fail(path, "must be an object")
+        kind = value.get("type")
+        if kind == "text":
+            node = self.obj(value, path, ("type", "lines"))
+            self.lines(node["lines"], _join(path, "lines"))
+        elif kind == "table":
+            self.table(value, path)
+        elif kind == "tabs":
+            self.tabs(value, path, depth)
+        else:
+            raise _fail(path, f"unknown node type {str(kind)[:40]!r}")
+
+    def body(self, value: object, path: str, depth: int) -> None:
+        for index, item in enumerate(self.items(value, path)):
+            self.node(item, f"{path}[{index}]", depth)
+
+
+def validate_view(data: object) -> None:
+    """Check that ``data`` is a valid view, within the depth, node and size limits.
+
+    Raises:
+        ViewError: The view is not valid; the message names the location and the reason.
+
+    """
+    walk = _Walk()
+    view = walk.obj(data, "", ("v", "type", "body"), ("title", "header", "footer"))
+    version = view["v"]
+    if not isinstance(version, int) or isinstance(version, bool) or version != VIEW_VERSION:
+        raise _fail("v", f"must be {VIEW_VERSION}")
+    if view["type"] != "view":
+        raise _fail("type", "must be 'view'")
+    if "title" in view:
+        walk.text(view["title"], "title")
+    for key in ("header", "footer"):
+        if key in view:
+            walk.lines(view[key], key)
+    walk.body(view["body"], "body", 1)
+    size = len(json.dumps(view, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+    if size > MAX_VIEW_BYTES:
+        raise _fail("", f"{size} bytes, more than {MAX_VIEW_BYTES}")
+
+
+class ViewBuilder:
+    """Builds view data, converting ``@`` colour codes to spans with an injected converter.
+
+    A plugin passes ``self.api("plugins.core.colors:colorcode.to.spans")``. Every method returns
+    new plain data; ``view`` checks the result with ``validate_view``.
+    """
+
+    def __init__(self, to_spans: SpansConverter) -> None:
+        self._to_spans = to_spans
+
+    @staticmethod
+    def link(command: str, args: str | Sequence[str] | None = None) -> dict[str, Any]:
+        """A link: the ``command`` and ``args`` of a socket ``call`` the client runs on a click."""
+        result: dict[str, Any] = {"command": command}
+        if args is not None:
+            result["args"] = args if isinstance(args, str) else list(args)
+        return result
+
+    def spans(
+        self,
+        text: str,
+        *,
+        bold: bool | None = None,
+        italic: bool = False,
+        underline: bool = False,
+        link: Mapping[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        """The spans of one line of text; the style flags and the link go on every span."""
+        found: list[dict[str, Any]] = []
+        for source in self._to_spans(text):
+            span = dict(source)
+            if bold is not None:
+                span["bold"] = bold
+            if italic:
+                span["italic"] = True
+            if underline:
+                span["underline"] = True
+            if link is not None:
+                span["link"] = self.link(link["command"], link.get("args"))
+            found.append(span)
+        return found
+
+    def _cell(self, cell: str | Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        if isinstance(cell, str):
+            return self.spans(cell)
+        return [copy.deepcopy(dict(span)) for span in cell]
+
+    def line(
+        self,
+        text: str,
+        align: str | None = None,
+        *,
+        bold: bool | None = None,
+        italic: bool = False,
+        underline: bool = False,
+        link: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """One line: ``text`` must hold no newline."""
+        result: dict[str, Any] = {
+            "spans": self.spans(text, bold=bold, italic=italic, underline=underline, link=link)
+        }
+        if align is not None:
+            result["align"] = align
+        return result
+
+    def text(
+        self,
+        *lines: str,
+        align: str | None = None,
+        bold: bool | None = None,
+        italic: bool = False,
+        underline: bool = False,
+        link: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """A text node; each argument is split at newlines into lines."""
+        built = [
+            self.line(part, align, bold=bold, italic=italic, underline=underline, link=link)
+            for text in lines
+            for part in (text.splitlines() or [""])
+        ]
+        return {"type": "text", "lines": built}
+
+    def column(
+        self,
+        id: str,  # reason: the format's key
+        header: str | Sequence[Mapping[str, Any]],
+        align: str | None = None,
+        width: int | None = None,
+    ) -> dict[str, Any]:
+        """A table column."""
+        result: dict[str, Any] = {"id": id, "header": self._cell(header)}
+        if align is not None:
+            result["align"] = align
+        if width is not None:
+            result["width"] = width
+        return result
+
+    def row(self, *cells: str | Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+        """A table row: one cell per column, each text with ``@`` codes or a list of spans."""
+        return {"type": "row", "cells": [self._cell(cell) for cell in cells]}
+
+    def table(
+        self,
+        columns: Sequence[Mapping[str, Any]],
+        rows: Sequence[Mapping[str, Any]],
+        header: Mapping[str, Any] | None = None,
+        footer: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """A table node.
+
+        Raises:
+            ViewError: A row, the header or the footer does not have one cell per column.
+
+        """
+        checks = [(f"rows[{i}]", row) for i, row in enumerate(rows)]
+        if header is not None:
+            checks.append(("header", header))
+        if footer is not None:
+            checks.append(("footer", footer))
+        for where, row in checks:
+            if len(row["cells"]) != len(columns):
+                raise _fail(
+                    f"{where}.cells", f"{len(row['cells'])} cells for {len(columns)} columns"
+                )
+        result: dict[str, Any] = {
+            "type": "table",
+            "columns": [copy.deepcopy(dict(column)) for column in columns],
+            "rows": [copy.deepcopy(dict(row)) for row in rows],
+        }
+        if header is not None:
+            result["header"] = copy.deepcopy(dict(header))
+        if footer is not None:
+            result["footer"] = copy.deepcopy(dict(footer))
+        return result
+
+    @staticmethod
+    def tab(
+        id: str, label: str, *body: Mapping[str, Any]
+    ) -> dict[str, Any]:  # reason: the format's key
+        """One tab of a tabs node."""
+        return {
+            "type": "tab",
+            "id": id,
+            "label": label,
+            "body": [copy.deepcopy(dict(node)) for node in body],
+        }
+
+    @staticmethod
+    def tabs(*tabs: Mapping[str, Any]) -> dict[str, Any]:
+        """A tabs node."""
+        return {"type": "tabs", "tabs": [copy.deepcopy(dict(tab)) for tab in tabs]}
+
+    def view(
+        self,
+        *body: Mapping[str, Any],
+        title: str | None = None,
+        header: Sequence[str | Mapping[str, Any]] | None = None,
+        footer: Sequence[str | Mapping[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """The root of a view; ``header`` and ``footer`` are lines (text, or ``line`` results).
+
+        Raises:
+            ViewError: The result is not a valid view.
+
+        """
+        result: dict[str, Any] = {
+            "v": VIEW_VERSION,
+            "type": "view",
+            "body": [copy.deepcopy(dict(node)) for node in body],
+        }
+        if title is not None:
+            result["title"] = title
+        if header is not None:
+            result["header"] = [self._line_of(item) for item in header]
+        if footer is not None:
+            result["footer"] = [self._line_of(item) for item in footer]
+        validate_view(result)
+        return result
+
+    def _line_of(self, item: str | Mapping[str, Any]) -> dict[str, Any]:
+        return self.line(item) if isinstance(item, str) else copy.deepcopy(dict(item))

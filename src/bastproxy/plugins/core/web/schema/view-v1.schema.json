@@ -1,0 +1,314 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/endavis/bastproxy/schema/view-v1.schema.json",
+  "title": "bastproxy structured view, version 1",
+  "description": "The data of a view data provider: content and meaning only, the client owns layout, fonts and theme. Core also checks what this schema cannot say: one cell per column in every row, unique column ids and tab ids, and the limits (nesting depth, object count, size in bytes). Documented in docs/claude/web_system.md (Views) and ADR-0028.",
+  "$defs": {
+    "vspan": {
+      "description": "A run of text with one style: the fields of a socket span, plus optional italic, underline and a link. text holds no newline.",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "not": {
+            "pattern": "\\n"
+          }
+        },
+        "fg": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 255
+        },
+        "bg": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 255
+        },
+        "bold": {
+          "type": "boolean"
+        },
+        "italic": {
+          "type": "boolean"
+        },
+        "underline": {
+          "type": "boolean"
+        },
+        "link": {
+          "$ref": "#/$defs/link"
+        }
+      },
+      "required": [
+        "text",
+        "fg",
+        "bg",
+        "bold"
+      ],
+      "additionalProperties": false
+    },
+    "link": {
+      "description": "What a click runs: the command and args of a socket call message, so session permissions apply.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "args": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "additionalProperties": false
+    },
+    "align": {
+      "enum": [
+        "left",
+        "center",
+        "right"
+      ]
+    },
+    "line": {
+      "description": "One line of spans, optionally aligned.",
+      "type": "object",
+      "properties": {
+        "spans": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/vspan"
+          }
+        },
+        "align": {
+          "$ref": "#/$defs/align"
+        }
+      },
+      "required": [
+        "spans"
+      ],
+      "additionalProperties": false
+    },
+    "column": {
+      "description": "A table column. Ids are unique within the table.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "header": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/vspan"
+          }
+        },
+        "align": {
+          "$ref": "#/$defs/align"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      },
+      "required": [
+        "id",
+        "header"
+      ],
+      "additionalProperties": false
+    },
+    "row": {
+      "description": "One cell (a list of spans) per column. The cell count is checked by core, not by this schema.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "row"
+        },
+        "cells": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/vspan"
+            }
+          }
+        }
+      },
+      "required": [
+        "type",
+        "cells"
+      ],
+      "additionalProperties": false
+    },
+    "text": {
+      "description": "Lines of text.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "text"
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/line"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "lines"
+      ],
+      "additionalProperties": false
+    },
+    "table": {
+      "description": "A table with optional header and footer rows.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "table"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/column"
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/row"
+          }
+        },
+        "header": {
+          "$ref": "#/$defs/row"
+        },
+        "footer": {
+          "$ref": "#/$defs/row"
+        }
+      },
+      "required": [
+        "type",
+        "columns",
+        "rows"
+      ],
+      "additionalProperties": false
+    },
+    "tab": {
+      "description": "One tab. Ids are unique within the tabs node.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "tab"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9_-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "body": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/node"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "label",
+        "body"
+      ],
+      "additionalProperties": false
+    },
+    "tabs": {
+      "description": "A set of tabs; only one is shown at a time.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "tabs"
+        },
+        "tabs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tab"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "tabs"
+      ],
+      "additionalProperties": false
+    },
+    "node": {
+      "description": "A body node. Core refuses an unknown type; a client skips one it does not know (a later version may add types).",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/text"
+        },
+        {
+          "$ref": "#/$defs/table"
+        },
+        {
+          "$ref": "#/$defs/tabs"
+        }
+      ]
+    }
+  },
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "type": {
+      "const": "view"
+    },
+    "title": {
+      "type": "string"
+    },
+    "header": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/line"
+      }
+    },
+    "footer": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/line"
+      }
+    },
+    "body": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/node"
+      }
+    }
+  },
+  "required": [
+    "v",
+    "type",
+    "body"
+  ],
+  "additionalProperties": false
+}

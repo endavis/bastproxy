@@ -208,3 +208,17 @@ def test_bad_hints_are_refused_and_logged(stub: Any, caplog: pytest.LogCaptureFi
         assert add(stub, "grid", hints={"colour": "red"}) is None
     assert WebPlugin._api_web_provider_list(stub) == []
     assert any("unknown provider hint keys" in r.getMessage() for r in caplog.records)
+
+
+def test_a_view_provider_is_added(stub: Any) -> None:
+    assert add(stub, kind="view") == "test.caller.mobs"
+    assert WebPlugin._api_web_provider_list(stub) == ["test.caller.mobs"]
+
+
+def test_a_view_provider_with_columns_is_refused_and_logged(
+    stub: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    columns = [{"name": "a", "label": "A", "type": "text"}]
+    with caplog.at_level(logging.ERROR):
+        assert add(stub, kind="view", columns=columns) is None
+    assert any("web provider 'mobs' refused" in r.getMessage() for r in caplog.records)

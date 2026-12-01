@@ -79,6 +79,7 @@ dev = [
     "pytest-benchmark>=5.3.1",
     "mutmut>=3.8.1",
     "hypothesis>=6.170.17",
+    "jsonschema>=4.26.0",
 ]
 security = [
     "pip-audit>=2.10.1",
@@ -244,6 +245,7 @@ ignore_missing_imports = true
 module = [
     "doit.*",
     "dumper.*",
+    "jsonschema.*",
     "telnetlib3.*",
     "rapidfuzz.*",
     "regex",
