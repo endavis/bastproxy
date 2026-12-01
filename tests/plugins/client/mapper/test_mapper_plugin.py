@@ -12,7 +12,7 @@ import pytest
 from bastproxy.libs.plugins import imputils
 from bastproxy.plugins.client.mapper.libs._graph import Exit, MapGraph
 from bastproxy.plugins.client.mapper.libs._schema import DB_NAME, DB_VERSION, TABLES
-from bastproxy.plugins.client.mapper.libs._walk import MAX_REROUTES
+from bastproxy.plugins.client.mapper.libs._walk import MAX_REROUTES, GotoTarget
 from bastproxy.plugins.client.mapper.plugin import _mapper as mapper_module
 from bastproxy.plugins.client.mapper.plugin._mapper import EVENTS, MapperPlugin
 
@@ -1417,3 +1417,31 @@ def test_assumed_exits_are_never_stored(harness: Harness) -> None:
     p._api_walk_start("c40")
     assert p.graph.snapshot() == before
     assert p.store.load_graph().snapshot() == stored
+
+
+def test_walk_restart_api_unchanged_for_goto_changes(test_map: Harness) -> None:
+    """walk.restart is False for a walking walk and True for a stopped one."""
+    p = test_map.plugin
+    p._api_room_current_set("A")
+    p._api_walk_start("C")
+    assert p._api_walk_restart() is False
+    p._api_walk_clear()
+    assert p._api_walk_restart() is True
+
+
+def test_disconnect_keeps_the_goto_target(test_map: Harness) -> None:
+    """The MUD disconnect event leaves a stored goto target alone."""
+    p = test_map.plugin
+    p.goto_target = GotoTarget("C")
+    p._eventcb_disconnect()
+    assert p.goto_target == GotoTarget("C")
+
+
+def test_arrival_clears_only_the_matching_goto_target(test_map: Harness) -> None:
+    """room.current.set drops the goto target on reaching it, not before."""
+    p = test_map.plugin
+    p.goto_target = GotoTarget("C")
+    p._api_room_current_set("B")
+    assert p.goto_target is not None
+    p._api_room_current_set("C")
+    assert p.goto_target is None

@@ -23,6 +23,15 @@ WALKING = "walking"
 STOPPED = "stopped"
 
 
+@dataclass(frozen=True)
+class GotoTarget:
+    """The room a goto is heading to and the path options it used (#893)."""
+
+    target: str
+    portals: bool = True
+    recalls: bool = True
+
+
 @dataclass
 class WalkUpdate:
     """What an arrival did to the walk.
@@ -118,11 +127,21 @@ class Walk:
         self._origin = from_uid
 
     def arrived(self, uid: str) -> WalkUpdate:
-        """Handle the character being in room ``uid``."""
+        """Handle the character being in room ``uid``.
+
+        Arriving at the target ends a stopped walk quietly and finishes a walking one,
+        even from a room that is not the current step's destination.
+        """
+        if self.state == STOPPED and self.target is not None and uid == self.target:
+            self.state = IDLE
+            return WalkUpdate("ignored")
         if self.state != WALKING or self.index >= len(self.steps):
             return WalkUpdate("ignored")
         if uid == self._origin:
             return WalkUpdate("ignored")
+        if uid == self.target and uid != self.steps[self.index].touid:
+            self.state = IDLE
+            return WalkUpdate("done")
         if uid != self.steps[self.index].touid:
             return WalkUpdate("unexpected")
         self.index += 1
@@ -153,6 +172,10 @@ class Walk:
     def can_restart(self) -> bool:
         """Check if a stopped walk has a target to resume."""
         return self.state == STOPPED and self.target is not None
+
+    def can_resume(self) -> bool:
+        """Check if the walk has a target and is stopped or walking (maybe stalled)."""
+        return self.target is not None and self.state in (STOPPED, WALKING)
 
     def as_dict(self) -> dict[str, Any]:
         """Return the walk as a plain dict."""
