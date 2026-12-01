@@ -206,6 +206,15 @@ self.api("plugins.core.web:web.provider.add")(
 - **`Calls`** (`src/bastproxy/plugins/core/web/libs/_call.py`, held as `command_calls`) registers the `call` handler on the hub. It checks `id` (string up to 64 characters or an integer), `command` and `args` (string or list of strings, joined with `shlex.join`), refuses a socket whose `view_only` is true (the `SocketConnection.view_only` field, set from a `#bp.core.web.viewlogin` session), runs the injected runner under `CALL_TIMEOUT` (25 s, below the hub's `HANDLER_TIMEOUT`) and answers `result`, with `reason: "timeout"` when the runner is too slow. The plugin passes `_run_call` (the `command.run.structured` api) as the runner and `_spans` (`colorcode.to.spans`) as the converter; each line of the reply becomes a list of spans. A runner exception goes to the hub, which answers `internal`. Closed by the close-server hook. See [Web server](../web-server.md#client-socket) for the messages.
 - The constants (`MAX_MESSAGE`, `SEND_QUEUE_LIMIT`, `OUTPUT_SHARE`, `PING_INTERVAL`, `PING_TIMEOUT`, `CLOSE_TIMEOUT`, `READ_CHUNK`) are module level in `_ws.py`.
 
+## Where a new web feature goes
+
+[ADR-0027](../decisions/0027-optional-web-features-live-in-pluginsweb-and-reach-the-server-through-pluginscoreweb-apis.md) splits the web code in two:
+
+- **`plugins.core.web`** keeps the server, authentication, sessions, routes, data providers and the client socket. Change it only for something the server itself does. Its plugin ID and settings stay as they are.
+- **`plugins.web`** (`src/bastproxy/plugins/web/`) is a bundled package for optional web features such as saved layouts, plugin information for the web client, or editors. Each feature is its own plugin, `plugins.web.<feature>`, with the usual plugin layout, so it can be loaded and unloaded alone. Tests go in `tests/plugins/web/`.
+
+A feature plugin reaches the server only through the `plugins.core.web` APIs (`web.page.add`, `web.route.add`, `web.provider.add`), declared as a dependency like any plugin API. It never imports `plugins.core.web`. The package is found by the directory scan of `bastproxy/plugins`; it needs no `bastproxy.plugins` entry point (that group is for installed third-party packages). A server feature that several features need is added to `plugins.core.web` as an API first. Until the first feature plugin lands the package is empty: it is found by discovery but not listed by `package.list`, which is built from plugins, and a user plugin package named `web` is refused from the first bundled `plugins.web` plugin on.
+
 ## Lifecycle
 
 - `#bp.core.web.logout` also closes every socket with 4001.

@@ -103,6 +103,7 @@ One listener keeps one port, one TLS setup and one login, and the upgrade check 
 - [Socket message schema](../../src/bastproxy/plugins/core/web/schema/socket-v1.schema.json)
 - [Web system](../claude/web_system.md)
 - [Colour system](../claude/colors_system.md)
+- [ADR-0027](0027-optional-web-features-live-in-pluginsweb-and-reach-the-server-through-pluginscoreweb-apis.md): amended, optional web features are plugins in `plugins.web` that use these APIs
 - [Data flow](../claude/data_flow.md)
 - [ADR-0008](0008-the-colors-tokenizer-is-the-single-definition-of-the-colour-code-syntax.md)
 - [ADR-0022](0022-the-web-plugin-serves-token-links-and-session-gated-plugin-routes-over-a-get-only-standard-library-server.md)

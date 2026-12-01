@@ -68,6 +68,7 @@ Tokens in the URL give a link that works in any browser and expires, without sen
 - Parts 2 and 3 add to this plugin without changing the part 1 behaviour: the dispatch order is method check, `/p/<token>`, then (later) static, login, `/`, routes, and 404.
 - [ADR-0025](0025-the-web-plugin-serves-pages-and-a-client-websocket-from-one-listener-with-shared-sessions-and-data-providers.md) amends this: data providers sit alongside routes in the same table (issue #840), and the listener later also accepts WebSocket upgrades. Successful files under `/webclient/` (issue #846) carry the ADR-0022 policy plus `connect-src 'self'` and `font-src 'self'`.
 - [ADR-0026](0026-the-web-plugin-accepts-the-proxy-password-on-a-post-login-form-over-tls-or-loopback.md) amends the "The proxy password over HTTP" and "POST handlers" rejections for one route: `POST /login` accepts the proxy password over TLS or loopback (issue #909).
+- [ADR-0027](0027-optional-web-features-live-in-pluginsweb-and-reach-the-server-through-pluginscoreweb-apis.md) amends this: optional web features are plugins in the `plugins.web` package and reach the server only through the web plugin's APIs (issue #916). The server stays in `plugins.core.web`.
 
 ## Related Issues
 
