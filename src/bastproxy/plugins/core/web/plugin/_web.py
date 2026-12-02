@@ -500,7 +500,8 @@ class WebPlugin(BasePlugin):
         @Ykind@w       = ``json``, ``table`` or ``view``
         @Yevent@w      = an event name; when it is raised, listeners are told the data changed
         @Ytitle@w      = the page heading, ``<title>`` and index entry; defaults to the topic
-        @Yhints@w      = display hints sent to socket clients in ``hello.topic_hints``; core
+        @Yhints@w      = display hints sent to socket clients in ``hello.topic_hints``; the
+                         ``title`` is sent even when there are no hints; core
                          only checks and passes them on. Keys: ``title`` (text; defaults to
                          ``title``), ``fields`` (list of ``{name, label}`` to show, the rest
                          hidden), ``countdown`` (list of field names holding an end time in

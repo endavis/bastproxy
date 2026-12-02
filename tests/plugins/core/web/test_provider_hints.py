@@ -67,10 +67,10 @@ def test_title_is_filled_from_the_title_argument_unless_hints_give_one() -> None
     assert found[three] == {"empty": "none"}
 
 
-def test_a_title_alone_gives_no_hints_without_a_hints_mapping() -> None:
+def test_a_title_alone_is_sent_as_a_title_hint() -> None:
     table = RouteTable()
-    add(table, title="Arg")
-    assert table.topic_hints() == {}
+    topic = add(table, title="Arg")
+    assert table.topic_hints() == {topic: {"title": "Arg"}}
 
 
 @pytest.mark.parametrize(
@@ -121,3 +121,23 @@ def test_hello_lists_only_the_hinted_topics() -> None:
     hello = hinted_hello(table)
     assert hello["topics"] == ["test.web.plain", topic]
     assert hello["topic_hints"] == {topic: FULL}
+
+
+def test_title_without_hints_is_sent_as_a_title_hint() -> None:
+    table = RouteTable()
+    topic = add(table, title="Mobs left")
+    assert table.topic_hints() == {topic: {"title": "Mobs left"}}
+    assert hinted_hello(table)["topic_hints"] == {topic: {"title": "Mobs left"}}
+
+
+def test_explicit_hint_title_wins_over_the_title_argument() -> None:
+    table = RouteTable()
+    topic = add(table, title="Page", hints={"title": "Window"})
+    assert table.topic_hints() == {topic: {"title": "Window"}}
+
+
+def test_no_title_and_no_hints_has_no_topic_hints_entry() -> None:
+    table = RouteTable()
+    add(table)
+    assert table.topic_hints() == {}
+    assert "topic_hints" not in hinted_hello(table)

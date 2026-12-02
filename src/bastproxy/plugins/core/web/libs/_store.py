@@ -491,14 +491,15 @@ def read_hints(hints: object, title: str | None = None) -> dict[str, Any] | None
     The vocabulary is ``title`` (text), ``fields`` (a list of ``{name, label}``),
     ``countdown`` (a list of field names), ``open_on_change`` (a bool) and ``empty`` (text).
     Core never reads what they mean. ``title`` is filled from the provider's ``title``
-    argument when the hints give none. None gives None.
+    argument when the hints give none, and with no hints at all a title alone gives
+    ``{"title": title}``. No hints and no title give None.
 
     Raises:
         ValueError: The hints are not a mapping, have an unknown key or a bad value.
 
     """
     if hints is None:
-        return None
+        return {"title": title} if title else None
     if not isinstance(hints, Mapping):
         msg = "provider hints must be a mapping"
         raise ValueError(msg)
