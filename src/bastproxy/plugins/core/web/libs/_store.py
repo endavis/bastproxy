@@ -438,14 +438,15 @@ def socket_fields(provider: Provider, data: Any) -> dict[str, Any]:
 
     A table snapshot that is unavailable gives ``data`` null and the ``unavailable`` message.
 
-    A view is checked first: an invalid one is never sent.
+    A view is checked first: an invalid one is never sent. A view provider's ``None``
+    means no data: it is not checked and goes out as ``data`` null.
 
     Raises:
         ValueError: A table snapshot mapping is malformed.
         ViewError: A view provider's data is not a valid view.
 
     """
-    if provider.kind == "view":
+    if provider.kind == "view" and data is not None:
         validate_view(data)
     if provider.kind == "table" and isinstance(data, Mapping):
         snapshot = read_table_snapshot(data)
@@ -571,7 +572,7 @@ def _provider_handler(
 
     async def handler(request: Request) -> dict[str, Any]:
         data = await run_snapshot(snapshot)
-        if kind == "view":
+        if kind == "view" and data is not None:
             try:
                 validate_view(data)
             except ViewError as err:
