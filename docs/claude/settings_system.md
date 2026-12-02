@@ -197,6 +197,13 @@ Each non-hidden setting gets its own event:
   - `newvalue`: New value
   - `oldvalue`: Old value
 
+### Changed By A Client (#934)
+
+`setting.set.from.user` raises `ev_plugins.core.settings_setting_changed_by_user` after a change or reset that really changed the value. It is not raised for a refused value, a no-op or a plugin's own `setting.set`.
+
+- **Arguments**: `plugin`, `setting`, `old` and `new` (the values as shown to a client) and `client_uuid` (the client running the command, or `None`)
+- The proxy plugin listens to it to tell the other logged-in clients (see the `clientnotices` setting). Proxy, view and MUD passwords are SSC values, not settings, so they never reach this event.
+
 ### Plugin Lifecycle Events
 
 Settings system listens to:

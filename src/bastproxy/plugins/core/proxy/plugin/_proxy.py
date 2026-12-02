@@ -36,6 +36,7 @@ from bastproxy.libs.api import AddAPI
 from bastproxy.libs.commandsplit import build_command_split_regex
 from bastproxy.libs.context import get_output_client
 from bastproxy.libs.logger import get_logger, log_to
+from bastproxy.libs.net.address import client_type_label, format_address
 from bastproxy.libs.net.mud import (
     MUD_CONNECT_EVENT,
     MUD_CONNECT_EVENT_SPEC,
@@ -100,6 +101,9 @@ class ProxyPlugin(BasePlugin):
         self.proxyvpw = None
         self.mudpw = None
         self.mud_connection: MudConnection | None = None
+        # client uuid -> "type address" for each logged-in full client, kept so a
+        # disconnect can be announced after the client is gone (#934)
+        self.client_labels: dict[str, str] = {}
         self.attributes_to_save_on_reload = ["mud_connection"]
 
     @RegisterPluginHook("after_load")
@@ -200,6 +204,14 @@ class ProxyPlugin(BasePlugin):
         )
 
         # Output and Command Settings
+        self.api("plugins.core.settings:setting.add")(
+            self.plugin_id,
+            "clientnotices",
+            True,
+            bool,
+            "tell the other logged-in clients when a client logs in, disconnects, "
+            "changes a setting, or connects or disconnects the mud",
+        )
         self.api("plugins.core.settings:setting.add")(
             self.plugin_id,
             "linelen",
@@ -436,6 +448,7 @@ class ProxyPlugin(BasePlugin):
         if self.mud_connection and self.mud_connection.connected:
             self.mud_connection.disconnect_from_mud()
             self.mud_connection = None
+            self._notify_actor("disconnected the proxy from the mud")
 
             return CommandResult(True, ["Attempted to close the connection to the mud"])
         if self.mud_connection and self.mud_connection.connecting:
@@ -482,6 +495,7 @@ class ProxyPlugin(BasePlugin):
         self.mud_connection.connecting = True
 
         self.api("libs.asynch:task.add")(self.mud_connection.connect_to_mud, "Mud Connect Task")
+        self._notify_actor("is connecting the proxy to the mud")
 
         return CommandResult(True, ["Connecting to the mud"])
 
@@ -608,6 +622,79 @@ class ProxyPlugin(BasePlugin):
         if tmsg:
             new_message = NetworkData(tmsg, owner_id=f"{self.plugin_id}:_eventcb_client_logged_in")
             SendDataDirectlyToClient(new_message)()
+
+    def _client_label(self, client_uuid: str | None) -> str:
+        """Return the opening words naming a client: its type and address, or a generic name."""
+        if client_uuid and client_uuid in self.client_labels:
+            return f"Client {self.client_labels[client_uuid]}"
+        return "A client"
+
+    def _notify_clients(self, text: str, actor: str | None = None) -> None:
+        """Tell the logged-in full clients, except the actor, about a client action (#934)."""
+        if self.api.shutdown:
+            return
+        if not self.api("plugins.core.settings:setting.get")(self.plugin_id, "clientnotices"):
+            return
+        # an empty client list means every client, so never send with no targets
+        targets = [
+            uuid
+            for uuid in self.api("plugins.core.clients:client.list")(uuid_only=True)
+            if uuid != actor
+            and self.api("plugins.core.clients:client.is.logged.in")(uuid)
+            and not self.api("plugins.core.clients:client.is.view.client")(uuid)
+        ]
+        if not targets:
+            return
+        SendDataDirectlyToClient(
+            NetworkData([text], owner_id=f"{self.plugin_id}:_notify_clients"), clients=targets
+        )()
+
+    def _notify_actor(self, action: str) -> None:
+        """Announce an action of the client running the current command, if there is one."""
+        actor = get_output_client()
+        if actor:
+            self._notify_clients(f"{self._client_label(actor)} {action}", actor)
+
+    @RegisterToEvent(event_name="ev_plugins.core.clients_client_logged_in")
+    def _eventcb_notice_client_logged_in(self) -> None:
+        """Remember a full client's label and announce its login."""
+        record = self.api("plugins.core.events:event.current.record.get")()
+        if not record:
+            return
+        client_uuid = record["client_uuid"]
+        client = self.api("plugins.core.clients:client.get")(client_uuid)
+        if client is None:
+            return
+        label = (
+            f"{client_type_label(getattr(client, 'conn_type', None))} "
+            f"{format_address(client.addr, client.port)}"
+        )
+        self.client_labels[client_uuid] = label
+        self._notify_clients(f"Client {label} logged in", client_uuid)
+
+    @RegisterToEvent(event_name="ev_plugins.core.clients_client_disconnected")
+    def _eventcb_notice_client_disconnected(self) -> None:
+        """Announce the disconnect of a client that had logged in as a full client."""
+        record = self.api("plugins.core.events:event.current.record.get")()
+        if not record:
+            return
+        client_uuid = record["client_uuid"]
+        label = self.client_labels.pop(client_uuid, None)
+        if label is not None:
+            self._notify_clients(f"Client {label} disconnected", client_uuid)
+
+    @RegisterToEvent(event_name="ev_plugins.core.settings_setting_changed_by_user")
+    def _eventcb_notice_setting_changed(self) -> None:
+        """Announce a setting a client changed."""
+        record = self.api("plugins.core.events:event.current.record.get")()
+        if not record:
+            return
+        actor = record["client_uuid"]
+        self._notify_clients(
+            f"{self._client_label(actor)} changed {record['plugin']} "
+            f"{record['setting']} from {record['old']} to {record['new']}",
+            actor,
+        )
 
     @AddAPI("proxy.restart", description="restart the proxy")
     def _api_proxy_restart(self, restart_in: int | None = None) -> None:
