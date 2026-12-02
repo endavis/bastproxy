@@ -83,11 +83,14 @@ $ BASTPROXY_HOME=$PWD/tmp/bh uv run python tmp/agents/claude/bench-917.py
 - The validator and the schema are two descriptions of one format. The parity tests are the guard; a format change edits both.
 - A view above the limits is refused, so a plugin with a very large table uses a `table` provider.
 
+- A `None` snapshot means no data: it is not validated and is sent as null. The validator itself still refuses `None`.
+
 ## Related Issues
 
 - Issue #917: data providers can send structured views with tabs, text and tables
 - Issue #922: render a view on the `/data` page
 - Issue #924: views can show a live countdown
+- Issue #926: a view provider's None snapshot is sent as no data
 
 ## Related Documentation
 

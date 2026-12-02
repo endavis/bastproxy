@@ -146,3 +146,31 @@ async def test_a_link_is_refused_for_a_view_only_session_and_runs_otherwise() ->
     assert view_only.sent[0]["code"] == "view_only"
     await env.send(CallConnection(), id="2", **link)
     assert env.runs == [("core.web.status", "-x 'a b'")]
+
+
+def test_socket_fields_sends_none_of_a_view_as_no_data_and_still_refuses_other_values() -> None:
+    provider = Provider("mobs", TOPIC, "view")
+    assert socket_fields(provider, None) == {"data": None}
+    bad_values: list[Any] = ["text", {}]
+    for bad in bad_values:
+        with pytest.raises(ViewError):
+            socket_fields(provider, bad)
+
+
+async def test_none_of_a_view_goes_out_as_null_on_snapshot_and_update(env: ViewEnv) -> None:
+    env.data = None
+    connection = env.connect()
+    await env.send(connection, "subscribe", topic=TOPIC)
+    await env.subs._flush(TOPIC)
+    assert [m["type"] for m in connection.sent] == ["snapshot", "update"]
+    for message in connection.sent:
+        assert message["data"] is None
+        assert is_valid(SOCKET_SCHEMA, message)
+
+
+async def test_the_data_page_serves_none_of_a_view_as_json_null(env: ViewEnv) -> None:
+    env.data = None
+    route = env.routes.provider_for_topic(TOPIC)
+    assert route is not None
+    result = await route.handler(Request("GET", "/data/test/caller/mobs"))
+    assert result == {"kind": "json", "data": None}
