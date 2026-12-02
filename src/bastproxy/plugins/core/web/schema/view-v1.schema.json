@@ -41,6 +41,20 @@
         },
         "link": {
           "$ref": "#/$defs/link"
+        },
+        "countdown": {
+          "description": "End time in epoch seconds. A client shows the time left in place of text, ticking locally, and shows text after the end. The validator also refuses NaN, which this schema cannot.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 253402300799
+        },
+        "format": {
+          "description": "How the time left is written; needs countdown. auto is m:ss under an hour and h:mm:ss from an hour; mm:ss is total minutes, at least two digits; h:mm:ss always shows hours.",
+          "enum": [
+            "auto",
+            "mm:ss",
+            "h:mm:ss"
+          ]
         }
       },
       "required": [
@@ -49,6 +63,11 @@
         "bg",
         "bold"
       ],
+      "dependentRequired": {
+        "format": [
+          "countdown"
+        ]
+      },
       "additionalProperties": false
     },
     "link": {

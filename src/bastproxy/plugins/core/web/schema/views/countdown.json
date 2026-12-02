@@ -1,0 +1,106 @@
+{
+  "v": 1,
+  "type": "view",
+  "body": [
+    {
+      "type": "text",
+      "lines": [
+        {
+          "spans": [
+            {
+              "text": "Backup in ",
+              "fg": null,
+              "bg": null,
+              "bold": false
+            },
+            {
+              "text": "now",
+              "fg": 11,
+              "bg": null,
+              "bold": true,
+              "countdown": 1780000000
+            }
+          ],
+          "align": "left"
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "columns": [
+        {
+          "id": "job",
+          "header": [
+            {
+              "text": "Job",
+              "fg": null,
+              "bg": null,
+              "bold": true
+            }
+          ]
+        },
+        {
+          "id": "left",
+          "header": [
+            {
+              "text": "Left",
+              "fg": null,
+              "bg": null,
+              "bold": true
+            }
+          ],
+          "align": "right"
+        }
+      ],
+      "rows": [
+        {
+          "type": "row",
+          "cells": [
+            [
+              {
+                "text": "Sync",
+                "fg": null,
+                "bg": null,
+                "bold": false
+              }
+            ],
+            [
+              {
+                "text": "done",
+                "fg": null,
+                "bg": null,
+                "bold": false,
+                "countdown": 1780003600,
+                "format": "h:mm:ss"
+              }
+            ]
+          ]
+        },
+        {
+          "type": "row",
+          "cells": [
+            [
+              {
+                "text": "Prune",
+                "fg": null,
+                "bg": null,
+                "bold": false
+              }
+            ],
+            [
+              {
+                "text": "done",
+                "fg": null,
+                "bg": null,
+                "bold": false,
+                "countdown": 1780000300,
+                "format": "mm:ss"
+              }
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "title": "Countdown"
+}

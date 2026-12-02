@@ -285,3 +285,90 @@ def test_inputs_are_not_mutated(builder: ViewBuilder) -> None:
     result["body"][0]["tabs"][0]["body"][0]["lines"].clear()
     result["body"][1]["rows"][0]["cells"].clear()
     assert (link, node, column, row, tab_node) == before
+
+
+def count_view(**extra: Any) -> dict[str, Any]:
+    return view({"type": "text", "lines": [{"spans": [span(**extra)]}]})
+
+
+@pytest.mark.parametrize("end", [0, 1780000000, 1780000000.5, webview.MAX_COUNTDOWN_END])
+@pytest.mark.parametrize("fmt", [None, *webview.COUNTDOWN_FORMATS])
+def test_a_countdown_span_is_valid(end: float, fmt: str | None) -> None:
+    extra: dict[str, Any] = {"countdown": end}
+    if fmt is not None:
+        extra["format"] = fmt
+    validate_view(count_view(**extra))
+
+
+def test_a_countdown_span_is_valid_in_a_table_cell() -> None:
+    node = table(1, 1)
+    node["rows"][0]["cells"] = [[span(countdown=5, format="mm:ss")]]
+    validate_view(view(node))
+
+
+COUNTDOWN_BAD: list[tuple[str, dict[str, Any], str]] = [
+    ("string", {"countdown": "5"}, "countdown"),
+    ("bool", {"countdown": True}, "countdown"),
+    ("negative", {"countdown": -1}, "countdown"),
+    ("nan", {"countdown": float("nan")}, "countdown"),
+    ("inf", {"countdown": float("inf")}, "countdown"),
+    ("neg inf", {"countdown": float("-inf")}, "countdown"),
+    ("above max", {"countdown": webview.MAX_COUNTDOWN_END + 1}, "countdown"),
+    ("huge int", {"countdown": 10**400}, "countdown"),
+    ("unknown format", {"countdown": 5, "format": "ss"}, "format"),
+    ("format not text", {"countdown": 5, "format": 1}, "format"),
+    ("format unhashable", {"countdown": 5, "format": ["auto"]}, "format"),
+    ("format alone", {"format": "auto"}, "needs countdown"),
+]
+
+
+@pytest.mark.parametrize(
+    ("label", "extra", "reason"), COUNTDOWN_BAD, ids=[b[0] for b in COUNTDOWN_BAD]
+)
+def test_an_invalid_countdown_is_refused(label: str, extra: dict[str, Any], reason: str) -> None:
+    with pytest.raises(ViewError, match=reason) as caught:
+        validate_view(count_view(**extra))
+    assert "body[0].lines[0].spans[0]" in str(caught.value)
+
+
+def test_the_builder_makes_one_countdown_span(builder: ViewBuilder) -> None:
+    result = builder.countdown(
+        1780000000,
+        "Now",
+        format="mm:ss",
+        bold=True,
+        italic=True,
+        underline=True,
+        link=builder.link("go", ["x"]),
+    )
+    assert result == {
+        "text": "Now",
+        "fg": 3,
+        "bg": None,
+        "bold": True,
+        "italic": True,
+        "underline": True,
+        "link": {"command": "go", "args": ["x"]},
+        "countdown": 1780000000,
+        "format": "mm:ss",
+    }
+    plain = builder.countdown(5.5)
+    assert plain["text"] == ""
+    assert plain["countdown"] == 5.5
+    assert "format" not in plain
+    assert "italic" not in plain
+    builder.view(builder.text("a"), {"type": "text", "lines": [{"spans": [result, plain]}]})
+
+
+def test_the_builder_refuses_a_countdown_that_is_not_one_span(builder: ViewBuilder) -> None:
+    def two(text: str) -> list[dict[str, Any]]:
+        return [span(text), span(text)]
+
+    with pytest.raises(ViewError, match="one span"):
+        ViewBuilder(two).countdown(5, "x")
+
+
+def test_a_builder_view_with_a_bad_countdown_is_refused(builder: ViewBuilder) -> None:
+    bad = builder.countdown(-1, "x")
+    with pytest.raises(ViewError, match="countdown"):
+        builder.view({"type": "text", "lines": [{"spans": [bad]}]})
