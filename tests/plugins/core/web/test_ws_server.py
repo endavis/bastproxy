@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -523,3 +524,200 @@ async def test_a_socket_takes_its_view_only_flag_from_the_read_before_the_handsh
     finally:
         server.close()
         await server.wait_closed()
+
+
+# --- the close log line (#939) -------------------------------------------------------------
+
+
+def close_lines(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [
+        r
+        for r in caplog.records
+        if r.name == "plugins.core.web" and " (web) socket " in r.getMessage()
+    ]
+
+
+async def close_line(caplog: pytest.LogCaptureFixture) -> logging.LogRecord:
+    await wait_for(lambda: close_lines(caplog))
+    await asyncio.sleep(0.05)
+    (record,) = close_lines(caplog)
+    return record
+
+
+async def raw_open(env: Env) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    reader, writer = await asyncio.open_connection("127.0.0.1", env.port)
+    writer.write(upgrade_request(env))
+    await writer.drain()
+    async with asyncio.timeout(OPEN_TIMEOUT):
+        await reader.readuntil(b"\r\n\r\n")
+    return reader, writer
+
+
+async def test_close_log_keepalive_timeout_is_a_warning(
+    env: Env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="plugins.core.web")
+    monkeypatch.setattr(_ws, "PING_INTERVAL", 0.05)
+    monkeypatch.setattr(_ws, "PING_TIMEOUT", 0.05)
+    monkeypatch.setattr(_ws, "CLOSE_TIMEOUT", 0.1)
+    _reader, writer = await raw_open(env)
+    record = await close_line(caplog)
+    writer.close()
+    text = record.getMessage()
+    assert record.levelno == logging.WARNING
+    assert "closed by the proxy" in text
+    assert "code 1011 'keepalive timeout'" in text
+    assert "no frame received for" in text
+    assert "no close reply" in text
+    assert "127.0.0.1:" in text
+    assert env.sid not in caplog.text
+
+
+async def test_close_log_session_ended_is_info(
+    env: Env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="plugins.core.web")
+    monkeypatch.setattr(_ws, "PING_INTERVAL", 0.05)
+    async with await env.open() as conn:
+        await recv_json(conn)
+        env.sessions.clear()
+        await closed_with(conn)
+    record = await close_line(caplog)
+    assert record.levelno == logging.INFO
+    assert "closed by the proxy" in record.getMessage()
+    assert "code 4001 'session ended'" in record.getMessage()
+    assert "no close reply" not in record.getMessage()
+    assert env.sid not in caplog.text
+
+
+async def test_close_log_send_queue_full_is_a_warning(
+    env: Env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="plugins.core.web")
+    monkeypatch.setattr(_ws, "SEND_QUEUE_LIMIT", 2)
+    async with await env.open() as conn:
+        await recv_json(conn)
+        (server_side,) = list(env.server.sockets._connections)
+        for _ in range(10):
+            server_side.send({"v": 1, "type": "x"})
+        await closed_with(conn)
+    record = await close_line(caplog)
+    assert record.levelno == logging.WARNING
+    assert "code 1008 'send queue full'" in record.getMessage()
+
+
+@pytest.mark.parametrize(
+    ("code", "reason"), [(1008, "output queue full"), (1011, "could not register")]
+)
+async def test_close_log_proxy_side_closes_are_warnings(
+    env: Env, caplog: pytest.LogCaptureFixture, code: int, reason: str
+) -> None:
+    caplog.set_level(logging.INFO, logger="plugins.core.web")
+    async with await env.open() as conn:
+        await recv_json(conn)
+        (server_side,) = list(env.server.sockets._connections)
+        server_side.close(code, reason)
+        await closed_with(conn)
+    record = await close_line(caplog)
+    assert record.levelno == logging.WARNING
+    assert f"code {code} {reason!r}" in record.getMessage()
+
+
+async def test_close_log_binary_frame_1003(env: Env, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger="plugins.core.web")
+    async with await env.open() as conn:
+        await recv_json(conn)
+        await conn.send(b"\x00")
+        await closed_with(conn)
+    record = await close_line(caplog)
+    assert record.levelno == logging.WARNING
+    assert "code 1003" in record.getMessage()
+
+
+async def test_close_log_non_utf8_text_1007(env: Env, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger="plugins.core.web")
+    reader, writer = await raw_open(env)
+    writer.write(b"\x81\x81\x00\x00\x00\x00\xff")
+    await writer.drain()
+    record = await close_line(caplog)
+    writer.close()
+    assert record.levelno == logging.WARNING
+    assert "code 1007" in record.getMessage()
+    del reader
+
+
+async def test_close_log_oversized_message_1009(
+    env: Env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="plugins.core.web")
+    monkeypatch.setattr(_ws, "MAX_MESSAGE", 100)
+    async with await env.open() as conn:
+        await recv_json(conn)
+        await conn.send("x" * 500)
+        await closed_with(conn)
+    record = await close_line(caplog)
+    assert record.levelno == logging.WARNING
+    assert "code 1009" in record.getMessage()
+
+
+async def test_close_log_shutdown_is_info(env: Env, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger="plugins.core.web")
+    async with await env.open() as conn:
+        await recv_json(conn)
+        env.server.sockets.close_all(1001, "server shutting down")
+        await closed_with(conn)
+    record = await close_line(caplog)
+    assert record.levelno == logging.INFO
+    assert "closed by the proxy" in record.getMessage()
+    assert "code 1001 'server shutting down'" in record.getMessage()
+
+
+async def test_close_log_browser_close_is_info(env: Env, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger="plugins.core.web")
+    conn = await env.open()
+    await recv_json(conn)
+    await conn.close(1000, "made-up reason")
+    record = await close_line(caplog)
+    assert record.levelno == logging.INFO
+    assert "closed by the browser" in record.getMessage()
+    assert "code 1000 'made-up reason'" in record.getMessage()
+    assert " open " in record.getMessage()
+    assert env.sid not in caplog.text
+
+
+async def test_close_log_drop_without_close_frame(
+    env: Env, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="plugins.core.web")
+    _reader, writer = await raw_open(env)
+    await wait_for(lambda: env.server.sockets.count() == 1)
+    writer.transport.abort()
+    record = await close_line(caplog)
+    assert record.levelno == logging.INFO
+    assert "dropped without a close frame (1006)" in record.getMessage()
+
+
+async def test_close_log_names_the_client_id_when_set(
+    env: Env, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="plugins.core.web")
+    async with await env.open() as conn:
+        await recv_json(conn)
+        (server_side,) = list(env.server.sockets._connections)
+        server_side.client_id = "abc123"
+        connection_id = server_side.id
+        await conn.close()
+    text = (await close_line(caplog)).getMessage()
+    assert text.startswith("Client abc123 (web) socket")
+    assert connection_id not in text
+
+
+async def test_close_log_falls_back_to_the_connection_id(
+    env: Env, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="plugins.core.web")
+    async with await env.open() as conn:
+        hello = await recv_json(conn)
+        await conn.close()
+    text = (await close_line(caplog)).getMessage()
+    assert text.startswith(f"Client {hello['connection']} (web) socket")
