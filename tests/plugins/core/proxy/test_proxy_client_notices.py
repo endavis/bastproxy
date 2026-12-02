@@ -341,3 +341,35 @@ def test_resuming_client_is_not_announced_but_its_disconnect_is(sent: _Sent) -> 
     assert stub.client_labels == {"a": "web [::1]:5000"}
     ProxyPlugin._eventcb_notice_client_disconnected(stub)
     assert sent.calls == [(["Client web [::1]:5000 disconnected"], ["b"])]
+
+
+def test_unknown_resume_id_client_gets_the_setup_block(sent: _Sent) -> None:
+    stub = _make(clients={"a": "full", "b": "full"}, record={"client_uuid": "a"})
+    stub.mud_connection = None
+    base_api = stub.api
+
+    def api(name: str) -> Any:
+        if name == "plugins.core.settings:setting.get":
+            return lambda _pid, setting: "host" if setting == "mudhost" else 1
+        if name.endswith(":ssc.proxypw.get") or name.endswith(":ssc.proxypwview.get"):
+            return lambda quiet=False: "custom"
+        if name.endswith(("preamble.color.get", "preamble.get", "command.format")):
+            return lambda *_a, **_k: "x"
+        return base_api(name)
+
+    stub.api = api
+    _resuming(stub, "nobody")
+
+    ProxyPlugin._eventcb_client_logged_in(stub)
+
+    assert len(sent.calls) == 1
+    assert sent.calls[0][1] == ["a"]
+
+
+def test_unknown_resume_id_client_is_announced_to_the_others(sent: _Sent) -> None:
+    stub = _make(clients={"a": "full", "b": "full"}, record={"client_uuid": "a"})
+    _resuming(stub, "nobody")
+
+    ProxyPlugin._eventcb_notice_client_logged_in(stub)
+
+    assert sent.calls == [(["Client web [::1]:5000 logged in"], ["b"])]

@@ -97,6 +97,10 @@ class OutputBuffer:
         """The kept payloads, oldest first."""
         return list(self._lines)
 
+    def contains(self, record: str) -> bool:
+        """Whether a kept payload has this record id."""
+        return any(payload.get("record") == record for payload in self._lines)
+
     def after(self, record: str) -> list[dict[str, Any]] | None:
         """The payloads after the one with this record id, oldest first; None when it is gone."""
         kept: list[dict[str, Any]] = []
@@ -333,7 +337,11 @@ class SocketClients:
         conn.client_id = client.uuid
         resume = getattr(conn, "resume", None)
         resume_id = resume if isinstance(resume, str) and RECORD_ID.fullmatch(resume) else None
-        client.resuming = resume_id is not None
+        buffer = self._buffer() if self._buffer is not None else None
+        # only an id found in the buffer is a resume; any other id is a fresh login. Decided
+        # before registration because logging the client in raises the login event. Everything
+        # here is synchronous, so no line can arrive between this check and the replay below.
+        client.resuming = bool(buffer is not None and resume_id and buffer.contains(resume_id))
         self._clients[conn] = client
         try:
             client.api("plugins.core.clients:client.add")(client)
@@ -352,12 +360,15 @@ class SocketClients:
         # opened and the sends of MUD output are synchronous: a line sent before the client
         # was logged in is in this snapshot only; one sent after is queued, and the writer
         # skips it when the snapshot has it too
-        buffer = self._buffer() if self._buffer is not None else None
         if resume is None:
             if buffer is not None:
                 client.replay = buffer.snapshot()
         else:
-            lines = buffer.after(resume_id) if buffer is not None and resume_id else None
+            lines = (
+                buffer.after(resume_id)
+                if buffer is not None and resume_id is not None and client.resuming
+                else None
+            )
             client.resumed = lines is not None
             if lines is not None:
                 client.replay = lines

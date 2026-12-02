@@ -763,7 +763,7 @@ async def test_resume_with_an_unknown_id_replays_everything_flagged(env: Env) ->
     await _settle()
     assert _texts(sock.waited[0]["lines"]) == ["line 1", "line 2", "line 3"]
     assert sock.waited[0]["resumed"] is False
-    assert client.resuming is True
+    assert client.resuming is False
     sockets.close()
 
 
@@ -857,3 +857,20 @@ async def test_resume_is_logged_without_the_raw_value(
     assert "1" * 32 in caplog.text
     assert "malformed" in caplog.text
     assert "evil" not in caplog.text
+
+
+def test_buffer_contains_only_kept_records() -> None:
+    buffer = _buffer_with_ids()
+    assert buffer.contains("2" * 32) is True
+    assert buffer.contains("a" * 32) is False
+
+
+async def test_resuming_is_set_only_for_an_id_found_in_the_buffer(env: Env) -> None:
+    known = _resume_open(_buffer_with_ids(), "2" * 32)
+    unknown = _resume_open(_buffer_with_ids(), "b" * 32)
+    no_buffer = _resume_open(None, "2" * 32)
+    assert known[2].resuming is True
+    assert unknown[2].resuming is False
+    assert no_buffer[2].resuming is False
+    for sockets, _sock, _client in (known, unknown, no_buffer):
+        sockets.close()
