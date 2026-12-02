@@ -1,6 +1,7 @@
 """A client socket as a proxy client: output as spans, input to the MUD (#844)."""
 
 import asyncio
+import json
 import types
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -21,10 +22,13 @@ from bastproxy.plugins.core.clients.plugin._clients import ClientPlugin
 from bastproxy.plugins.core.colors.plugin._colors import ColorsPlugin
 from bastproxy.plugins.core.web.libs._proxyclient import (
     OUTPUT_QUEUE_LIMIT,
+    OutputBuffer,
     SocketClient,
     SocketClients,
+    output_payload,
+    replay_messages,
 )
-from bastproxy.plugins.core.web.libs._ws import CLOSE_POLICY, SocketHub
+from bastproxy.plugins.core.web.libs._ws import CLOSE_POLICY, MAX_MESSAGE, SocketHub
 
 
 class FakeWriter:
@@ -476,4 +480,200 @@ async def test_client_properties(env: Env) -> None:
     assert client.idle == "1s"
     assert client.telnet_options() == ([], [])
     assert client.mxp_enabled is False
+    sockets.close()
+
+
+# --- replay of recent MUD output (#931) ---
+
+
+def _payload(text: str) -> dict[str, Any]:
+    return {"v": 1, "type": "output", "spans": [{"text": text}], "prompt": False, "record": text}
+
+
+def _texts(messages: list[dict[str, Any]]) -> list[str]:
+    return [m["spans"][0]["text"] for m in messages]
+
+
+def _wire_buffer(env: Env, buffer: OutputBuffer) -> None:
+    """Make the read event feed the buffer, as the web plugin's handler does."""
+
+    def raise_event(name: str, **kwargs: Any) -> None:
+        env.event_raise(name, **kwargs)
+        if name == "ev_to_client_data_read":
+            for line in kwargs["data_list"]:
+                buffer.add_line(API("test931"), line)
+
+    API("test931").add(
+        "plugins.core.events", "event.raise", raise_event, force=True, description="x"
+    )
+
+
+def _open_with(buffer: OutputBuffer | None) -> tuple[SocketClients, FakeSocket, SocketClient]:
+    sockets = SocketClients(SocketHub(), (lambda: buffer) if buffer is not None else None)
+    sock = FakeSocket()
+    sockets.opened(sock)  # type: ignore[arg-type]
+    client = sockets.client_for(sock)  # type: ignore[arg-type]
+    assert client is not None
+    return sockets, sock, client
+
+
+def test_buffer_limit_trim_and_resize() -> None:
+    buffer = OutputBuffer(3)
+    for text in "abcde":
+        buffer.add(_payload(text))
+    assert _texts(buffer.snapshot()) == ["c", "d", "e"]
+    buffer.resize(5)
+    buffer.add(_payload("f"))
+    assert _texts(buffer.snapshot()) == ["c", "d", "e", "f"]
+    buffer.resize(2)
+    assert _texts(buffer.snapshot()) == ["e", "f"]
+    buffer.resize(0)
+    buffer.add(_payload("g"))
+    assert len(buffer) == 0
+    assert buffer.snapshot() == []
+    assert OutputBuffer(0).size == 0
+
+
+async def test_add_line_keeps_only_mud_io_lines(env: Env) -> None:
+    buffer = OutputBuffer(10)
+    api = API("test931")
+    kept = _line("kept")
+    buffer.add_line(api, kept)
+    buffer.add_line(api, _line("gagged", send=False))
+    buffer.add_line(api, NetworkDataLine("internal", preamble=False))
+    buffer.add_line(api, NetworkDataLine("typed", originated=Originated.CLIENT))
+    buffer.add_line(api, NetworkDataLine(b"\xff\xfb\x01", line_type=LineType.COMMAND_TELNET))
+    assert buffer.snapshot() == [output_payload(api, kept)]
+    assert buffer.snapshot()[0]["record"] == kept.uuid
+
+
+async def test_add_line_survives_a_render_failure(env: Env) -> None:
+    buffer = OutputBuffer(10)
+
+    def boom(_text: str) -> None:
+        raise RuntimeError("no colors")
+
+    API("test931").add(
+        "plugins.core.colors", "ansicode.to.spans", boom, force=True, description="x"
+    )
+    buffer.add_line(API("test931"), _line("x"))
+    assert len(buffer) == 0
+
+
+def test_replay_messages_empty_split_order_and_oversize() -> None:
+    assert replay_messages([]) == []
+    payloads = [_payload(f"{index:03d}" + "x" * 200) for index in range(40)]
+    messages = replay_messages(payloads, budget=2000)
+    assert len(messages) > 1
+    assert all(m["type"] == "replay" and m["v"] == 1 for m in messages)
+    assert all(len(json.dumps(m)) <= 2000 for m in messages)
+    assert [line for m in messages for line in m["lines"]] == payloads
+    huge = _payload("y" * 5000)
+    messages = replay_messages([payloads[0], huge, payloads[1]], budget=2000)
+    assert [m["lines"] for m in messages] == [[payloads[0]], [huge], [payloads[1]]]
+    assert len(replay_messages(payloads)) == 1
+    assert MAX_MESSAGE == 65536
+
+
+async def test_replay_comes_before_live_output(env: Env) -> None:
+    buffer = OutputBuffer(10)
+    _wire_buffer(env, buffer)
+    ProcessDataToClient(NetworkData([_line("old one"), _line("old two")]))()
+    sockets, sock, _client = _open_with(buffer)
+    ProcessDataToClient(NetworkData([_line("live")]))()
+    await _settle()
+    assert [m["type"] for m in sock.waited] == ["replay", "output"]
+    assert _texts(sock.waited[0]["lines"]) == ["old one", "old two"]
+    assert _texts(sock.waited[1:]) == ["live"]
+    sockets.close()
+
+
+async def test_replay_goes_to_a_view_only_client(env: Env) -> None:
+    buffer = OutputBuffer(10)
+    _wire_buffer(env, buffer)
+    ProcessDataToClient(NetworkData([_line("old")]))()
+    sockets = SocketClients(SocketHub(), lambda: buffer)
+    sock = FakeSocket(view_only=True)
+    sockets.opened(sock)  # type: ignore[arg-type]
+    ProcessDataToClient(NetworkData([_line("live")]))()
+    await _settle()
+    assert [m["type"] for m in sock.waited] == ["replay", "output"]
+    assert _texts(sock.waited[0]["lines"]) == ["old"]
+    sockets.close()
+
+
+async def test_no_gap_and_no_duplicate_around_registration(env: Env) -> None:
+    buffer = OutputBuffer(10)
+    _wire_buffer(env, buffer)
+    ProcessDataToClient(NetworkData([_line("before")]))()
+    original = ClientPlugin._api_client_logged_in_set
+
+    def send_during_registration(stub: Any, uuid: str) -> Any:
+        ProcessDataToClient(NetworkData([_line("during")]))()
+        return original(stub, uuid)
+
+    API("test931").add(
+        "plugins.core.clients",
+        "client.logged.in.set",
+        lambda uuid: send_during_registration(env.stub, uuid),
+        force=True,
+        description="x",
+    )
+    sockets, sock, _client = _open_with(buffer)
+    ProcessDataToClient(NetworkData([_line("after")]))()
+    await _settle()
+    replayed = [text for m in sock.waited if m["type"] == "replay" for text in _texts(m["lines"])]
+    live = _texts([m for m in sock.waited if m["type"] == "output"])
+    # "during" was sent before the client was logged in, so only the buffer has it
+    assert replayed + live == ["before", "during", "after"]
+    assert len(buffer) == 3
+    sockets.close()
+
+
+async def test_live_lines_queued_during_a_slow_replay_arrive_after_it(env: Env) -> None:
+    buffer = OutputBuffer(10)
+    buffer.add(_payload("old"))
+    sockets, sock, client = _open_with(buffer)
+    assert client.task is not None
+    client.task.cancel()
+    await _settle()
+    client.send_to(_line("queued"))
+    client.connected = True
+    await asyncio.wait_for(_run_writer(client), 0.1)
+    assert [m["type"] for m in sock.waited] == ["replay", "output"]
+    sockets.close()
+
+
+async def _run_writer(client: SocketClient) -> None:
+    task = asyncio.create_task(client.write())
+    await _settle()
+    client.connected = False
+    task.cancel()
+
+
+async def test_replay_is_display_only(env: Env) -> None:
+    buffer = OutputBuffer(10)
+    buffer.add(_payload("old"))
+    telnet = TelnetStandIn()
+    env.stub.clients[telnet.uuid] = telnet
+    sockets, sock, _client = _open_with(buffer)
+    before = len(env.events)  # registration raises its own events
+    await _settle()
+    assert [m["type"] for m in sock.waited] == ["replay"]
+    assert env.events[before:] == []
+    assert env.sent_to_mud == []
+    assert telnet.lines == []
+    sockets.close()
+
+
+async def test_no_buffer_or_size_zero_sends_no_replay(env: Env) -> None:
+    sockets, sock, _client = _open_with(None)
+    await _settle()
+    assert sock.waited == []
+    sockets.close()
+    empty = OutputBuffer(0)
+    empty.add(_payload("x"))
+    sockets, sock, _client = _open_with(empty)
+    await _settle()
+    assert sock.waited == []
     sockets.close()

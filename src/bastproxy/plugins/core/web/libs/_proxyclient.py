@@ -9,7 +9,10 @@
 # Standard Library
 import asyncio
 import datetime
+import json
 import logging
+from collections import deque
+from collections.abc import Callable
 from typing import Any, cast
 from uuid import uuid4
 
@@ -28,6 +31,7 @@ from ._tls import LOGGER_NAME
 from ._ws import (
     CLOSE_INTERNAL,
     CLOSE_POLICY,
+    MAX_MESSAGE,
     SocketConnection,
     SocketHub,
     envelope,
@@ -40,6 +44,80 @@ CANRELOAD = False
 OUTPUT_QUEUE_LIMIT = 5000
 MAX_DIMENSION = 65535
 CONN_TYPE = "websocket"
+
+
+def output_payload(api: Any, line: NetworkDataLine) -> dict[str, Any]:
+    """The ``output`` message for a line: its text as colour spans."""
+    text = cast(str, mxp.render_for_client(line, False)).rstrip("\r\n")
+    spans = api("plugins.core.colors:ansicode.to.spans")(text)
+    return envelope("output", spans=spans, prompt=bool(line.is_prompt), record=line.uuid)
+
+
+class OutputBuffer:
+    """The newest rendered MUD output lines, kept to replay to a client that connects.
+
+    Only MUD output (``line.frommud and line.is_io``) is kept: internal lines such as a
+    command reply are often sent to one client, and replaying them to another would leak them.
+    """
+
+    def __init__(self, size: int = 0) -> None:
+        self._size = max(0, size)
+        self._lines: deque[dict[str, Any]] = deque(maxlen=self._size)
+
+    def __len__(self) -> int:
+        return len(self._lines)
+
+    @property
+    def size(self) -> int:
+        """How many lines the buffer keeps."""
+        return self._size
+
+    def resize(self, size: int) -> None:
+        """Change the limit at once, keeping the newest lines; 0 empties the buffer."""
+        self._size = max(0, size)
+        self._lines = deque(self._lines, maxlen=self._size)
+
+    def add(self, payload: dict[str, Any]) -> None:
+        """Keep one rendered ``output`` payload, dropping the oldest past the limit."""
+        if self._size:
+            self._lines.append(payload)
+
+    def add_line(self, api: Any, line: NetworkDataLine) -> None:
+        """Keep a line when it is MUD output that is sent to clients."""
+        if not self._size or not (line.frommud and line.is_io and line.send):
+            return
+        try:
+            self.add(output_payload(api, line))
+        except Exception:
+            get_logger(LOGGER_NAME).error("could not render a line for replay", exc_info=True)
+
+    def snapshot(self) -> list[dict[str, Any]]:
+        """The kept payloads, oldest first."""
+        return list(self._lines)
+
+
+def replay_messages(
+    payloads: list[dict[str, Any]], budget: int = MAX_MESSAGE
+) -> list[dict[str, Any]]:
+    """Split payloads into ``replay`` messages of at most ``budget`` bytes, oldest first.
+
+    A payload that is larger than the budget alone gets its own message.
+    """
+    overhead = len(json.dumps(envelope("replay", lines=[]), default=str))
+    messages: list[dict[str, Any]] = []
+    chunk: list[dict[str, Any]] = []
+    used = overhead
+    for payload in payloads:
+        size = len(json.dumps(payload, default=str)) + 2  # the ", " between items
+        if chunk and used + size > budget:
+            messages.append(envelope("replay", lines=chunk))
+            chunk = []
+            used = overhead
+        chunk.append(payload)
+        used += size
+    if chunk:
+        messages.append(envelope("replay", lines=chunk))
+    return messages
 
 
 def _dimension(value: object) -> int | None:
@@ -79,6 +157,8 @@ class SocketClient:
         self.data_logger = logging.getLogger(f"data.client.{self.uuid}")
         self.queue: asyncio.Queue[NetworkDataLine] = asyncio.Queue(OUTPUT_QUEUE_LIMIT)
         self.task: asyncio.Task[None] | None = None
+        # the buffered output sent before the live lines
+        self.replay: list[dict[str, Any]] = []
 
     @property
     def term_type(self) -> str:
@@ -130,14 +210,19 @@ class SocketClient:
 
     def output_message(self, line: NetworkDataLine) -> dict[str, Any]:
         """The ``output`` message for a line: its text as colour spans."""
-        text = cast(str, mxp.render_for_client(line, False)).rstrip("\r\n")
-        spans = self.api("plugins.core.colors:ansicode.to.spans")(text)
-        return envelope("output", spans=spans, prompt=bool(line.is_prompt), record=line.uuid)
+        return output_payload(self.api, line)
 
     async def write(self) -> None:
-        """Send queued lines to the socket until it is closed."""
+        """Send the replay, then queued lines, to the socket until it is closed."""
+        for message in replay_messages(self.replay):
+            if not await self.socket.send_wait(message):
+                return
+        replayed = {str(payload["record"]) for payload in self.replay}
+        self.replay = []
         while self.connected:
             line = await self.queue.get()
+            if line.uuid in replayed:
+                continue
             try:
                 message = self.output_message(line)
             except Exception:
@@ -197,8 +282,11 @@ class SocketClient:
 class SocketClients:
     """Makes each open client socket a registered proxy client."""
 
-    def __init__(self, hub: SocketHub) -> None:
+    def __init__(
+        self, hub: SocketHub, buffer: Callable[[], OutputBuffer | None] | None = None
+    ) -> None:
         self._hub = hub
+        self._buffer = buffer
         self._clients: dict[SocketConnection, SocketClient] = {}
         hub.register("input", self._input)
         hub.register("cols", self._cols)
@@ -238,6 +326,12 @@ class SocketClients:
             self._drop(conn)
             conn.close(CLOSE_INTERNAL, "could not register")
             return
+        # opened and the sends of MUD output are synchronous: a line sent before the client
+        # was logged in is in this snapshot only; one sent after is queued, and the writer
+        # skips it when the snapshot has it too
+        buffer = self._buffer() if self._buffer is not None else None
+        if buffer is not None:
+            client.replay = buffer.snapshot()
         client.task = asyncio.create_task(client.write(), name=f"ws-output-{client.uuid}")
 
     def closed(self, conn: SocketConnection) -> None:
