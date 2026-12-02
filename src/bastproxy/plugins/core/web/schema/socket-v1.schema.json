@@ -235,7 +235,7 @@
       "additionalProperties": false
     },
     "topicHints": {
-      "description": "Display hints by topic, only for topics whose provider set hints; left out of hello when no provider has any. Core passes them on without reading them.",
+      "description": "Display hints by topic, only for topics whose provider set hints or a title; left out of hello when no provider has any. Core passes them on without reading them.",
       "type": "object",
       "additionalProperties": {
         "$ref": "#/$defs/providerHints"
