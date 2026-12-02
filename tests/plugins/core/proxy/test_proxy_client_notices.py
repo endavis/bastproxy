@@ -283,3 +283,25 @@ def test_connect_without_a_client_sends_nothing(sent: _Sent) -> None:
         ProxyPlugin._command_connect(stub)
 
     assert sent.calls == []
+
+
+def test_setup_block_goes_only_to_the_client_that_logged_in(sent: _Sent) -> None:
+    stub = _make(clients={"a": "full", "b": "full"}, record={"client_uuid": "a"})
+    stub.mud_connection = None
+    base_api = stub.api
+
+    def api(name: str) -> Any:
+        if name == "plugins.core.settings:setting.get":
+            return lambda _pid, setting: "host" if setting == "mudhost" else 1
+        if name.endswith(":ssc.proxypw.get") or name.endswith(":ssc.proxypwview.get"):
+            return lambda quiet=False: "custom"
+        if name.endswith(("preamble.color.get", "preamble.get", "command.format")):
+            return lambda *_a, **_k: "x"
+        return base_api(name)
+
+    stub.api = api
+
+    ProxyPlugin._eventcb_client_logged_in(stub)
+
+    assert len(sent.calls) == 1
+    assert sent.calls[0][1] == ["a"]

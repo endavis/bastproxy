@@ -540,8 +540,10 @@ class ProxyPlugin(BasePlugin):
     @RegisterToEvent(event_name="ev_plugins.core.clients_client_logged_in")
     def _eventcb_client_logged_in(self) -> None:
         """Check for mud settings."""
-        if not self.api("plugins.core.events:event.current.record.get")():
+        record = self.api("plugins.core.events:event.current.record.get")()
+        if not record:
             return
+        client_uuid = record.get("client_uuid")
         tmsg: list[str] = []
         divider = "@R------------------------------------------------@w"
         if self.mud_connection and self.mud_connection.connecting:
@@ -621,7 +623,7 @@ class ProxyPlugin(BasePlugin):
 
         if tmsg:
             new_message = NetworkData(tmsg, owner_id=f"{self.plugin_id}:_eventcb_client_logged_in")
-            SendDataDirectlyToClient(new_message)()
+            SendDataDirectlyToClient(new_message, clients=[client_uuid] if client_uuid else None)()
 
     def _client_label(self, client_uuid: str | None) -> str:
         """Return the opening words naming a client: its type and address, or a generic name."""
