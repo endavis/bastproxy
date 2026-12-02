@@ -47,7 +47,8 @@ References in this page are to files and symbols, not line numbers, so they stay
                           (triggers)                   (lock, format, per-client
                                                         filter, raise ev_to_client_data_read)
                                                                       │
-                                                       SocketClient.write ──► output {spans, prompt, record}
+                                                       SocketClient.write ──► replay {lines} (once), then
+                                                                              output {spans, prompt, record}
                                                        (a web client, #844)
 ```
 
@@ -140,6 +141,7 @@ MXP markup is ordinary text in the data stream, so the proxy passes it to a clie
 A client socket served at `/ws` is registered as a proxy client, so it goes through the same `plugins.core.clients` steps as a telnet client. `SocketClient` (`src/bastproxy/plugins/core/web/libs/_proxyclient.py`) offers the attributes the clients plugin and the records read from a `ClientConnection`: `uuid`, `addr`, `port`, `conn_type` (`websocket`), `connected`, `state`, `view_only`, `send_to`, `naws_reported`, `cols`, `rows`, the counters and `term_type` (`websocket`). `SocketClients` registers it with `client.add` when the socket opens, logs it in (`client.logged.in.set`, or `client.logged.in.set.view.only` for a view-only session) and removes it with `client.remove` and `WINDOW_SIZE.client_gone` when the socket ends. The telnet pipeline is not touched.
 
 - **Output.** `can_send_to_client` decides as for telnet (gags, view-only filtering of internal lines, `clients`, `exclude_clients`, the login check). `client.send` calls `SocketClient.send_to`, which skips lines that are not IO and puts the rest on a queue of `OUTPUT_QUEUE_LIMIT` (5000) lines; a full queue closes the socket with 1008. `SocketClient.write` makes each line's text with `mxp.render_for_client(line, False)`, strips the line ending, turns the ANSI into spans with `ansicode.to.spans` and sends `output` (`spans`, `prompt`, `record` = the line's uuid) with `SocketConnection.send_wait`, which waits while the socket's send queue is half full.
+- **Replay (#931).** The web plugin keeps the newest `replaylines` rendered MUD lines (`OutputBuffer`), fed from `ev_to_client_data_read`, which `SendDataDirectlyToClient._exec_` raises after the per-client sends, so the buffer holds what the clients saw after gags and substitutions. Only `line.frommud and line.is_io` lines are kept: internal lines are often sent to one client, and replaying them would show one client's command output to the others. `SocketClients.opened` snapshots the buffer once the client is logged in (synchronous, so no line is missed) and `SocketClient.write` sends it first as `replay` messages of at most 64 KiB, then the queue, skipping a queued line the snapshot has (no duplicate). Replay is display only: no line, record or event is created.
 - **Input.** An `input` message's `text` is split into lines, each sent as a `NetworkDataLine(..., originated=Originated.CLIENT)` through `ProcessDataToMud`, with `mask_log` while the MUD has echo off. A view-only socket gets `error` `view_only` and nothing reaches the MUD.
 - **Window size.** `cols` sets `cols`, `rows` and `naws_reported` and calls `WINDOW_SIZE.client_resized`; a full socket also takes part in `client_ready` and `client_input`, as a telnet client does.
 

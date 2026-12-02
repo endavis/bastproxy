@@ -35,7 +35,7 @@ Open-source web MUD clients (MUDPortal, oiMUD, Mudslinger and others) all parse 
   - The owner check, the reserved names and the removal on `ev_plugin_unloaded` are shared with routes.
 - **Colour as spans.** `colorcode.to.spans(text)` builds on `colorcode.to.tokens` (ADR-0008) and returns `[{"text", "fg", "bg", "bold"}]`, with `fg` and `bg` a 256-colour index or null and a `"\n"` span between lines. `ansicode.to.spans(text)` does the same for ANSI text, such as MUD output. `colorcode.to.html` becomes spans to escaped HTML. Pages and the client then cannot disagree about colour, and escaping stays in one place. The browser never parses ANSI or `@` codes.
 - **The socket protocol is JSON text frames with a version.** Every message is `{"v": 1, "type": ...}`.
-  - Server to client: `hello` (protocol version, proxy version, a connection id and the provider topics; the session id stays HttpOnly and is never sent), `output` (one line as spans, with `prompt` and one `record` string, the line's id), `snapshot` and `update` (topic, data), `result` (call id, status, reply), `error`.
+  - Server to client: `hello` (protocol version, proxy version, a connection id and the provider topics; the session id stays HttpOnly and is never sent), `output` (one line as spans, with `prompt` and one `record` string, the line's id), `replay` (recent MUD output, a list of `output` messages sent once after connecting), `snapshot` and `update` (topic, data), `result` (call id, status, reply), `error`.
   - Client to server: `input` (text for the to-MUD pipeline, one line per text line), `cols` (the window width and height, like telnet NAWS), `subscribe` and `unsubscribe` (topic), `call` (id, command, arguments).
   - An unknown `type` gets an `error`, never a disconnect. A message with another `v` gets an `error` with code `version`. A client that needs a newer `v` closes with a message.
 - **Socket limits and close codes.** A message is at most 64 KiB (close 1009), the send queue holds 256 messages (close 1008), binary frames are refused (close 1003), and a text frame that is not UTF-8 closes with 1007. The output queue of a socket holds 5000 lines and one more closes it with 1008 (reason `output queue full`). The proxy pings every 20 seconds and closes with 1011 after 40 seconds of silence. A logout, or a session that is no longer valid, closes with 4001. A shutdown or unload closes with 1001. Sockets count against the connection cap.
@@ -55,6 +55,7 @@ Accepted in issue #869, after all its parts merged. The text above was corrected
 - Issue #876: a table provider may carry a `title`, return a mapping of `rows`, `lines` and `unavailable`, and mark text columns `colour`. An unavailable table sends `data` null and an `unavailable` string in `snapshot` and `update`; the field is optional, so protocol `v` stays 1.
 - Issue #907: a provider may pass `hints` from a fixed vocabulary (`title`, `fields`, `countdown`, `open_on_change`, `empty`). They reach socket clients in an optional `hello.topic_hints` (topic to hints, left out when empty), so `v` stays 1.
 - Issue #870: spans are exactly `{text, fg, bg, bold}`, `output` carries one `record`, and the output queue closes with 1008. These were corrected with the schema.
+- Issue #931: a socket first gets the recent MUD output in `replay` messages (server to client, `{v, type, lines}`, each line an `output` message, at most 64 KiB per message), then its live output. The buffer holds the newest `replaylines` (default 5000) lines of MUD output only (`line.frommud and line.is_io`), fed from `ev_to_client_data_read` while the server is enabled. It is narrower than the issue's wording ("the `output` messages it sends"): internal lines such as command replies are often sent to one client and hidden from view-only clients, so replaying them to everyone would leak one client's command output. The new message type is optional for a client to handle, so `v` stays 1.
 - Issue #917: a provider may be of kind `view`: a versioned tree of typed nodes (text, table, tabs) that core checks at send time and never sends when invalid. Topics, snapshots and updates are unchanged, so `v` stays 1 (ADR-0028).
 
 ## Rationale
@@ -77,6 +78,7 @@ One listener keeps one port, one TLS setup and one login, and the upgrade check 
 - ADR-0022 is amended: the listener also accepts WebSocket upgrades, `/webclient/` has its own CSP, and providers sit alongside routes.
 - Snapshots run on the loop. A slow snapshot works on a copy with `asyncio.to_thread`, as route handlers do.
 - Output to a web client is held back by its socket. The per-client output queue holds 5000 lines; one more closes the socket with 1008. Output uses at most half of the 256-message send queue, so replies to the client still fit.
+- The proxy keeps up to `replaylines` (at most 20000) rendered output lines in memory for replay, which can be several MiB of spans. A restart empties the buffer; a plugin reload keeps it.
 - Updates are debounced per topic with a trailing timer of 100 ms, so a burst of changes sends one update.
 - The protocol `v` is a contract with another repository. A change that breaks it bumps `v` and is recorded here. The machine-readable form of the contract is the JSON Schema `socket-v1.schema.json`, and tests tie it to the code.
 
@@ -96,6 +98,7 @@ One listener keeps one port, one TLS setup and one login, and the upgrade check 
 - Issue #846: the client bundle served from `clientdir`
 - Issue #870: a JSON Schema of the socket messages, checked by tests
 - Issue #917: a provider of kind `view` sends a structured view (ADR-0028)
+- Issue #931: recent MUD output is replayed to a socket when it connects
 - Issue #869: the ADR accepted and matched to the merged code
 - The core issues filed with this ADR, listed in its PR
 

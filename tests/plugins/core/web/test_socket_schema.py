@@ -33,7 +33,7 @@ from .schema_check import errors, is_valid, load_schema
 SCHEMA = load_schema()
 DEFS: dict[str, Any] = SCHEMA["$defs"]
 LIBS = Path(_ws.__file__).parent
-SERVER_TYPES = {"hello", "output", "snapshot", "update", "result", "error"}
+SERVER_TYPES = {"hello", "output", "replay", "snapshot", "update", "result", "error"}
 CLIENT_TYPES = {"input", "cols", "subscribe", "unsubscribe", "call"}
 OWNER = "plugins.test.caller"
 TOPIC = "test.caller.mobs"
@@ -752,3 +752,30 @@ async def test_a_live_hello_with_topic_hints_is_valid(live: Live) -> None:
         hello = await receive(conn)
     assert hello["topic_hints"] == {"test.caller.hinted": {"empty": "none"}}
     assert_valid(hello)
+
+
+# ---- replay messages (#931)
+
+REPLAY_LINE = {"v": 1, "type": "output", "spans": [], "prompt": False, "record": "r"}
+
+
+def test_replay_messages_are_valid() -> None:
+    from bastproxy.plugins.core.web.libs._proxyclient import replay_messages
+
+    for message in replay_messages([REPLAY_LINE, REPLAY_LINE]):
+        assert_valid(wire(message))
+    assert_valid({"v": 1, "type": "replay", "lines": []})
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"v": 1, "type": "replay"},
+        {"v": 1, "type": "replay", "lines": "x"},
+        {"v": 1, "type": "replay", "lines": [{"v": 1, "type": "output"}]},
+        {"v": 1, "type": "replay", "lines": [], "extra": 1},
+        {"v": 2, "type": "replay", "lines": []},
+    ],
+)
+def test_malformed_replay_messages_fail_the_schema(message: dict[str, Any]) -> None:
+    assert not valid(message)

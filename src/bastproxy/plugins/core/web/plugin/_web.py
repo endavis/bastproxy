@@ -27,7 +27,7 @@ from bastproxy.plugins.core.commands import AddCommand, AddParser, CommandResult
 from bastproxy.plugins.core.events import RegisterToEvent
 from bastproxy.plugins.core.web.libs._auth import FormTokens, LoginLimiter
 from bastproxy.plugins.core.web.libs._call import Calls
-from bastproxy.plugins.core.web.libs._proxyclient import SocketClients
+from bastproxy.plugins.core.web.libs._proxyclient import OutputBuffer, SocketClients
 from bastproxy.plugins.core.web.libs._render import render_page
 from bastproxy.plugins.core.web.libs._server import WebApp, WebServer
 from bastproxy.plugins.core.web.libs._store import (
@@ -78,7 +78,9 @@ class WebPlugin(BasePlugin):
         self.subscriptions = Subscriptions(
             self.server.sockets, lambda: self.routes, self.provider_listeners
         )
-        self.socket_clients = SocketClients(self.server.sockets)
+        self.output_buffer = OutputBuffer()
+        # a lazy lookup: self.output_buffer is replaced when the plugin reloads
+        self.socket_clients = SocketClients(self.server.sockets, lambda: self.output_buffer)
         self.command_calls = Calls(
             self.server.sockets,
             lambda command, arguments: self._run_call(command, arguments),
@@ -95,6 +97,7 @@ class WebPlugin(BasePlugin):
             "logins",
             "login_limiter",
             "login_forms",
+            "output_buffer",
         ]
 
     @RegisterPluginHook("after_load")
@@ -163,6 +166,37 @@ class WebPlugin(BasePlugin):
             "the directory of the built web client, served at /webclient/; "
             "relative to BASTPROXY_HOME, empty is off",
         )
+        add(
+            self.plugin_id,
+            "replaylines",
+            5000,
+            int,
+            "how many recent MUD output lines a web client gets when it connects, 0 is off",
+            validator=int_range(0, 20000, label="lines"),
+        )
+
+    def _apply_replay_lines(self) -> None:
+        """Resize the replay buffer from the setting."""
+        self.output_buffer.resize(int(str(self._setting("replaylines"))))
+
+    @RegisterPluginHook("after_load", priority=76)
+    def _phook_replay_size(self) -> None:
+        """Size the replay buffer once the settings are initialised."""
+        self._apply_replay_lines()
+
+    @RegisterToEvent(event_name="ev_{plugin_id}_var_replaylines_modified")
+    def _eventcb_replaylines_modified(self) -> None:
+        """The replay size changed."""
+        self._apply_replay_lines()
+
+    @RegisterToEvent(event_name="ev_to_client_data_read")
+    def _eventcb_buffer_output(self) -> None:
+        """Keep a line of MUD output that was sent to the clients, to replay to a new client."""
+        if not self._setting("enabled"):
+            return
+        if not (event_record := self.api("plugins.core.events:event.current.record.get")()):
+            return
+        self.output_buffer.add_line(self.api, event_record["line"])
 
     def _sessions_file(self) -> Path:
         """The file that holds the persisted sessions."""

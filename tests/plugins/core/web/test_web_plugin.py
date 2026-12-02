@@ -169,6 +169,7 @@ def test_settings_and_defaults(stub: Any) -> None:
         "sessionhours": 12,
         "persistsessions": True,
         "clientdir": "",
+        "replaylines": 5000,
     }
 
 

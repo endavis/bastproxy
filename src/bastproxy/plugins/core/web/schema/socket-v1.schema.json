@@ -161,6 +161,9 @@
           "$ref": "#/$defs/output"
         },
         {
+          "$ref": "#/$defs/replay"
+        },
+        {
           "$ref": "#/$defs/snapshot"
         },
         {
@@ -316,6 +319,30 @@
         },
         "record": {
           "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "replay": {
+      "description": "Recent MUD output sent once when the socket connects, oldest first, before the live output messages. Long histories arrive in several replay messages of at most 64 KiB each. Each line has the shape of an output message.",
+      "type": "object",
+      "required": [
+        "v",
+        "type",
+        "lines"
+      ],
+      "properties": {
+        "v": {
+          "$ref": "#/$defs/version"
+        },
+        "type": {
+          "const": "replay"
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/output"
+          }
         }
       },
       "additionalProperties": false

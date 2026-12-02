@@ -106,6 +106,7 @@ async def test_init_keeps_routes_and_sessions_across_a_reload() -> None:
         "logins",
         "login_limiter",
         "login_forms",
+        "output_buffer",
     }
     for name in plugin.attributes_to_save_on_reload:
         assert hasattr(plugin, name)
