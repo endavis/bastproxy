@@ -695,3 +695,165 @@ async def test_no_buffer_or_size_zero_sends_no_replay(env: Env) -> None:
     await _settle()
     assert sock.waited == []
     sockets.close()
+
+
+# ---- resume (#940)
+
+
+def _buffer_of(*names: str) -> OutputBuffer:
+    buffer = OutputBuffer(10)
+    for name in names:
+        buffer.add(_payload(name))
+    return buffer
+
+
+def test_after_returns_the_lines_following_a_record() -> None:
+    buffer = _buffer_of("a", "b", "c")
+    assert _texts(buffer.after("a") or []) == ["b", "c"]
+    assert _texts(buffer.after("b") or []) == ["c"]
+    assert buffer.after("c") == []
+    assert buffer.after("zz") is None
+    assert OutputBuffer(5).after("a") is None
+    buffer.resize(2)
+    assert buffer.after("a") is None
+
+
+def _resume_open(
+    buffer: OutputBuffer | None, resume: object
+) -> tuple[SocketClients, FakeSocket, SocketClient]:
+    sockets = SocketClients(SocketHub(), (lambda: buffer) if buffer is not None else None)
+    sock = FakeSocket()
+    sock.resume = resume  # type: ignore[attr-defined]
+    sockets.opened(sock)  # type: ignore[arg-type]
+    client = sockets.client_for(sock)  # type: ignore[arg-type]
+    assert client is not None
+    return sockets, sock, client
+
+
+def _buffer_with_ids() -> OutputBuffer:
+    buffer = OutputBuffer(10)
+    for char in "123":
+        payload = _payload(f"line {char}")
+        payload["record"] = char * 32
+        buffer.add(payload)
+    return buffer
+
+
+async def test_resume_with_a_known_id_replays_only_the_missed_lines(env: Env) -> None:
+    sockets, sock, client = _resume_open(_buffer_with_ids(), "1" * 32)
+    await _settle()
+    assert [m["type"] for m in sock.waited] == ["replay"]
+    assert _texts(sock.waited[0]["lines"]) == ["line 2", "line 3"]
+    assert sock.waited[0]["resumed"] is True
+    assert client.resuming is True
+    sockets.close()
+
+
+async def test_resume_with_the_newest_id_sends_an_empty_replay(env: Env) -> None:
+    sockets, sock, _client = _resume_open(_buffer_with_ids(), "3" * 32)
+    await _settle()
+    assert [m["type"] for m in sock.waited] == ["replay"]
+    assert sock.waited[0]["lines"] == []
+    assert sock.waited[0]["resumed"] is True
+    sockets.close()
+
+
+async def test_resume_with_an_unknown_id_replays_everything_flagged(env: Env) -> None:
+    sockets, sock, client = _resume_open(_buffer_with_ids(), "a" * 32)
+    await _settle()
+    assert _texts(sock.waited[0]["lines"]) == ["line 1", "line 2", "line 3"]
+    assert sock.waited[0]["resumed"] is False
+    assert client.resuming is True
+    sockets.close()
+
+
+async def test_resumed_flag_is_only_on_the_first_split_replay(env: Env, monkeypatch: Any) -> None:
+    from bastproxy.plugins.core.web.libs import _proxyclient
+
+    original = _proxyclient.replay_messages
+    monkeypatch.setattr(
+        _proxyclient, "replay_messages", lambda payloads: original(payloads, budget=400)
+    )
+    sockets, sock, _client = _resume_open(_buffer_with_ids(), "a" * 32)
+    await _settle()
+    assert len(sock.waited) > 1
+    assert sock.waited[0]["resumed"] is False
+    assert all("resumed" not in m for m in sock.waited[1:])
+    sockets.close()
+
+
+@pytest.mark.parametrize("value", ["xyz", "", "A" * 32, "1" * 33])
+async def test_malformed_resume_is_a_fresh_login_with_a_flagged_replay(
+    env: Env, value: str
+) -> None:
+    sockets, sock, client = _resume_open(_buffer_with_ids(), value)
+    await _settle()
+    assert len(sock.waited[0]["lines"]) == 3
+    assert sock.waited[0]["resumed"] is False
+    assert client.resuming is False
+    sockets.close()
+
+
+@pytest.mark.parametrize("buffer", [None, OutputBuffer(0)])
+async def test_resume_without_a_buffer_sends_one_empty_replay(
+    env: Env, buffer: OutputBuffer | None
+) -> None:
+    sockets, sock, _client = _resume_open(buffer, "1" * 32)
+    await _settle()
+    assert len(sock.waited) == 1
+    assert sock.waited[0]["lines"] == []
+    assert sock.waited[0]["resumed"] is False
+    sockets.close()
+
+
+async def test_resume_does_not_repeat_a_line_queued_during_registration(env: Env) -> None:
+    buffer = OutputBuffer(10)
+    _wire_buffer(env, buffer)
+    first = _line("first")
+    ProcessDataToClient(NetworkData([first]))()
+    original = ClientPlugin._api_client_logged_in_set
+
+    def send_during_registration(stub: Any, uuid: str) -> Any:
+        ProcessDataToClient(NetworkData([_line("during")]))()
+        return original(stub, uuid)
+
+    API("test940").add(
+        "plugins.core.clients",
+        "client.logged.in.set",
+        lambda uuid: send_during_registration(env.stub, uuid),
+        force=True,
+        description="x",
+    )
+    sockets, sock, _client = _resume_open(buffer, first.uuid)
+    ProcessDataToClient(NetworkData([_line("after")]))()
+    await _settle()
+    replayed = [text for m in sock.waited if m["type"] == "replay" for text in _texts(m["lines"])]
+    live = _texts([m for m in sock.waited if m["type"] == "output"])
+    assert replayed + live == ["during", "after"]
+    sockets.close()
+
+
+async def test_no_resume_adds_no_field_and_no_empty_replay(env: Env) -> None:
+    sockets, sock, client = _open_with(OutputBuffer(10))
+    await _settle()
+    assert sock.waited == []
+    assert client.resuming is False
+    assert client.resumed is None
+    sockets.close()
+    sockets, sock, _client = _open_with(_buffer_of("a"))
+    await _settle()
+    assert "resumed" not in sock.waited[0]
+    sockets.close()
+
+
+async def test_resume_is_logged_without_the_raw_value(
+    env: Env, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("INFO")
+    sockets, _sock, _client = _resume_open(_buffer_with_ids(), "1" * 32)
+    sockets.close()
+    sockets, _sock, _client = _resume_open(_buffer_with_ids(), "evil\nvalue")
+    sockets.close()
+    assert "1" * 32 in caplog.text
+    assert "malformed" in caplog.text
+    assert "evil" not in caplog.text

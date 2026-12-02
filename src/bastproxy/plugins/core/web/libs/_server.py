@@ -571,6 +571,7 @@ class WebServer:
             app.sessions.is_valid,
             app.hello,
             view_only=view_only,
+            resume=request.query.get("resume"),
         )
         self._socket_writers.add(writer)
         self.sockets.add(connection)

@@ -305,3 +305,39 @@ def test_setup_block_goes_only_to_the_client_that_logged_in(sent: _Sent) -> None
 
     assert len(sent.calls) == 1
     assert sent.calls[0][1] == ["a"]
+
+
+def _resuming(stub: MagicMock, uuid: str) -> None:
+    original = stub.api
+
+    def api(name: str) -> Any:
+        if name == "plugins.core.clients:client.get":
+            return lambda _uuid: SimpleNamespace(
+                conn_type="websocket", addr="::1", port=5000, resuming=_uuid == uuid
+            )
+        return original(name)
+
+    api.shutdown = False  # type: ignore[attr-defined]
+    stub.api = api
+
+
+def test_resuming_client_gets_no_setup_block(sent: _Sent) -> None:
+    stub = _make(clients={"a": "full", "b": "full"}, record={"client_uuid": "a"})
+    stub.mud_connection = None
+    _resuming(stub, "a")
+
+    ProxyPlugin._eventcb_client_logged_in(stub)
+
+    assert sent.calls == []
+
+
+def test_resuming_client_is_not_announced_but_its_disconnect_is(sent: _Sent) -> None:
+    stub = _make(clients={"a": "full", "b": "full"}, record={"client_uuid": "a"})
+    _resuming(stub, "a")
+
+    ProxyPlugin._eventcb_notice_client_logged_in(stub)
+
+    assert sent.calls == []
+    assert stub.client_labels == {"a": "web [::1]:5000"}
+    ProxyPlugin._eventcb_notice_client_disconnected(stub)
+    assert sent.calls == [(["Client web [::1]:5000 disconnected"], ["b"])]
