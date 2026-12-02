@@ -203,6 +203,24 @@ async def test_registration_logged_in_full(env: Env) -> None:
     sockets.close()
 
 
+async def test_registration_sets_the_socket_client_id(env: Env) -> None:
+    _sockets, sock, client = _open(env)
+    assert sock.client_id == client.uuid  # type: ignore[attr-defined]
+
+
+async def test_failed_registration_still_sets_the_client_id(env: Env) -> None:
+    def boom(_client: Any) -> None:
+        raise RuntimeError("no clients plugin")
+
+    API("test939").add("plugins.core.clients", "client.add", boom, force=True, description="x")
+    sockets = SocketClients(SocketHub())
+    sock = FakeSocket()
+    sockets.opened(sock)  # type: ignore[arg-type]
+    assert isinstance(sock.client_id, str)  # type: ignore[attr-defined]
+    assert sock.closed == [(1011, "could not register")]
+    sockets.close()
+
+
 async def test_registration_view_only_and_no_peer(env: Env) -> None:
     hub = SocketHub()
     sockets = SocketClients(hub)

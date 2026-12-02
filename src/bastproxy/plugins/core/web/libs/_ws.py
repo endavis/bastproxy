@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import inspect
 import json
+import logging
 import secrets
 import time
 import urllib.parse
@@ -23,6 +24,7 @@ from websockets.protocol import State
 from websockets.server import ServerProtocol
 
 from bastproxy.libs.logger import get_logger
+from bastproxy.libs.net.address import format_address
 
 from . import _http
 from ._http import Request
@@ -47,6 +49,7 @@ CLOSE_INVALID_DATA = 1007
 CLOSE_POLICY = 1008
 CLOSE_INTERNAL = 1011
 CLOSE_SESSION_ENDED = 4001
+_ROUTINE_PROXY_CODES = frozenset({CLOSE_GOING_AWAY, CLOSE_SESSION_ENDED})
 
 DEFAULT_PORTS = {"http": 80, "https": 443}
 
@@ -174,6 +177,9 @@ class SocketConnection:
         self.subscriptions: set[str] = set()
         self.view_only = view_only
         self._drained = asyncio.Event()
+        self.client_id: str | None = None
+        self._opened_at = time.monotonic()
+        self._close_idle: float | None = None
 
     @property
     def is_open(self) -> bool:
@@ -233,9 +239,53 @@ class SocketConnection:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             self._drained.set()
+            self._log_close()
             self.hub.closed(self)
             if self._abort is not None:
                 self._abort.cancel()
+
+    def _log_close(self) -> None:
+        """Log one line saying who closed the socket, with what code and after how long."""
+        logger = get_logger(LOGGER_NAME)
+        name = f"Client {self.client_id or self.id} (web)"
+        peer = self.writer.get_extra_info("peername")
+        where = f"from {format_address(peer[0], peer[1])}" if peer else "from -"
+        opened = time.monotonic() - self._opened_at
+        sent = self.protocol.close_sent
+        rcvd = self.protocol.close_rcvd
+        if sent is not None and (rcvd is None or not self.protocol.close_rcvd_then_sent):
+            extra = ""
+            if self._close_idle is not None:
+                extra += f", no frame received for {self._close_idle:.1f} s"
+            if rcvd is None:
+                extra += ", no close reply"
+            level = logging.INFO if sent.code in _ROUTINE_PROXY_CODES else logging.WARNING
+            logger.log(
+                level,
+                "%s socket closed by the proxy %s: code %d %r, open %.1f s%s",
+                name,
+                where,
+                sent.code,
+                sent.reason,
+                opened,
+                extra,
+            )
+        elif rcvd is not None:
+            logger.info(
+                "%s socket closed by the browser %s: code %d %r, open %.1f s",
+                name,
+                where,
+                rcvd.code,
+                rcvd.reason,
+                opened,
+            )
+        else:
+            logger.info(
+                "%s socket dropped without a close frame (1006) %s, open %.1f s",
+                name,
+                where,
+                opened,
+            )
 
     async def _read(self) -> None:
         while True:
@@ -305,6 +355,7 @@ class SocketConnection:
             if not self._session_valid(self._session_id):
                 self.close(CLOSE_SESSION_ENDED, "session ended")
             elif time.monotonic() - self._last_received > PING_INTERVAL + PING_TIMEOUT:
+                self._close_idle = time.monotonic() - self._last_received
                 self.close(CLOSE_INTERNAL, "keepalive timeout")
             else:
                 self.protocol.send_ping(b"")

@@ -311,6 +311,7 @@ class SocketClients:
         peer = conn.writer.get_extra_info("peername")
         addr, port = (str(peer[0]), str(peer[1])) if peer else ("-", "-")
         client = SocketClient(conn, addr, port)
+        conn.client_id = client.uuid
         self._clients[conn] = client
         try:
             client.api("plugins.core.clients:client.add")(client)
