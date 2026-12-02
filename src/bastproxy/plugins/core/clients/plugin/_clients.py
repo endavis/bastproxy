@@ -13,6 +13,7 @@ from functools import partial
 
 from bastproxy.libs.api import API, AddAPI
 from bastproxy.libs.logger import get_logger
+from bastproxy.libs.net.address import client_type_label, format_address
 from bastproxy.libs.net.client import ClientConnection
 from bastproxy.libs.records import NetworkDataLine
 
@@ -279,10 +280,10 @@ class ClientPlugin(BasePlugin):
             client_connection = self.clients[client_uuid]
             client_connection.state["logged in"] = True
             get_logger(self.plugin_id).warning(
-                "Client %s logged in from %s:%s",
+                "Client %s (%s) logged in from %s",
                 client_connection.uuid,
-                client_connection.addr,
-                client_connection.port,
+                client_type_label(getattr(client_connection, "conn_type", None)),
+                format_address(client_connection.addr, client_connection.port),
             )
 
             self.api("plugins.core.events:event.raise")(
@@ -302,10 +303,10 @@ class ClientPlugin(BasePlugin):
             client_connection.view_only = True
 
             get_logger(self.plugin_id).warning(
-                "View Client %s logged in from %s:%s",
+                "View Client %s (%s) logged in from %s",
                 client_connection.uuid,
-                client_connection.addr,
-                client_connection.port,
+                client_type_label(getattr(client_connection, "conn_type", None)),
+                format_address(client_connection.addr, client_connection.port),
             )
 
             self.api("plugins.core.events:event.raise")(
@@ -334,10 +335,10 @@ class ClientPlugin(BasePlugin):
                 event_args={"client_uuid": client_connection.uuid},
             )
             get_logger(self.plugin_id).warning(
-                "Client %s disconnected %s:%s",
+                "Client %s (%s) disconnected %s",
                 client_connection.uuid,
-                client_connection.addr,
-                client_connection.port,
+                client_type_label(getattr(client_connection, "conn_type", None)),
+                format_address(client_connection.addr, client_connection.port),
             )
 
     @AddAPI("client.list", description="list all clients")
@@ -364,7 +365,7 @@ class ClientPlugin(BasePlugin):
                 tmsg.append("")
             tmsg.extend(
                 (
-                    *header(f"Client {client.addr}:{client.port}"),
+                    *header(f"Client {format_address(client.addr, client.port)}"),
                     template % ("State", "View only" if client.view_only else "Active"),
                     template % ("Type", getattr(client, "conn_type", "-")),
                     template % ("Term Type", client.term_type),
