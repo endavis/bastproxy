@@ -148,3 +148,40 @@ def test_schema_constants_equal_the_code() -> None:
     assert defs["column"]["properties"]["width"]["maximum"] == webview.MAX_COLUMN_WIDTH
     assert defs["column"]["properties"]["id"]["pattern"] == f"^{webview.COLUMN_ID_RE.pattern}$"
     assert defs["tab"]["properties"]["id"]["pattern"] == f"^{webview.TAB_ID_RE.pattern}$"
+
+
+def test_the_countdown_example_ships_and_has_countdown_spans() -> None:
+    found = examples()
+    assert "countdown.json" in found
+    text = json.dumps(found["countdown.json"])
+    assert '"countdown"' in text
+    assert '"format"' in text
+
+
+@pytest.mark.parametrize(
+    ("label", "extra", "_reason"),
+    [b for b in test_webview.COUNTDOWN_BAD if b[0] != "nan"],
+    ids=[b[0] for b in test_webview.COUNTDOWN_BAD if b[0] != "nan"],
+)
+def test_an_invalid_countdown_fails_the_schema_and_the_validator(
+    label: str, extra: dict[str, Any], _reason: str
+) -> None:
+    data = test_webview.count_view(**extra)
+    assert not CHECKER.is_valid(json.loads(json.dumps(data)))
+    with pytest.raises(ViewError):
+        validate_view(data)
+
+
+def test_nan_is_refused_by_the_validator_only() -> None:
+    data = test_webview.count_view(countdown=float("nan"))
+    assert CHECKER.is_valid(data)
+    with pytest.raises(ViewError):
+        validate_view(data)
+
+
+def test_the_countdown_constants_equal_the_code() -> None:
+    props = SCHEMA["$defs"]["vspan"]["properties"]
+    assert props["format"]["enum"] == list(webview.COUNTDOWN_FORMATS)
+    assert props["countdown"]["maximum"] == webview.MAX_COUNTDOWN_END
+    assert props["countdown"]["minimum"] == 0
+    assert SCHEMA["$defs"]["vspan"]["dependentRequired"] == {"format": ["countdown"]}

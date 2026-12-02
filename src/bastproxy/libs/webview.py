@@ -31,12 +31,14 @@ MAX_VIEW_NODES = 20_000
 MAX_VIEW_BYTES = 262_144
 MAX_LINK_COMMAND = 256
 MAX_COLUMN_WIDTH = 1000
+COUNTDOWN_FORMATS = ("auto", "mm:ss", "h:mm:ss")
+MAX_COUNTDOWN_END = 253402300799  # 9999-12-31T23:59:59Z
 
 COLUMN_ID_RE = re.compile(r"[a-z0-9_]+")
 TAB_ID_RE = re.compile(r"[a-z0-9_-]+")
 
 _SPAN_REQUIRED = ("text", "fg", "bg", "bold")
-_SPAN_OPTIONAL = ("italic", "underline", "link")
+_SPAN_OPTIONAL = ("italic", "underline", "link", "countdown", "format")
 
 SpansConverter = Callable[[str], list[dict[str, Any]]]
 
@@ -126,6 +128,17 @@ class _Walk:
         ):
             raise _fail(_join(path, "args"), "must be text or a list of text")
 
+    @staticmethod
+    def end_time(value: object, path: str) -> None:
+        """Check a countdown end: epoch seconds, an int or a float from 0 to the maximum."""
+        # a range check refuses negatives, NaN and infinities, and avoids an OverflowError
+        if (
+            not isinstance(value, (int, float))
+            or isinstance(value, bool)
+            or not 0 <= value <= MAX_COUNTDOWN_END
+        ):
+            raise _fail(path, f"must be epoch seconds from 0 to {MAX_COUNTDOWN_END}")
+
     def spans(self, value: object, path: str) -> None:
         for index, item in enumerate(self.items(value, path)):
             here = f"{path}[{index}]"
@@ -138,6 +151,13 @@ class _Walk:
                     self.flag(span[key], _join(here, key))
             if "link" in span:
                 self.link(span["link"], _join(here, "link"))
+            if "countdown" in span:
+                self.end_time(span["countdown"], _join(here, "countdown"))
+            if "format" in span:
+                if "countdown" not in span:
+                    raise _fail(_join(here, "format"), "needs countdown")
+                if span["format"] not in COUNTDOWN_FORMATS:
+                    raise _fail(_join(here, "format"), f"must be one of {COUNTDOWN_FORMATS}")
 
     def lines(self, value: object, path: str) -> None:
         for index, item in enumerate(self.items(value, path)):
@@ -299,6 +319,30 @@ class ViewBuilder:
                 span["link"] = self.link(link["command"], link.get("args"))
             found.append(span)
         return found
+
+    def countdown(
+        self,
+        end: float,
+        text: str = "",
+        *,
+        format: str | None = None,  # reason: the format's key
+        bold: bool | None = None,
+        italic: bool = False,
+        underline: bool = False,
+        link: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """One span that shows the time left until ``end`` (epoch seconds); ``text`` shows after.
+
+        ``text`` is converted like any other and must give one span, which carries ``countdown``
+        and ``format``.
+        """
+        found = self.spans(text, bold=bold, italic=italic, underline=underline, link=link)
+        if len(found) != 1:
+            raise ViewError(f"countdown text must give one span, got {len(found)}")
+        found[0]["countdown"] = end
+        if format is not None:
+            found[0]["format"] = format
+        return found[0]
 
     def _cell(self, cell: str | Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
         if isinstance(cell, str):
