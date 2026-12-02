@@ -17,6 +17,7 @@ from bastproxy.libs import argp
 # 3rd Party
 # Project
 from bastproxy.libs.api import AddAPI
+from bastproxy.libs.context import get_output_client
 from bastproxy.libs.logger import get_logger, log_to
 from bastproxy.libs.persistentdict import PersistentDict, check_serializable
 from bastproxy.plugins._baseplugin import BasePlugin, RegisterPluginHook
@@ -74,6 +75,9 @@ def _store_and_notify(plugin: Any, plugin_id: str, setting: str, value: Any) -> 
         )
 
     return True
+
+
+SETTING_CHANGED_BY_USER_EVENT = "ev_plugins.core.settings_setting_changed_by_user"
 
 
 class SettingsPlugin(BasePlugin):
@@ -605,12 +609,17 @@ class SettingsPlugin(BasePlugin):
             return False, [f"{setting_name} is a readonly setting"]
 
         val = value
+        old_value = self.api("plugins.core.settings:setting.get")(plugin_id, setting_name)
+        old_shown = self.format_setting_for_print(plugin_id, setting_name)
         try:
             if reset:
                 self.api("plugins.core.settings:setting.reset")(plugin_id, setting_name)
             else:
                 self.api("plugins.core.settings:setting.set")(plugin_id, setting_name, val)
             tsetting_name = self.format_setting_for_print(plugin_id, setting_name)
+            changed = (
+                self.api("plugins.core.settings:setting.get")(plugin_id, setting_name) != old_value
+            )
             verb = "reset to its default, now" if reset else "now set to"
             tmsg = [f"{plugin_id} : {setting_name} is {verb} {tsetting_name}"]
             if setting_info.aftersetmessage:
@@ -622,4 +631,33 @@ class SettingsPlugin(BasePlugin):
             msg = [f"Cannot convert {shown} to {stype_name(setting_info.stype)}"]
             return False, msg
         else:
+            if changed:
+                self._raise_changed_by_user(plugin_id, setting_name, old_shown, tsetting_name)
             return True, tmsg
+
+    def _raise_changed_by_user(
+        self, plugin_id: str, setting_name: str, old_shown: str, new_shown: str
+    ) -> None:
+        """Raise the event that tells other plugins a user changed a setting."""
+        self.api("plugins.core.events:event.add")(
+            SETTING_CHANGED_BY_USER_EVENT,
+            self.plugin_id,
+            description=["An event that is raised when a client changes a setting"],
+            arg_descriptions={
+                "plugin": "the plugin that owns the setting",
+                "setting": "the setting name",
+                "old": "the old value as shown to a client",
+                "new": "the new value as shown to a client",
+                "client_uuid": "the client that made the change, or None",
+            },
+        )
+        self.api("plugins.core.events:event.raise")(
+            SETTING_CHANGED_BY_USER_EVENT,
+            event_args={
+                "plugin": plugin_id,
+                "setting": setting_name,
+                "old": old_shown,
+                "new": new_shown,
+                "client_uuid": get_output_client(),
+            },
+        )

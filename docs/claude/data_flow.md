@@ -369,6 +369,10 @@ SendDataDirectlyToClient(NetworkData("Timer completed"))()
   sent to every logged-in client (internal lines are not sent to view-only clients)
 ```
 
+### Client notices (#934)
+
+The proxy plugin tells the other logged-in, non-view clients about a client's actions with `SendDataDirectlyToClient(..., clients=targets)`, never to the client that acted. Notices cover a full client logging in or disconnecting, a setting a client changed (`ev_plugins.core.settings_setting_changed_by_user`), and the `connect` and `disconnect` commands. View client logins, auto-connect, the MUD closing, SSC password changes and shutdown send nothing. With no targets nothing is sent, because an empty list means every client. The `clientnotices` setting (default `true`) turns them off.
+
 ## How Each Step Is Tracked
 
 ### The record tree

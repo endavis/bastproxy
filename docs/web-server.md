@@ -43,6 +43,8 @@ Change them with `#bp.core.web.set <name> <value>`. A change to `enabled`, `port
 | `clientdir` | empty | The directory of the built web client, served at `/webclient/` (see [Web client bundle](#web-client-bundle)). A relative path is relative to `BASTPROXY_HOME`. Empty turns it off. It is read on each request. |
 | `replaylines` | `5000` | How many recent MUD output lines a web client gets when its socket connects (0 to 20000; see [Client socket](#client-socket)). `0` turns replay off and empties the buffer; a change applies at once and keeps the newest lines. |
 
+Client notices (a web or telnet client logging in or out, changing a setting, or connecting or disconnecting the MUD) are shown to the other full clients and controlled by the `clientnotices` setting of `plugins.core.proxy`; see [Data Flow](claude/data_flow.md#client-notices-934).
+
 **Upgrade note:** `certfile`, `keyfile` and `clientdir` were once resolved under `BASTPROXY_HOME/data/` by mistake. If you put files or symlinks there as a workaround, change the settings to paths relative to `BASTPROXY_HOME` (or absolute).
 
 **Plain HTTP is allowed only when every address is a loopback address** (`127.0.0.1`, `::1`, `localhost`). If `bindaddress` has any other address and `certfile` or `keyfile` is empty, the server refuses to start and logs an error that names the setting. There is no override. Setting only one of `certfile` and `keyfile` also refuses to start.
