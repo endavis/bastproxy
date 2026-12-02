@@ -58,6 +58,7 @@ from bastproxy.libs.api import API
 from bastproxy.libs.asynch import TaskItem
 from bastproxy.libs.logger import echo_off_placeholder, get_logger, input_placeholder
 from bastproxy.libs.net import mxp, telnet
+from bastproxy.libs.net.address import format_address
 from bastproxy.libs.net.naws import WINDOW_SIZE
 from bastproxy.libs.net.negotiation import option_names
 from bastproxy.libs.net.protocols import PROTOCOLS
@@ -321,10 +322,9 @@ class ClientConnection:
         """
         if not self.connected:
             logger.debug(
-                "send_to - %s [%s:%s] is not connected. Cannot send",
+                "send_to - %s %s is not connected. Cannot send",
                 self.uuid,
-                self.addr,
-                self.port,
+                format_address(self.addr, self.port),
             )
             return
         loop = asyncio.get_event_loop()
@@ -431,10 +431,9 @@ class ClientConnection:
             )
             SendDataDirectlyToClient(networkdata, clients=[self.uuid])()
             logger.warning(
-                "client_read - %s [%s:%s] too many login attempts. Disconnecting.",
+                "client_read - %s %s too many login attempts. Disconnecting.",
                 self.uuid,
-                self.addr,
-                self.port,
+                format_address(self.addr, self.port),
             )
             self.api("plugins.core.clients:client.banned.add")(self.uuid)
 
@@ -622,10 +621,9 @@ async def register_client(connection: "ClientConnection") -> bool:
     """
     if connection.api("plugins.core.clients:client.is.banned")(connection.addr):
         logger.warning(
-            "client_read - %s [%s:%s] is banned. Closing connection.",
+            "client_read - %s %s is banned. Closing connection.",
             connection.uuid,
-            connection.addr,
-            connection.port,
+            format_address(connection.addr, connection.port),
         )
         connection.writer.write("You are banned from this proxy. Goodbye.\r\n")
         with contextlib.suppress(AttributeError):
