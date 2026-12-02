@@ -11,6 +11,7 @@ import asyncio
 import datetime
 import json
 import logging
+import re
 from collections import deque
 from collections.abc import Callable
 from typing import Any, cast
@@ -44,6 +45,7 @@ CANRELOAD = False
 OUTPUT_QUEUE_LIMIT = 5000
 MAX_DIMENSION = 65535
 CONN_TYPE = "websocket"
+RECORD_ID = re.compile(r"[0-9a-f]{32}")
 
 
 def output_payload(api: Any, line: NetworkDataLine) -> dict[str, Any]:
@@ -94,6 +96,20 @@ class OutputBuffer:
     def snapshot(self) -> list[dict[str, Any]]:
         """The kept payloads, oldest first."""
         return list(self._lines)
+
+    def contains(self, record: str) -> bool:
+        """Whether a kept payload has this record id."""
+        return any(payload.get("record") == record for payload in self._lines)
+
+    def after(self, record: str) -> list[dict[str, Any]] | None:
+        """The payloads after the one with this record id, oldest first; None when it is gone."""
+        kept: list[dict[str, Any]] = []
+        for payload in reversed(self._lines):
+            if payload.get("record") == record:
+                kept.reverse()
+                return kept
+            kept.append(payload)
+        return None
 
 
 def replay_messages(
@@ -149,6 +165,8 @@ class SocketClient:
         self.naws_reported = False
         self.cols = 80
         self.rows = DEFAULT_ROWS
+        self.resuming = False
+        self.resumed: bool | None = None
         self.lines_sent = 0
         self.lines_received = 0
         self.bytes_sent = 0
@@ -214,7 +232,12 @@ class SocketClient:
 
     async def write(self) -> None:
         """Send the replay, then queued lines, to the socket until it is closed."""
-        for message in replay_messages(self.replay):
+        messages = replay_messages(self.replay)
+        if self.resumed is not None:
+            if not messages:
+                messages = [envelope("replay", lines=[])]
+            messages[0]["resumed"] = self.resumed
+        for message in messages:
             if not await self.socket.send_wait(message):
                 return
         replayed = {str(payload["record"]) for payload in self.replay}
@@ -312,6 +335,13 @@ class SocketClients:
         addr, port = (str(peer[0]), str(peer[1])) if peer else ("-", "-")
         client = SocketClient(conn, addr, port)
         conn.client_id = client.uuid
+        resume = getattr(conn, "resume", None)
+        resume_id = resume if isinstance(resume, str) and RECORD_ID.fullmatch(resume) else None
+        buffer = self._buffer() if self._buffer is not None else None
+        # only an id found in the buffer is a resume; any other id is a fresh login. Decided
+        # before registration because logging the client in raises the login event. Everything
+        # here is synchronous, so no line can arrive between this check and the replay below.
+        client.resuming = bool(buffer is not None and resume_id and buffer.contains(resume_id))
         self._clients[conn] = client
         try:
             client.api("plugins.core.clients:client.add")(client)
@@ -330,9 +360,26 @@ class SocketClients:
         # opened and the sends of MUD output are synchronous: a line sent before the client
         # was logged in is in this snapshot only; one sent after is queued, and the writer
         # skips it when the snapshot has it too
-        buffer = self._buffer() if self._buffer is not None else None
-        if buffer is not None:
-            client.replay = buffer.snapshot()
+        if resume is None:
+            if buffer is not None:
+                client.replay = buffer.snapshot()
+        else:
+            lines = (
+                buffer.after(resume_id)
+                if buffer is not None and resume_id is not None and client.resuming
+                else None
+            )
+            client.resumed = lines is not None
+            if lines is not None:
+                client.replay = lines
+            elif buffer is not None:
+                client.replay = buffer.snapshot()
+            get_logger(LOGGER_NAME).info(
+                "socket client %s resumed after %s: %s",
+                client.uuid,
+                resume_id or "malformed",
+                "partial replay" if client.resumed else "full replay",
+            )
         client.task = asyncio.create_task(client.write(), name=f"ws-output-{client.uuid}")
 
     def closed(self, conn: SocketConnection) -> None:

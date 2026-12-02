@@ -544,6 +544,9 @@ class ProxyPlugin(BasePlugin):
         if not record:
             return
         client_uuid = record.get("client_uuid")
+        resuming = self.api("plugins.core.clients:client.get")(client_uuid)
+        if getattr(resuming, "resuming", False) is True:
+            return  # a client that resumed a dropped socket gets no setup block
         tmsg: list[str] = []
         divider = "@R------------------------------------------------@w"
         if self.mud_connection and self.mud_connection.connecting:
@@ -672,6 +675,8 @@ class ProxyPlugin(BasePlugin):
             f"{format_address(client.addr, client.port)}"
         )
         self.client_labels[client_uuid] = label
+        if getattr(client, "resuming", False) is True:
+            return  # a resumed socket is not a new login for the other clients
         self._notify_clients(f"Client {label} logged in", client_uuid)
 
     @RegisterToEvent(event_name="ev_plugins.core.clients_client_disconnected")

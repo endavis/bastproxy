@@ -34,14 +34,14 @@ class Env:
         return f"http://127.0.0.1:{self.port}"
 
     async def open(
-        self, *, sid: str | None = "", origin: str | None = "", **kwargs: Any
+        self, *, sid: str | None = "", origin: str | None = "", path: str = "/ws", **kwargs: Any
     ) -> ClientConnection:
         headers = {}
         cookie = self.sid if sid == "" else sid
         if cookie is not None:
             headers["Cookie"] = f"bpsession={cookie}"
         return await connect(
-            f"ws://127.0.0.1:{self.port}/ws",
+            f"ws://127.0.0.1:{self.port}{path}",
             origin=self.origin if origin == "" else origin,  # type: ignore[arg-type]
             additional_headers=headers,
             open_timeout=OPEN_TIMEOUT,
@@ -721,3 +721,13 @@ async def test_close_log_falls_back_to_the_connection_id(
         await conn.close()
     text = (await close_line(caplog)).getMessage()
     assert text.startswith(f"Client {hello['connection']} (web) socket")
+
+
+async def test_resume_query_reaches_the_connection(env: Env) -> None:
+    seen: list[str | None] = []
+    env.server.sockets.add_listener(lambda conn: seen.append(conn.resume), lambda conn: None)
+    async with await env.open(path=f"/ws?resume={'a' * 32}") as conn:
+        await recv_json(conn)
+    async with await env.open() as conn:
+        await recv_json(conn)
+    assert seen == ["a" * 32, None]

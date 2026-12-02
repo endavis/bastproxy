@@ -779,3 +779,38 @@ def test_replay_messages_are_valid() -> None:
 )
 def test_malformed_replay_messages_fail_the_schema(message: dict[str, Any]) -> None:
     assert not valid(message)
+
+
+# ---- resumed flag (#940)
+
+
+@pytest.mark.parametrize("resumed", [True, False])
+def test_replay_resumed_flag_is_valid(resumed: bool) -> None:
+    assert_valid({"v": 1, "type": "replay", "lines": [REPLAY_LINE], "resumed": resumed})
+    assert_valid({"v": 1, "type": "replay", "lines": [], "resumed": resumed})
+
+
+def test_replay_resumed_must_be_boolean() -> None:
+    assert not valid({"v": 1, "type": "replay", "lines": [], "resumed": "yes"})
+
+
+async def test_resumed_client_messages_are_valid() -> None:
+    from bastproxy.plugins.core.web.libs._proxyclient import SocketClient
+
+    class Sock:
+        view_only = False
+
+        def __init__(self) -> None:
+            self.waited: list[dict[str, Any]] = []
+
+        async def send_wait(self, message: dict[str, Any]) -> bool:
+            self.waited.append(message)
+            return False
+
+    sock = Sock()
+    client = SocketClient(sock, "1.2.3.4", "5")  # type: ignore[arg-type]
+    client.resumed = True
+    await client.write()
+    assert sock.waited
+    for message in sock.waited:
+        assert_valid(wire(message))

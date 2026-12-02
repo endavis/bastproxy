@@ -161,6 +161,7 @@ class SocketConnection:
         hello: Callable[[str], dict[str, Any]],
         *,
         view_only: bool = False,
+        resume: str | None = None,
     ) -> None:
         self.id = secrets.token_urlsafe(8)
         self.protocol = protocol
@@ -176,6 +177,7 @@ class SocketConnection:
         self._abort: asyncio.TimerHandle | None = None
         self.subscriptions: set[str] = set()
         self.view_only = view_only
+        self.resume = resume
         self._drained = asyncio.Event()
         self.client_id: str | None = None
         self._opened_at = time.monotonic()

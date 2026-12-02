@@ -324,7 +324,7 @@
       "additionalProperties": false
     },
     "replay": {
-      "description": "Recent MUD output sent once when the socket connects, oldest first, before the live output messages. Long histories arrive in several replay messages of at most 64 KiB each. Each line has the shape of an output message.",
+      "description": "Recent MUD output sent once when the socket connects, oldest first, before the live output messages. Long histories arrive in several replay messages of at most 64 KiB each. Each line has the shape of an output message. A client that reconnects can open the socket as /ws?resume=<record> (32 lowercase hex characters, the record of the last output line it received); the first replay message then carries resumed.",
       "type": "object",
       "required": [
         "v",
@@ -343,6 +343,10 @@
           "items": {
             "$ref": "#/$defs/output"
           }
+        },
+        "resumed": {
+          "description": "Only on the first replay message of a socket opened with ?resume=. true: the lines are the ones after the resume record (possibly none). false: the record is unknown or malformed and the lines are the whole buffer, so the client replaces its panel.",
+          "type": "boolean"
         }
       },
       "additionalProperties": false
