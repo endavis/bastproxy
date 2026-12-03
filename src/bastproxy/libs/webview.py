@@ -261,7 +261,7 @@ def validate_view(data: object) -> None:
 
     """
     walk = _Walk()
-    view = walk.obj(data, "", ("v", "type", "body"), ("title", "header", "footer"))
+    view = walk.obj(data, "", ("v", "type", "body"), ("title", "header", "footer", "center"))
     version = view["v"]
     if not isinstance(version, int) or isinstance(version, bool) or version != VIEW_VERSION:
         raise _fail("v", f"must be {VIEW_VERSION}")
@@ -269,6 +269,8 @@ def validate_view(data: object) -> None:
         raise _fail("type", "must be 'view'")
     if "title" in view:
         walk.text(view["title"], "title")
+    if "center" in view:
+        walk.flag(view["center"], "center")
     for key in ("header", "footer"):
         if key in view:
             walk.lines(view[key], key)
@@ -460,8 +462,11 @@ class ViewBuilder:
         title: str | None = None,
         header: Sequence[str | Mapping[str, Any]] | None = None,
         footer: Sequence[str | Mapping[str, Any]] | None = None,
+        center: bool = False,
     ) -> dict[str, Any]:
         """The root of a view; ``header`` and ``footer`` are lines (text, or ``line`` results).
+
+        ``center`` asks a client to centre the body as one block; it is sent only when set.
 
         Raises:
             ViewError: The result is not a valid view.
@@ -478,6 +483,8 @@ class ViewBuilder:
             result["header"] = [self._line_of(item) for item in header]
         if footer is not None:
             result["footer"] = [self._line_of(item) for item in footer]
+        if center:
+            result["center"] = center
         validate_view(result)
         return result
 
