@@ -65,7 +65,7 @@ Client notices (a web or telnet client logging in or out, changing a setting, or
 
 - **The link is the credential.** Each page has a random token (`secrets.token_urlsafe(32)`, 256 bits) in its URL, `/p/<token>`. Anyone who has the link can read that page until it expires; nobody can guess one. Page links never use the proxy password. The password is accepted at one place only, `POST /login`, over TLS or from a loopback peer (see [Password login](#password-login)).
 - **Pages are kept in memory only.** At most 50 pages are held, and a page lasts one hour. The oldest page goes first. A restart drops them all. A reload of the web plugin keeps them.
-- **Unknown or expired tokens return 404.** An unknown path returns 404 too. The index and the plugin routes return 401 without a session; see [Sessions and login](#sessions-and-login).
+- **Unknown or expired tokens return 404.** An unknown path returns 404 too. The data index and the plugin routes return 401 without a session, and `/` leads to the login form when password login can work; see [Sessions and login](#sessions-and-login).
 - **GET only.** Any other method returns 405. The one exception is `/login`, which also takes POST (`Allow: GET, POST`); every other method on it returns 405.
 - **Limits.** The request head is at most 8 KiB (larger gets 431), a client has 10 seconds to send it, at most 32 connections are open at once (more are closed at once), the TLS handshake has 10 seconds, and no request body is read except the login form: only `POST /login`, once the transport check passed, reads one (at most 2048 bytes, `Content-Length` required, `application/x-www-form-urlencoded` only, at most 10 fields). Every response closes the connection.
 - **Output is escaped.** The text of a page is MUD output, so it is HTML-escaped. Colour codes become `span` elements with inline colours, and raw terminal escape sequences are dropped.
@@ -101,7 +101,7 @@ Pages that plugins serve at a path of their own (routes, see the [web system](cl
 
 ### Password login
 
-`GET /login` shows a form; `POST /login` takes the proxy password and starts a session, the same `bpsession` cookie the links start. The proxy password starts a full session and the view password (`proxypwview`) a view-only one. `/login?next=/webclient/` goes back to that path after login. An unauthenticated request to `/webclient/` redirects (`303`) to `/login?next=/webclient/`.
+`GET /login` shows a form; `POST /login` takes the proxy password and starts a session, the same `bpsession` cookie the links start. The proxy password starts a full session and the view password (`proxypwview`) a view-only one. `/login?next=/webclient/` goes back to that path after login. An unauthenticated request to `/webclient/` redirects (`303`) to `/login?next=/webclient/`. So does `/` without a session (`/login?next=/`), but only when the form can work: the request comes over TLS or from a loopback peer and a real proxy password is set. Otherwise `/` returns 401 with a page naming both ways in, the login command and the proxy password command.
 
 - **Transport.** The form and the login are refused (`403`) unless the connection uses TLS or the peer address of the socket is a loopback address. The body of a refused POST is never read. `X-Forwarded-For` is never trusted, so behind a TLS front end that connects from a non-loopback address, terminate TLS in the proxy or use a link.
 - **Off while the password is the default.** While the proxy password is `defaultpass` or empty, login is refused with `403` and a message naming the `proxypw` command. A view password that is `defaultviewpass` or empty never matches.
@@ -120,7 +120,7 @@ The session cookie, `bpsession`, holds a random id (`secrets.token_urlsafe(32)`)
 | `Max-Age` | `sessionhours` times 3600. |
 | `Secure` | When the server uses TLS, or when `publicurl` starts with `https://`. The second case covers a reverse proxy that ends TLS (Setup B). |
 
-At most 20 sessions are held, in memory and in the file; the oldest goes first, also when the file is loaded. Without a valid session (none, expired or forged), `/` and every route return 401 with a page that tells you to run `#bp.core.web.login`, shown with your command prefix. An unknown path returns 404 with or without a session. The login link is a credential like a page link: see the notes on tokens below.
+At most 20 sessions are held, in memory and in the file; the oldest goes first, also when the file is loaded. Without a valid session (none, expired or forged), every route and `/data/` return 401 with a page that tells you to run `#bp.core.web.login`, shown with your command prefix. `/` does the same unless password login can work, in which case it redirects to `/login?next=/` (see above); its 401 page names both the login command and the proxy password command. An unknown path returns 404 with or without a session. The login link is a credential like a page link: see the notes on tokens below.
 
 ## Setup A: built-in TLS
 
@@ -253,9 +253,9 @@ Set `publicurl` to `https://bastproxy.example.net`. The `Upgrade` and `Connectio
 
 ## Web client bundle
 
-The `clientdir` setting points at a built web client. Files under it are served at `/webclient/`, behind the session; `/webclient/` itself serves `index.html`. (`/client/` is not used: the mapper plugin serves pages under `/client/mapper`.)
+The `clientdir` setting points at a built web client. Files under it are served at `/webclient/`, behind the session; `/webclient/` itself serves `index.html`, and a bare `/webclient` redirects (`303`) to `/webclient/`, keeping any query string. (`/client/` is not used: the mapper plugin serves pages under `/client/mapper`.)
 
-- **Off by default.** With `clientdir` empty, or not an existing directory, every `/webclient/` request is 404. With a directory and no session it is 401, before any file is touched.
+- **Off by default.** With `clientdir` empty, or not an existing directory, every `/webclient/` request, and a bare `/webclient`, is 404. With a directory and no session, a `/webclient/` request redirects to the login form, before any file is touched.
 - **Refusals are 404.** Every path segment must match `^[A-Za-z0-9_][A-Za-z0-9._-]*$`, so `..`, hidden files, empty segments and backslashes are refused. The file must resolve inside the directory (a symlink that leaves it is refused), be a regular file, and be at most 8 MiB. A larger file is also logged.
 - **Types.** Only these suffixes are served: `.html`, `.js`, `.css`, `.json`, `.svg`, `.png` and `.woff2`. Anything else, such as `.map`, is 404.
 - **Policy.** Files served here carry the client policy described under Response headers; `Cache-Control: no-store` and the other headers stay. The segment `webclient` is reserved, so no plugin route or provider can use it. The same goes for `data`, which prefixes every data provider page.

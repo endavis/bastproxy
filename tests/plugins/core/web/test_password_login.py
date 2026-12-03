@@ -610,3 +610,48 @@ async def test_the_referrer_policy_over_a_real_listener() -> None:
     finally:
         server.close()
         await server.wait_closed()
+
+
+# --- the index without a session (#943) ---
+
+
+async def test_the_root_without_a_session_leads_to_the_login_form() -> None:
+    login = Login()
+    response = await login.app.dispatch(Request("GET", "/", client="127.0.0.1"))
+    assert response.status == 303
+    assert ("Location", "/login?next=/") in response.headers
+
+
+async def test_the_root_leads_to_the_form_off_loopback_over_tls() -> None:
+    login = Login()
+    request = Request("GET", "/", client="10.1.2.3", tls=True)
+    response = await login.app.dispatch(request)
+    assert response.status == 303
+    assert ("Location", "/login?next=/") in response.headers
+
+
+async def test_the_root_off_loopback_without_tls_is_401_naming_both_commands() -> None:
+    login = Login()
+    response = await login.app.dispatch(Request("GET", "/", client="10.1.2.3"))
+    assert response.status == 401
+    assert b"the login command" in response.body
+    assert b"#bp.core.proxy.proxypw" in response.body
+
+
+@pytest.mark.parametrize("full", [_server.DEFAULT_PASSWORD, ""])
+async def test_the_root_with_no_real_password_is_401_naming_both_commands(full: str) -> None:
+    login = Login(full=full)
+    response = await login.app.dispatch(Request("GET", "/", client="127.0.0.1"))
+    assert response.status == 401
+    assert b"the login command" in response.body
+    assert b"#bp.core.proxy.proxypw" in response.body
+
+
+@pytest.mark.parametrize("path", ["/data/", "/test/web/page"])
+async def test_other_routes_without_a_session_keep_the_old_401(path: str) -> None:
+    login = Login()
+    login.app.routes.add("plugins.test.web", "page", lambda: "ok", "Page")
+    response = await login.app.dispatch(Request("GET", path, client="127.0.0.1"))
+    assert response.status == 401
+    assert b"open the link." in response.body
+    assert b"proxypw" not in response.body
