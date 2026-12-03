@@ -202,9 +202,11 @@ class WebApp:
             return Response(HTTPStatus.OK, "text/javascript; charset=utf-8", _table_script())
         elif path.startswith(CLIENT_PREFIX):
             return await self._client(request, path[len(CLIENT_PREFIX) :])
+        elif path == CLIENT_PREFIX.rstrip("/"):
+            return self._client_root_redirect(request)
         elif path == "/":
             if not self._has_session(request):
-                return self._unauthorized()
+                return self._root_unauthorized(request)
             return text_response(HTTPStatus.OK, render_index(self.routes.pages_by_owner()))
         elif path == DATA_INDEX_PATH:
             if not self._has_session(request):
@@ -228,6 +230,31 @@ class WebApp:
             return message_response(HTTPStatus.NOT_FOUND)
         body, content_type = found
         return Response(HTTPStatus.OK, content_type, body, csp=CLIENT_CSP)
+
+    def _client_root_redirect(self, request: Request) -> Response:
+        """Answer the bare client prefix: to its trailing-slash form when a bundle is set."""
+        base = self._client_dir()
+        if base is None or not base.is_dir():
+            return message_response(HTTPStatus.NOT_FOUND)
+        location = CLIENT_PREFIX
+        if request.query:
+            location += "?" + urllib.parse.urlencode(request.query)
+        return redirect(location)
+
+    def _password_login_on(self) -> bool:
+        """True when a real proxy password is set, so the login form can work."""
+        full, _view = self._passwords()
+        return bool(full) and full != DEFAULT_PASSWORD
+
+    def _root_unauthorized(self, request: Request) -> Response:
+        """The index without a session: the login form when it can work, else the 401 hint."""
+        if self.transport_ok(request) and self._password_login_on():
+            return redirect(f"{LOGIN_PATH}?next=/")
+        text = (
+            f"Not logged in. Run {self._login_command()} in your MUD client and open the link, "
+            f"or set a password with {self._password_command()} and log in at {LOGIN_PATH}."
+        )
+        return message_response(HTTPStatus.UNAUTHORIZED, text)
 
     def _has_session(self, request: Request) -> bool:
         return self.sessions.is_valid(request.cookies.get(SESSION_COOKIE))
@@ -315,7 +342,7 @@ class WebApp:
             return message_response(HTTPStatus.FORBIDDEN, "the login form expired; reload it")
         next_path = safe_next(request.form.get("next"))
         full, view = self._passwords()
-        if not full or full == DEFAULT_PASSWORD:
+        if not self._password_login_on():
             text = f"Password login is off. Set the proxy password with {self._password_command()}."
             return message_response(HTTPStatus.FORBIDDEN, text)
         logger = get_logger(LOGGER_NAME)

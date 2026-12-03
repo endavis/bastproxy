@@ -195,10 +195,23 @@ async def test_raw_traversal_is_404_with_the_default_policy(
     assert b"secret" not in body
 
 
-async def test_a_bare_prefix_is_404(env: Env, bundle: Path) -> None:
+async def test_a_bare_prefix_redirects_to_the_slash_form(env: Env, bundle: Path) -> None:
     env.app._client_dir = lambda: bundle
+    status, headers, _ = await env.get("/webclient")
+    assert status == 303
+    assert headers["location"] == "/webclient/"
     sid = await env.login()
-    assert (await env.get("/webclient", sid))[0] == 404
+    status, headers, _ = await env.get("/webclient?x=1", sid)
+    assert status == 303
+    assert headers["location"] == "/webclient/?x=1"
+
+
+async def test_a_bare_prefix_without_a_bundle_is_404(env: Env, tmp_path: Path) -> None:
+    sid = await env.login()
+    for client_dir in (None, tmp_path / "missing"):
+        env.app._client_dir = lambda client_dir=client_dir: client_dir  # type: ignore[misc]
+        assert (await env.get("/webclient"))[0] == 404
+        assert (await env.get("/webclient", sid))[0] == 404
 
 
 async def test_a_post_is_405(env: Env, bundle: Path) -> None:
