@@ -317,6 +317,9 @@
         "$ref": "#/$defs/line"
       }
     },
+    "center": {
+      "type": "boolean"
+    },
     "body": {
       "type": "array",
       "items": {

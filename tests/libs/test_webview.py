@@ -372,3 +372,23 @@ def test_a_builder_view_with_a_bad_countdown_is_refused(builder: ViewBuilder) ->
     bad = builder.countdown(-1, "x")
     with pytest.raises(ViewError, match="countdown"):
         builder.view({"type": "text", "lines": [{"spans": [bad]}]})
+
+
+def test_center_is_sent_only_when_set(builder: ViewBuilder) -> None:
+    assert "center" not in builder.view(builder.text("a"))
+    assert builder.view(builder.text("a"), center=True)["center"] is True
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_a_view_accepts_a_boolean_center(value: bool) -> None:
+    data = view()
+    data["center"] = value
+    validate_view(data)
+
+
+@pytest.mark.parametrize("value", ["yes", 1, None])
+def test_a_view_refuses_a_center_that_is_not_a_boolean(value: Any) -> None:
+    data = view()
+    data["center"] = value
+    with pytest.raises(ViewError, match="center"):
+        validate_view(data)
