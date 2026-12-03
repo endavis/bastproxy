@@ -141,7 +141,7 @@ Verification used throwaway scripts, deleted afterwards and not part of the repo
    priority 50. It runs once per line.
 3. A line with `internal` set returns at once: no built-in, no regex.
 4. `beall` is raised: `self.triggers[self.beall_id].raisetrigger(event_record)`.
-5. The text is `line.noansi`. If it is `""`, `emptyline` is raised and no regex is tried.
+5. The text is `line.noansi`. If it is `""`, `emptyline` is raised and no regex is tried. (Changed in #947: regexes are tried on `""` too.)
 6. Otherwise `created_regex["created_regex_compiled"].match(data)` runs. The pattern is
    `(?P<reg_1>...)|(?P<reg_2>...)|...`, one alternative per distinct regex that has an enabled trigger, in the
    order the regexes were first added. The groups that are not `None` are the matched regexes; since the
@@ -206,7 +206,8 @@ A `matchcolor` trigger that fails the second stage also shadows: a plain trigger
 
 - `""` raises `beall`, `emptyline`, `all`. A line of colour codes only (`ESC[0m`) is empty too. A line of three
   spaces is not: it raises `beall` and `all` only.
-- A regex trigger `^$` never fires: the empty-line branch skips the regexes.
+- A regex trigger `^$` never fires: the empty-line branch skips the regexes. (Changed in #947: it now fires, and a
+  line of spaces also arrives as `""` because `mud_read` strips it.)
 - The three built-ins are added with `enabled=False` and are raised for every line anyway; nothing checks the
   flag for them, and the `list` command shows them as disabled.
 - They are passed the outer event's `EventDataRecord`, so after one line the record of
@@ -490,7 +491,7 @@ probe or grep ran, output saved) or **read**.
 | 7 | Trigger Matching | Six steps: "checks all enabled triggers", "matches against line (with or without color)" | One regex is chosen per line; the built-ins; two stages; `matchcolor` only in the second (**verified**, Q1) | Fixed (rewritten); TR-1, TR-6 |
 | 8 | Regex Optimization | Named groups "identify which trigger matched" | They identify which regex matched, and only the first; backreferences change meaning (**verified**, Q1f, Q3b) | Fixed (rewritten); TR-5 |
 | 9 | Common APIs | `trigger.update`, `trigger.toggle.enable` and `group.toggle.enable` listed as working | See Q2b to Q2d (**verified**) | Fixed; TR-2 (fixed by #347), TR-3, TR-4 (fixed by #349) |
-| 10 | Built-in Triggers | "automatic triggers", no mention of `enabled` | Added with `enabled=False`, raised for every line anyway; `emptyline` rules; `^$` never fires (**verified**, Q1e) | Fixed; TR-8 |
+| 10 | Built-in Triggers | "automatic triggers", no mention of `enabled` | Added with `enabled=False`, raised for every line anyway; `emptyline` rules; `^$` never fires (**verified**, Q1e; changed in #947, it now fires) | Fixed; TR-8 |
 | 11 | Commands | A `#bp.triggers.listgroups` command | The plugin has `_command_list` and `_command_detail` only (**read**; the greps find no other `AddParser`) | Fixed (removed) |
 | 12 | Trigger Groups | The group toggle example | Changes nothing (**verified**, Q2c) | Fixed (note added); TR-4 |
 | 13 | Best Practices | "Remove triggers in uninitialize hook"; "Use priority to control matching order" | Removed on unload (**verified**, Q2e); priority not used | Fixed; TR-1 |

@@ -194,10 +194,51 @@ def test_builtins_fire_in_order_with_listeners(harness: Harness) -> None:
     assert harness.send("go") == ["beall", "b", "a", "all"]
 
 
-def test_empty_line_raises_only_emptyline_and_tries_no_regex(harness: Harness) -> None:
+def test_empty_line_raises_emptyline_then_regex_triggers(harness: Harness) -> None:
     harness.add("any", r"^")
     harness.listen("emptyline", PLUGIN)
-    assert harness.send("") == ["emptyline"]
+    assert harness.send("") == ["emptyline", "any"]
+
+
+@pytest.mark.parametrize("regex", [r"^.*$", r"^(.*)$", r"^$", r"^\s*$"])
+@pytest.mark.parametrize("ansi", [None, "\x1b[32m"])
+def test_blank_line_fires_regex_that_matches_empty(
+    harness: Harness, regex: str, ansi: str | None
+) -> None:
+    """A line of nothing, or of codes only, reaches regex triggers (#947)."""
+    harness.add("t", regex)
+    assert harness.send("", ansi=ansi) == ["t"]
+
+
+def test_blank_line_catch_all_captures_empty_group(harness: Harness) -> None:
+    harness.add("t", r"^(?P<text>.*)$")
+    harness.send("")
+    assert harness.raised[-1][1]["matches"] == {"text": ""}
+
+
+@pytest.mark.parametrize("regex", [r"^go", r"^.+$"])
+def test_blank_line_skips_regex_needing_text(harness: Harness, regex: str) -> None:
+    harness.add("t", regex)
+    assert harness.send("") == []
+
+
+def test_blank_line_event_order(harness: Harness) -> None:
+    harness.add("t", r"^.*$")
+    for name in ("beall", "emptyline", "all"):
+        harness.listen(name, PLUGIN)
+    assert harness.send("") == ["beall", "emptyline", "t", "all"]
+
+
+def test_blank_line_omit_hides_line(harness: Harness) -> None:
+    harness.add("hide", r"^.*$", omit=True)
+    harness.send("")
+    assert harness.line.send is False
+
+
+def test_blank_line_stopevaluating_stops_later_triggers(harness: Harness) -> None:
+    harness.add("first", r"^.*$", stopevaluating=True)
+    harness.add("second", r"^")
+    assert harness.send("") == ["first"]
 
 
 def test_internal_line_raises_nothing(harness: Harness) -> None:
