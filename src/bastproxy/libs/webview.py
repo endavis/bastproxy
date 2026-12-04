@@ -30,6 +30,8 @@ MAX_VIEW_DEPTH = 24
 MAX_VIEW_NODES = 20_000
 MAX_VIEW_BYTES = 262_144
 MAX_LINK_COMMAND = 256
+MAX_MENU_ITEMS = 32
+MAX_MENU_LABEL = 64
 MAX_COLUMN_WIDTH = 1000
 COUNTDOWN_FORMATS = ("auto", "mm:ss", "h:mm:ss")
 MAX_COUNTDOWN_END = 253402300799  # 9999-12-31T23:59:59Z
@@ -113,20 +115,42 @@ class _Walk:
         if value not in ALIGNMENTS:
             raise _fail(path, f"must be one of {ALIGNMENTS}")
 
-    def link(self, value: object, path: str) -> None:
-        link = self.obj(value, path, ("command",), ("args",))
-        command = link["command"]
+    @staticmethod
+    def call_target(item: dict[str, Any], path: str) -> None:
+        """Check the ``command`` and ``args`` of a link or a menu item."""
+        command = item["command"]
         if not isinstance(command, str) or not 0 < len(command) <= MAX_LINK_COMMAND:
             raise _fail(
                 _join(path, "command"), f"must be text of 1 to {MAX_LINK_COMMAND} characters"
             )
-        args = link.get("args")
+        args = item.get("args")
         if (
-            "args" in link
+            "args" in item
             and not isinstance(args, str)
             and (not isinstance(args, list) or not all(isinstance(arg, str) for arg in args))
         ):
             raise _fail(_join(path, "args"), "must be text or a list of text")
+
+    def link(self, value: object, path: str) -> None:
+        link = self.obj(value, path, ("command",), ("args",))
+        self.call_target(link, path)
+
+    def menu(self, value: object, path: str) -> None:
+        """Check a window menu: a list of at most ``MAX_MENU_ITEMS`` closed items."""
+        entries = self.items(value, path)
+        if len(entries) > MAX_MENU_ITEMS:
+            raise _fail(path, f"more than {MAX_MENU_ITEMS} items")
+        for index, entry in enumerate(entries):
+            here = f"{path}[{index}]"
+            item = self.obj(entry, here, ("label", "command"), ("args", "checked"))
+            label = self.text(item["label"], _join(here, "label"), single_line=True)
+            if not 0 < len(label) <= MAX_MENU_LABEL:
+                raise _fail(
+                    _join(here, "label"), f"must be text of 1 to {MAX_MENU_LABEL} characters"
+                )
+            self.call_target(item, here)
+            if "checked" in item:
+                self.flag(item["checked"], _join(here, "checked"))
 
     @staticmethod
     def end_time(value: object, path: str) -> None:
@@ -261,7 +285,8 @@ def validate_view(data: object) -> None:
 
     """
     walk = _Walk()
-    view = walk.obj(data, "", ("v", "type", "body"), ("title", "header", "footer", "center"))
+    optional = ("title", "header", "footer", "center", "menu")
+    view = walk.obj(data, "", ("v", "type", "body"), optional)
     version = view["v"]
     if not isinstance(version, int) or isinstance(version, bool) or version != VIEW_VERSION:
         raise _fail("v", f"must be {VIEW_VERSION}")
@@ -271,6 +296,8 @@ def validate_view(data: object) -> None:
         walk.text(view["title"], "title")
     if "center" in view:
         walk.flag(view["center"], "center")
+    if "menu" in view:
+        walk.menu(view["menu"], "menu")
     for key in ("header", "footer"):
         if key in view:
             walk.lines(view[key], key)
@@ -296,6 +323,22 @@ class ViewBuilder:
         result: dict[str, Any] = {"command": command}
         if args is not None:
             result["args"] = args if isinstance(args, str) else list(args)
+        return result
+
+    @staticmethod
+    def menu_item(
+        label: str,
+        command: str,
+        args: str | Sequence[str] | None = None,
+        checked: bool | None = None,
+    ) -> dict[str, Any]:
+        """A window menu item; ``command`` and ``args`` are those of a ``link``.
+
+        ``checked`` shows the item as a toggle; it is sent only when not None.
+        """
+        result: dict[str, Any] = {"label": label, **ViewBuilder.link(command, args)}
+        if checked is not None:
+            result["checked"] = checked
         return result
 
     def spans(
@@ -463,10 +506,13 @@ class ViewBuilder:
         header: Sequence[str | Mapping[str, Any]] | None = None,
         footer: Sequence[str | Mapping[str, Any]] | None = None,
         center: bool = False,
+        menu: Sequence[Mapping[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """The root of a view; ``header`` and ``footer`` are lines (text, or ``line`` results).
 
         ``center`` asks a client to centre the body as one block; it is sent only when set.
+        ``menu`` is a list of ``menu_item`` results the client adds to the window's menu; an
+        empty list is sent too, to clear earlier items.
 
         Raises:
             ViewError: The result is not a valid view.
@@ -485,6 +531,8 @@ class ViewBuilder:
             result["footer"] = [self._line_of(item) for item in footer]
         if center:
             result["center"] = center
+        if menu is not None:
+            result["menu"] = [copy.deepcopy(dict(item)) for item in menu]
         validate_view(result)
         return result
 

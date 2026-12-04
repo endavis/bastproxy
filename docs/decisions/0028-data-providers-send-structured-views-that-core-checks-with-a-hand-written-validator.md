@@ -21,7 +21,7 @@ A data provider sends plain data: `json` as it is, `table` as rows that a client
 ## Decision
 
 - **A new provider kind, `view`**, beside `json` and `table`. Topics, change events, snapshots, `hello` and the socket schema do not change, so the protocol stays `v` 1. The whole view is sent on each change (no diffs), as for other providers.
-- **Format v1:** a tree of typed nodes, `{"v": 1, "type": "view", "body": [...], "title"?, "header"?, "footer"?, "center"?}`. Content and meaning only: spans (the socket span plus optional `italic`, `underline` and `link`), line alignment, and the nodes `text`, `table` (columns with id, header, alignment and optional width; rows of cells; optional header and footer rows) and `tabs`. No HTML and no CSS. Every object is closed. Within a version changes are additive: core refuses a node type it does not know, and a client skips one it does not know.
+- **Format v1:** a tree of typed nodes, `{"v": 1, "type": "view", "body": [...], "title"?, "header"?, "footer"?, "center"?, "menu"?}`. Content and meaning only: spans (the socket span plus optional `italic`, `underline` and `link`), line alignment, and the nodes `text`, `table` (columns with id, header, alignment and optional width; rows of cells; optional header and footer rows) and `tabs`. No HTML and no CSS. Every object is closed. Within a version changes are additive: core refuses a node type it does not know, and a client skips one it does not know.
 - **Links** carry the `command` and `args` of a socket `call`. A click goes through the socket `call`, so session permissions and the view-only refusal apply with no new server code.
 - **Builder and validator in `bastproxy.libs.webview`**, not in the web plugin: plugins never import plugins, and `libs/` is importable by both. `ViewBuilder` takes the colour converter by injection (as `argp.py` takes its tokenizer); a plugin passes `self.api("plugins.core.colors:colorcode.to.spans")`, so `libs` knows nothing about colour codes. `validate_view` is hand-written and also enforces limits: nesting depth 24, 20000 objects, 262144 bytes. These are design choices, not measurements.
 - **Checked at send time**, for the socket (`snapshot` and `update`) and for the `/data` page. A view that fails is logged against its provider and its owner without a traceback and never sent: the socket gets `snapshot_failed`, the page a 500. A failed subscribe is not followed.
@@ -29,6 +29,7 @@ A data provider sends plain data: `json` as it is, `table` as rows that a client
 - **`jsonschema` is a dev dependency only.** Tests check that every example and the builder's output pass the schema, that the schema's constants equal the code, and that a list of invalid views fails both the schema and the validator, so the two cannot drift.
 - **Hints and views.** `hints` stay allowed on a view provider (`title`, `open_on_change` and the others still apply); hints suit simple field providers, while a view carries its own layout. `columns` are refused for a view.
 - **Countdowns (#924).** A span may carry `countdown` (an end time in epoch seconds, 0 to 253402300799) and an optional `format` (`auto`, `mm:ss` or `h:mm:ss`; it needs `countdown`). The client shows the time left in place of `text`, ticking locally, and shows `text` after the end. This is additive, so `v` stays 1; the validator, the schema and a builder helper carry it, and the schema cannot refuse NaN, which the validator does.
+- **Window menu (#958).** The root may carry `menu`, up to 32 items `{"label", "command", "args"?, "checked"?}` that a client adds to that window's menu. `command` and `args` follow the link rules and a click is a socket `call`, so no new server path and the view-only refusal applies. It is additive, so `v` stays 1. The menu is in the view, not in the provider's display hints, because hints are sent once per provider while a toggle's `checked` state changes with the data. An empty list is valid and clears earlier items. The validator, the schema and `ViewBuilder.menu_item` carry it.
 - **`/data` pages** show the view JSON after the same check. HTML rendering of a view is #922.
 
 ## Rationale
@@ -90,6 +91,7 @@ $ BASTPROXY_HOME=$PWD/tmp/bh uv run python tmp/agents/claude/bench-917.py
 - Issue #917: data providers can send structured views with tabs, text and tables
 - Issue #922: render a view on the `/data` page
 - Issue #924: views can show a live countdown
+- Issue #958: a view can add items to its web client window menu
 - Issue #926: a view provider's None snapshot is sent as no data
 
 ## Related Documentation

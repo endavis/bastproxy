@@ -754,4 +754,6 @@ To show output that is too long for the client, publish it as a page and reply w
 
 `lines` holds `@@` colour codes; the page is HTML-escaped and colour-converted for you. The link is the credential and expires after an hour.
 
+A `view` data provider can also add items to its window's menu in a web client with `ViewBuilder.menu_item` and `ViewBuilder.view(menu=...)`; see the [plugin cookbook](plugin-cookbook.md#i-want-to-show-a-view-in-a-web-client).
+
 Details: [web system](claude/web_system.md).

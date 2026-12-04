@@ -294,4 +294,18 @@ from bastproxy.libs.webview import ViewBuilder
         return builder.view(builder.text("@GHello@w from the cookbook"), title="Cookbook")
 ```
 
+A view can add items to its window's menu. A click runs `command` and `args` as a socket call, as a link does, and `checked` shows an item as a toggle. The menu travels with the view, so a new view changes the items and their `checked` state.
+
+```python
+    def _menu_view_snapshot(self) -> dict[str, Any]:
+        """Add items to the window menu; a click runs the command like a link does."""
+        builder = ViewBuilder(self.api("plugins.core.colors:colorcode.to.spans"))
+        greeting = self.api("plugins.core.settings:setting.get")(self.plugin_id, "greeting")
+        menu = [
+            builder.menu_item("Greet", "test.cookbook.greet", ["Ann"]),
+            builder.menu_item("Plain greeting", "test.cookbook.greet", checked=greeting == "Hello"),
+        ]
+        return builder.view(builder.text("Use the window menu"), title="Cookbook", menu=menu)
+```
+
 Details: [Serving web pages](plugin-developer-guide.md#serving-web-pages) and the [web system](claude/web_system.md#views).

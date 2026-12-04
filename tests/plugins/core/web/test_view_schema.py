@@ -185,3 +185,41 @@ def test_the_countdown_constants_equal_the_code() -> None:
     assert props["countdown"]["maximum"] == webview.MAX_COUNTDOWN_END
     assert props["countdown"]["minimum"] == 0
     assert SCHEMA["$defs"]["vspan"]["dependentRequired"] == {"format": ["countdown"]}
+
+
+def test_the_menu_example_ships_and_has_a_menu() -> None:
+    found = examples()
+    assert "menu.json" in found
+    assert found["menu.json"]["menu"]
+
+
+def test_the_menu_constants_equal_the_code() -> None:
+    defs = SCHEMA["$defs"]
+    assert SCHEMA["properties"]["menu"]["maxItems"] == webview.MAX_MENU_ITEMS
+    assert defs["menuitem"]["properties"]["label"]["maxLength"] == webview.MAX_MENU_LABEL
+    assert defs["menuitem"]["properties"]["label"]["minLength"] == 1
+
+
+def test_a_menu_built_by_the_builder_passes_the_schema() -> None:
+    builder = ViewBuilder(colour_spans)
+    menu = [
+        builder.menu_item("A", "core.web.status"),
+        builder.menu_item("B", "core.web.status", ["-x", "a b"], checked=True),
+    ]
+    result = builder.view(builder.text("hi"), menu=menu)
+    assert list(CHECKER.iter_errors(result)) == []
+    assert CHECKER.is_valid(builder.view(builder.text("hi"), menu=[]))
+
+
+@pytest.mark.parametrize(
+    ("label", "menu", "_where"),
+    test_webview.MENU_BAD,
+    ids=[b[0] for b in test_webview.MENU_BAD],
+)
+def test_an_invalid_menu_fails_the_schema_and_the_validator(
+    label: str, menu: Any, _where: str
+) -> None:
+    data = test_webview.view(menu=menu)
+    assert not CHECKER.is_valid(json.loads(json.dumps(data)))
+    with pytest.raises(ViewError):
+        validate_view(data)

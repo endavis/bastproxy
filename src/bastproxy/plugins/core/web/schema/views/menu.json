@@ -1,0 +1,37 @@
+{
+  "v": 1,
+  "type": "view",
+  "body": [
+    {
+      "type": "text",
+      "lines": [
+        {
+          "spans": [
+            {
+              "text": "Use the window menu to switch auto mode.",
+              "fg": null,
+              "bg": null,
+              "bold": false
+            }
+          ],
+          "align": "left"
+        }
+      ]
+    }
+  ],
+  "title": "Menu",
+  "menu": [
+    {
+      "label": "Auto mode",
+      "command": "plugins.example:auto.toggle",
+      "checked": true
+    },
+    {
+      "label": "Reset",
+      "command": "plugins.example:reset",
+      "args": [
+        "now"
+      ]
+    }
+  ]
+}
