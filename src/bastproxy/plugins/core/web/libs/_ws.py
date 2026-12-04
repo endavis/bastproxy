@@ -147,6 +147,16 @@ def handshake(head: bytes) -> tuple[ServerProtocol, int]:
     return protocol, response.status_code
 
 
+def _peer_of(writer: asyncio.StreamWriter) -> tuple[Any, ...] | None:
+    """Return the peer address of a writer, or None when its transport can no longer say."""
+    try:
+        peer = writer.get_extra_info("peername")
+    except Exception:
+        get_logger(LOGGER_NAME).debug("peer address unavailable", exc_info=True)
+        return None
+    return tuple(peer) if peer else None
+
+
 class SocketConnection:
     """One open client socket: a send queue, a reader, a sender and a keepalive."""
 
@@ -182,6 +192,8 @@ class SocketConnection:
         self.client_id: str | None = None
         self._opened_at = time.monotonic()
         self._close_idle: float | None = None
+        # read once: a TLS transport that is already gone makes get_extra_info raise later
+        self.peer: tuple[Any, ...] | None = _peer_of(writer)
 
     @property
     def is_open(self) -> bool:
@@ -241,16 +253,22 @@ class SocketConnection:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             self._drained.set()
-            self._log_close()
-            self.hub.closed(self)
-            if self._abort is not None:
-                self._abort.cancel()
+            try:
+                self._log_close()
+            except Exception:
+                get_logger(LOGGER_NAME).exception("could not log the close of socket %s", self.id)
+            finally:
+                try:
+                    self.hub.closed(self)
+                finally:
+                    if self._abort is not None:
+                        self._abort.cancel()
 
     def _log_close(self) -> None:
         """Log one line saying who closed the socket, with what code and after how long."""
         logger = get_logger(LOGGER_NAME)
         name = f"Client {self.client_id or self.id} (web)"
-        peer = self.writer.get_extra_info("peername")
+        peer = self.peer
         where = f"from {format_address(peer[0], peer[1])}" if peer else "from -"
         opened = time.monotonic() - self._opened_at
         sent = self.protocol.close_sent
