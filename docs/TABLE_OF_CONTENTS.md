@@ -25,6 +25,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Template Tools Reference](template/tools-reference.md) - Complete reference for all template tools in tools/pyproject_template/
 - [Using This Template](template/index.md) - Overview of using pyproject-template for your Python projects
 - [Variables](client/variables.md) - Store named values and use them in the lines you type with %{name} references
+- [Web layouts](web/layouts.md) - Save the window layout of the web client under a name on the proxy, switch between layouts and get the same layout in every browser
 - [Web Server](web-server.md) - The web plugin serves pages that plugins publish over a small HTTP server, with its settings, commands, security model, and two ways to reach it remotely over TLS
 <!-- END:audience=users -->
 
@@ -59,6 +60,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [ADR-0026: The web plugin accepts the proxy password on a POST login form over TLS or loopback](decisions/0026-the-web-plugin-accepts-the-proxy-password-on-a-post-login-form-over-tls-or-loopback.md) - The web plugin adds one POST route, /login, that starts a session from the proxy password, with transport, CSRF and brute-force protections.
 - [ADR-0027: Optional web features live in plugins.web and reach the server through plugins.core.web APIs](decisions/0027-optional-web-features-live-in-pluginsweb-and-reach-the-server-through-pluginscoreweb-apis.md) - Optional web features are plugins in the plugins.web package that use only the APIs of plugins.core.web, which keeps the server.
 - [ADR-0028: Data providers send structured views that core checks with a hand-written validator](decisions/0028-data-providers-send-structured-views-that-core-checks-with-a-hand-written-validator.md) - A data provider of kind view sends a versioned tree of typed nodes that core checks with a hand-written validator, while jsonschema stays a dev dependency.
+- [ADR-0029: Plugins add named socket requests through web.request.add](decisions/0029-plugins-add-named-socket-requests-through-webrequestadd.md) - Core has one request and response message pair and plugins add named handlers through web.request.add, so feature plugins extend the client socket without core reading their payloads.
 - [ADR-9001: Use uv for package management](decisions/9001-use-uv-for-package-management.md) - Use uv for dependency management, virtual environments and package installation
 - [ADR-9002: Use doit for task automation](decisions/9002-use-doit-for-task-automation.md) - Use doit as the task runner for testing, linting, building and other routine operations
 - [ADR-9003: Use ruff for linting and formatting](decisions/9003-use-ruff-for-linting-and-formatting.md) - Use ruff as the one tool for linting and formatting, in place of flake8, black and isort
@@ -148,6 +150,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Triggers System Analysis and Findings](claude/triggers_system_findings.md) - Audit of the triggers plugin - how a MUD line reaches a trigger, state consistency, failure handling, cost, test coverage, docs accuracy, patterns and a design assessment with alternatives measured
 - [Utils Plugin](claude/utils_system.md) - The formatting, time and value-conversion APIs of plugins.core.utils
 - [Variables](client/variables.md) - Store named values and use them in the lines you type with %{name} references
+- [Web layouts](web/layouts.md) - Save the window layout of the web client under a name on the proxy, switch between layouts and get the same layout in every browser
 - [Web Server](web-server.md) - The web plugin serves pages that plugins publish over a small HTTP server, with its settings, commands, security model, and two ways to reach it remotely over TLS
 - [Web System](claude/web_system.md) - How a plugin publishes a page through the web plugin's web.page.add API
 <!-- END:audience=contributors -->
@@ -228,6 +231,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [ADR-0026: The web plugin accepts the proxy password on a POST login form over TLS or loopback](decisions/0026-the-web-plugin-accepts-the-proxy-password-on-a-post-login-form-over-tls-or-loopback.md) - The web plugin adds one POST route, /login, that starts a session from the proxy password, with transport, CSRF and brute-force protections.
 - [ADR-0027: Optional web features live in plugins.web and reach the server through plugins.core.web APIs](decisions/0027-optional-web-features-live-in-pluginsweb-and-reach-the-server-through-pluginscoreweb-apis.md) - Optional web features are plugins in the plugins.web package that use only the APIs of plugins.core.web, which keeps the server.
 - [ADR-0028: Data providers send structured views that core checks with a hand-written validator](decisions/0028-data-providers-send-structured-views-that-core-checks-with-a-hand-written-validator.md) - A data provider of kind view sends a versioned tree of typed nodes that core checks with a hand-written validator, while jsonschema stays a dev dependency.
+- [ADR-0029: Plugins add named socket requests through web.request.add](decisions/0029-plugins-add-named-socket-requests-through-webrequestadd.md) - Core has one request and response message pair and plugins add named handlers through web.request.add, so feature plugins extend the client socket without core reading their payloads.
 - [ADR-9001: Use uv for package management](decisions/9001-use-uv-for-package-management.md) - Use uv for dependency management, virtual environments and package installation
 - [ADR-9002: Use doit for task automation](decisions/9002-use-doit-for-task-automation.md) - Use doit as the task runner for testing, linting, building and other routine operations
 - [ADR-9003: Use ruff for linting and formatting](decisions/9003-use-ruff-for-linting-and-formatting.md) - Use ruff as the one tool for linting and formatting, in place of flake8, black and isort
@@ -324,6 +328,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Using This Template](template/index.md) - Overview of using pyproject-template for your Python projects
 - [Utils Plugin](claude/utils_system.md) - The formatting, time and value-conversion APIs of plugins.core.utils
 - [Variables](client/variables.md) - Store named values and use them in the lines you type with %{name} references
+- [Web layouts](web/layouts.md) - Save the window layout of the web client under a name on the proxy, switch between layouts and get the same layout in every browser
 - [Web Server](web-server.md) - The web plugin serves pages that plugins publish over a small HTTP server, with its settings, commands, security model, and two ways to reach it remotely over TLS
 - [Web System](claude/web_system.md) - How a plugin publishes a page through the web plugin's web.page.add API
 <!-- END:all -->

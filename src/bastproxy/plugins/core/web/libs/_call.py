@@ -29,6 +29,15 @@ Runner = Callable[[str, str], Any]
 SpansConverter = Callable[[str], list[dict[str, Any]]]
 
 
+def valid_id(value: Any) -> bool:
+    """True for an id a client may pick: a string of 1 to 64 characters or an integer."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, str):
+        return 0 < len(value) <= MAX_ID_LENGTH
+    return isinstance(value, int)
+
+
 class Calls:
     """Handles the ``call`` message: runs the command and sends a ``result`` message."""
 
@@ -66,10 +75,7 @@ class Calls:
 
     async def _call(self, connection: SocketConnection, message: dict[str, Any]) -> None:
         call_id = message.get("id")
-        valid_id = (isinstance(call_id, str) and 0 < len(call_id) <= MAX_ID_LENGTH) or (
-            isinstance(call_id, int) and not isinstance(call_id, bool)
-        )
-        if not valid_id:
+        if not valid_id(call_id):
             self._bad(connection, "call needs an id, a string of up to 64 characters or an integer")
             return
         command = message.get("command")

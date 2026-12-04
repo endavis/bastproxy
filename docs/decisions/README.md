@@ -178,3 +178,4 @@ The Issue contains the full discussion; the ADR summarizes the outcome.
 | [0026](0026-the-web-plugin-accepts-the-proxy-password-on-a-post-login-form-over-tls-or-loopback.md) | The web plugin accepts the proxy password on a POST login form over TLS or loopback | Accepted |
 | [0027](0027-optional-web-features-live-in-pluginsweb-and-reach-the-server-through-pluginscoreweb-apis.md) | Optional web features live in plugins.web and reach the server through plugins.core.web APIs | Accepted |
 | [0028](0028-data-providers-send-structured-views-that-core-checks-with-a-hand-written-validator.md) | Data providers send structured views that core checks with a hand-written validator | Accepted |
+| [0029](0029-plugins-add-named-socket-requests-through-webrequestadd.md) | Plugins add named socket requests through web.request.add | Accepted |

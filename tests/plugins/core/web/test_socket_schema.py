@@ -18,6 +18,7 @@ from bastproxy.plugins.core.commands.plugin._commands import CALL_REASONS
 from bastproxy.plugins.core.web.libs import _proxyclient, _ws
 from bastproxy.plugins.core.web.libs._call import MAX_COMMAND_LENGTH, MAX_ID_LENGTH, Calls
 from bastproxy.plugins.core.web.libs._proxyclient import MAX_DIMENSION, SocketClient, SocketClients
+from bastproxy.plugins.core.web.libs._request import Requests, RequestTable
 from bastproxy.plugins.core.web.libs._server import WebApp, WebServer
 from bastproxy.plugins.core.web.libs._store import (
     PageStore,
@@ -33,8 +34,8 @@ from .schema_check import errors, is_valid, load_schema
 SCHEMA = load_schema()
 DEFS: dict[str, Any] = SCHEMA["$defs"]
 LIBS = Path(_ws.__file__).parent
-SERVER_TYPES = {"hello", "output", "replay", "snapshot", "update", "result", "error"}
-CLIENT_TYPES = {"input", "cols", "subscribe", "unsubscribe", "call"}
+SERVER_TYPES = {"hello", "output", "replay", "snapshot", "update", "result", "response", "error"}
+CLIENT_TYPES = {"input", "cols", "subscribe", "unsubscribe", "call", "request"}
 OWNER = "plugins.test.caller"
 TOPIC = "test.caller.mobs"
 OPEN_TIMEOUT = 5
@@ -120,6 +121,7 @@ def test_client_types_equal_the_registered_handlers() -> None:
     SocketClients(hub)
     Subscriptions(hub, RouteTable, ProviderListeners())
     Calls(hub, lambda command, arguments: None, lambda text: [])
+    Requests(hub, RequestTable)
     assert set(hub.handlers) == CLIENT_TYPES == type_names("clientMessage")
 
 
