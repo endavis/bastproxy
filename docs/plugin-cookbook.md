@@ -1,0 +1,297 @@
+---
+title: Plugin Cookbook
+description: Short working examples for the things a plugin author wants to do, each linked to the developer guide and the architecture page that hold the detail
+audience:
+  - contributors
+tags:
+  - plugins
+  - guide
+  - examples
+---
+
+# Plugin Cookbook
+
+Each section below starts from something you want to do and gives a short example. The
+[Plugin Developer Guide](plugin-developer-guide.md) explains the parts; the pages under
+`docs/claude/` describe each system. Every example here is real code from the test plugin
+`plugins.test.cookbook` (`src/bastproxy/plugins/test/cookbook/plugin/_cookbook.py`), where
+`tests/plugins/test/test_cookbook.py` runs it, and `tests/test_plugin_cookbook.py` fails when a
+block on this page differs from that source. A plugin never imports another plugin: it reaches
+another plugin through `self.api(...)`.
+
+The examples are methods of a plugin class (see
+[Writing a plugin](plugin-developer-guide.md#writing-a-plugin) for the layout). Imports are shown
+above an example when it needs them.
+
+## I want to react to a line the MUD sends
+
+Add a trigger in the `after_load` hook and register a function to it. The function reads the regex's named groups from the event record. `trigger.add` returns a result you check with `.success`.
+
+```python
+from bastproxy.plugins._baseplugin import RegisterPluginHook
+
+    @RegisterPluginHook("after_load")
+    def _phook_cookbook_add_trigger(self) -> None:
+        """Add a trigger for lines like: Bob says, "hello"."""
+        result = self.api("plugins.core.triggers:trigger.add")(
+            "cookbook_say", r"^(?P<who>\w+) says, \"(?P<what>.*)\"$"
+        )
+        if result.success:
+            self.api("plugins.core.triggers:trigger.register")(
+                result.trigger.trigger_id, self._trigger_say
+            )
+
+    def _trigger_say(self) -> None:
+        """Remember who said what."""
+        record = self.api("plugins.core.events:event.current.record.get")()
+        self.last_said = (record["matches"]["who"], record["matches"]["what"])
+```
+
+Details: [Triggers](plugin-developer-guide.md#triggers) and the [triggers system](claude/triggers_system.md).
+
+## I want to read a GMCP value
+
+`gmcp.value.get(path, default)` returns a copy of one cached GMCP value. Paths are case-sensitive, so use the case the MUD sends.
+
+```python
+    def _read_hp(self) -> int:
+        """Return the cached hit points, or 0 when the MUD has not sent them."""
+        return int(self.api("libs.net.protocols:gmcp.value.get")("Char.Vitals.hp", 0))
+```
+
+Details: [Reacting to GMCP](plugin-developer-guide.md#reacting-to-gmcp) and the [data flow](claude/data_flow.md#inspecting-gmcp).
+
+## I want to react when the MUD sends GMCP
+
+Register to `ev_libs.net.mud_gmcp_<package>` with the package lower-cased. The record's `data` is what the MUD sent.
+
+```python
+from bastproxy.plugins.core.events import RegisterToEvent
+
+    @RegisterToEvent(event_name="ev_libs.net.mud_gmcp_char.vitals")
+    def _eventcb_vitals(self) -> None:
+        """Keep the latest Char.Vitals data."""
+        record = self.api("plugins.core.events:event.current.record.get")()
+        self.last_vitals = record["data"]
+```
+
+Details: [Reacting to GMCP](plugin-developer-guide.md#reacting-to-gmcp) and the [event system](claude/event_system.md).
+
+## I want to do something every so often
+
+`timer.add(name, function, seconds)` calls the function every `seconds`. The interval is at least 1 second; pass `onetime=True` to fire once. A timer is removed when its plugin unloads.
+
+```python
+    def _start_timer(self) -> None:
+        """Call _on_timer every 60 seconds."""
+        self.api("plugins.core.timers:timer.add")("cookbook_tick", self._on_timer, 60)
+
+    def _on_timer(self) -> None:
+        """Runs each time the timer fires."""
+        self.notes["ticks"] = self.notes.get("ticks", 0) + 1
+```
+
+Details: the [timers system](claude/timers_system.md#common-apis).
+
+## I want to call another plugin
+
+Go through the API, never an import. `api.exists` tells you whether the other plugin is loaded. `command.run(plugin_id, command_name, argument_string)` runs one of its commands and returns `(success, output)`; `success` is `None` when the command is not found.
+
+```python
+    def _ask_proxy(self) -> list[str]:
+        """Run the proxy info command and return its output."""
+        if not self.api("libs.api:api.exists")("plugins.core.commands:command.run"):
+            return []
+        success, output = self.api("plugins.core.commands:command.run")(
+            "plugins.core.proxy", "info"
+        )
+        return output if success else []
+```
+
+Details: [Hooks and events](plugin-developer-guide.md#hooks-and-events) and the [API system](claude/api_system.md#code-examples).
+
+## I want to send something to the MUD
+
+Build a `NetworkData` and call a `SendDataDirectlyToMud` with it. It skips the modify event, so other plugins do not see it first.
+
+```python
+from bastproxy.libs.records import NetworkData, SendDataDirectlyToMud
+
+    def _send_to_mud(self) -> None:
+        """Send one line to the MUD, as the proxy and not as a client."""
+        SendDataDirectlyToMud(NetworkData(["look"], owner_id=f"{self.plugin_id}:_send_to_mud"))()
+```
+
+Details: [To the MUD](plugin-developer-guide.md#to-the-mud) and the [data flow](claude/data_flow.md#processing-records).
+
+## I want to send something to the client
+
+The same shape with `SendDataDirectlyToClient`. With no `clients=` the line goes to every logged-in client. A command does not need this: it returns a `CommandResult`.
+
+```python
+from bastproxy.libs.records import NetworkData, SendDataDirectlyToClient
+
+    def _send_to_client(self) -> None:
+        """Show one line to every logged in client."""
+        SendDataDirectlyToClient(
+            NetworkData(["Hello from the cookbook"], owner_id=f"{self.plugin_id}:_send_to_client")
+        )()
+```
+
+Details: [To the client](plugin-developer-guide.md#to-the-client) and the [data flow](claude/data_flow.md#processing-records).
+
+## I want to create an event and raise it
+
+`event.add` describes the event, `event.raise` raises it with `event_args` as the data.
+
+```python
+    def _raise_greeted(self) -> None:
+        """Create the greeted event and raise it."""
+        self.api("plugins.core.events:event.add")(
+            f"ev_{self.plugin_id}_greeted",
+            self.plugin_id,
+            description=["somebody was greeted"],
+            arg_descriptions={"who": "the name that was greeted"},
+        )
+        self.api("plugins.core.events:event.raise")(
+            f"ev_{self.plugin_id}_greeted", event_args={"who": "world"}
+        )
+```
+
+Details: [Events](plugin-developer-guide.md#events) and the [event system](claude/event_system.md).
+
+## I want to react to an event
+
+Decorate a `_eventcb_` method with `RegisterToEvent`. `{plugin_id}` in the event name is filled from the plugin. The callback reads the record with `event.current.record.get`.
+
+```python
+from bastproxy.plugins.core.events import RegisterToEvent
+
+    @RegisterToEvent(event_name="ev_{plugin_id}_greeted")
+    def _eventcb_greeted(self) -> None:
+        """Remember who was greeted."""
+        record = self.api("plugins.core.events:event.current.record.get")()
+        self.last_greeted = record["who"]
+```
+
+Details: [Events](plugin-developer-guide.md#events) and the [event system](claude/event_system.md).
+
+## I want to add a command
+
+A `_command_*` method that returns a `CommandResult`. Run it as `#bp.test.cookbook.greet Ann`.
+
+```python
+from bastproxy.plugins.core.commands import AddArgument, AddParser, CommandResult
+
+    @AddParser(description="greet somebody")
+    @AddArgument("name", help="who to greet", default="world", nargs="?")
+    def _command_greet(self) -> CommandResult:
+        """Greet somebody."""
+        args = self.api("plugins.core.commands:command.current.args.get")()
+        return CommandResult(True, [f"Hello, {args['name']}!"])
+```
+
+Details: [Commands](plugin-developer-guide.md#commands) and the [command system](claude/command_system.md#command-decorators).
+
+## I want to add a setting and react when it changes
+
+Add the setting in `after_load`. When it changes, the settings plugin raises `ev_<plugin_id>_var_<name>_modified` with `newvalue` and `oldvalue` in the record.
+
+```python
+from bastproxy.plugins._baseplugin import RegisterPluginHook
+from bastproxy.plugins.core.events import RegisterToEvent
+
+    @RegisterPluginHook("after_load")
+    def _phook_cookbook_add_setting(self) -> None:
+        """Add the greeting setting."""
+        self.api("plugins.core.settings:setting.add")(
+            self.plugin_id, "greeting", "Hello", str, "the word that starts a greeting"
+        )
+
+    @RegisterToEvent(event_name="ev_{plugin_id}_var_greeting_modified")
+    def _eventcb_greeting_modified(self) -> None:
+        """Remember the new value of the setting."""
+        record = self.api("plugins.core.events:event.current.record.get")()
+        self.last_greeted = record["newvalue"]
+```
+
+Details: [Events](plugin-developer-guide.md#events) and the [settings system](claude/settings_system.md#setting-events).
+
+## I want to keep data between restarts
+
+A `PersistentDict` is a dict kept in a JSON file in the plugin's data directory. Make it in the `__init__` hook; `sync()` writes it to disk, and the `save` hook is a good place to call it too.
+
+```python
+from bastproxy.libs.persistentdict import PersistentDict
+
+    @RegisterPluginHook("__init__")
+    def _phook_cookbook_init(self) -> None:
+        """Set the attributes the examples fill in."""
+        self.notes = PersistentDict(self.plugin_id, self.plugin_info.data_directory / "notes.txt")
+```
+
+```python
+    def _count_visit(self) -> int:
+        """Count a visit and save the count to disk."""
+        self.notes["visits"] = self.notes.get("visits", 0) + 1
+        self.notes.sync()
+        return int(self.notes["visits"])
+```
+
+Details: [Writing a plugin](plugin-developer-guide.md#writing-a-plugin) and the [record system](claude/record_system.md).
+
+## I want to hide the output of a command I send
+
+Register a command type with `hide_output=True`, queue it, and finish it when the last line of the reply arrives. `hide_end` closes the hiding window on that line. Only a command the queue sends is hidden; a command the user types never is.
+
+```python
+    def _add_hidden_command(self) -> None:
+        """Add a command type whose reply is hidden, and a trigger that ends it."""
+        self.api("plugins.core.mudcmds:type.add")(
+            "cookbook_who",
+            "who",
+            r"^Players online",
+            hide_output=True,
+            hide_end=r"^\d+ players? online",
+            timeout=10,
+        )
+        result = self.api("plugins.core.triggers:trigger.add")(
+            "cookbook_who_end", r"^\d+ players? online"
+        )
+        if result.success:
+            self.api("plugins.core.triggers:trigger.register")(
+                result.trigger.trigger_id, self._who_done
+            )
+
+    def _who_done(self) -> None:
+        """The last line of the reply was seen, so let the queue go on."""
+        self.api("plugins.core.mudcmds:command.finish")("cookbook_who")
+
+    def _run_hidden_command(self) -> None:
+        """Queue the command; the client never sees its reply."""
+        self.api("plugins.core.mudcmds:command.queue")("cookbook_who")
+```
+
+Details: [Hiding a command's output](plugin-developer-guide.md#hiding-a-commands-output) and the [command system](claude/command_system.md).
+
+## I want to show a view in a web client
+
+Register a `view` data provider. `ViewBuilder` makes the view with `@` colour codes converted to spans, and core checks it each time it is served.
+
+```python
+from bastproxy.libs.webview import ViewBuilder
+
+    @RegisterPluginHook("after_load", priority=60)
+    def _phook_cookbook_add_view(self) -> None:
+        """Publish the view as a data provider."""
+        self.api("plugins.core.web:web.provider.add")(
+            self.plugin_id, "status", self._view_snapshot, kind="view", title="Cookbook status"
+        )
+
+    def _view_snapshot(self) -> dict[str, Any]:
+        """Build the view each time it is asked for."""
+        builder = ViewBuilder(self.api("plugins.core.colors:colorcode.to.spans"))
+        return builder.view(builder.text("@GHello@w from the cookbook"), title="Cookbook")
+```
+
+Details: [Serving web pages](plugin-developer-guide.md#serving-web-pages) and the [web system](claude/web_system.md#views).
