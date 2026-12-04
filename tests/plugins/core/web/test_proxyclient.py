@@ -45,6 +45,7 @@ class FakeSocket:
     def __init__(self, view_only: bool = False, peer: tuple[str, int] | None = ("1.2.3.4", 99)):
         self.view_only = view_only
         self.writer = FakeWriter(peer)
+        self.peer = peer
         self.sent: list[dict[str, Any]] = []
         self.waited: list[dict[str, Any]] = []
         self.closed: list[tuple[int, str]] = []

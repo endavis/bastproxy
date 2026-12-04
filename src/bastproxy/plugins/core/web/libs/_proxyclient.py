@@ -331,7 +331,7 @@ class SocketClients:
 
     def opened(self, conn: SocketConnection) -> None:
         """Register a new socket as a proxy client, logged in, and start its writer."""
-        peer = conn.writer.get_extra_info("peername")
+        peer = conn.peer
         addr, port = (str(peer[0]), str(peer[1])) if peer else ("-", "-")
         client = SocketClient(conn, addr, port)
         conn.client_id = client.uuid
