@@ -213,7 +213,8 @@
         "protocol",
         "proxy",
         "connection",
-        "topics"
+        "topics",
+        "view_only"
       ],
       "properties": {
         "v": {
@@ -237,6 +238,9 @@
           "items": {
             "type": "string"
           }
+        },
+        "view_only": {
+          "type": "boolean"
         },
         "topic_hints": {
           "$ref": "#/$defs/topicHints"

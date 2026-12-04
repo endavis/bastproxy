@@ -161,8 +161,12 @@ class WebApp:
         """Read the request's session once: None without a live session, else True if view-only."""
         return self.sessions.lookup(request.cookies.get(SESSION_COOKIE))
 
-    def hello(self, connection_id: str) -> dict[str, Any]:
-        """The first message of a socket; it carries a connection id, never the session id."""
+    def hello(self, connection_id: str, view_only: bool = False) -> dict[str, Any]:
+        """The first message of a socket; it carries a connection id, never the session id.
+
+        ``view_only`` tells the client whether its session may only look, so it can hide
+        write actions instead of probing for them.
+        """
         extra: dict[str, Any] = {}
         hints = self.routes.topic_hints()
         if hints:
@@ -173,6 +177,7 @@ class WebApp:
             proxy=self._proxy_version,
             connection=connection_id,
             topics=self.routes.topics(),
+            view_only=view_only,
             **extra,
         )
 
@@ -596,7 +601,7 @@ class WebServer:
             self.sockets,
             request.cookies.get(SESSION_COOKIE),
             app.sessions.is_valid,
-            app.hello,
+            lambda cid: app.hello(cid, view_only=view_only),
             view_only=view_only,
             resume=request.query.get("resume"),
         )
