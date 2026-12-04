@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 # Project
+from bastproxy.libs.outputlink import LinkedText
 from bastproxy.libs.persistentdict import PersistentDict
 from bastproxy.libs.webview import validate_view
 from bastproxy.plugins.test.cookbook.plugin._cookbook import CookbookPlugin
@@ -246,3 +247,13 @@ def test_menu_view_snapshot_is_valid_and_checked_follows_the_setting(
     result = run(fake, "_menu_view_snapshot")
     validate_view(result)
     assert result["menu"][1]["checked"] is checked
+
+
+def test_command_links_returns_one_linked_line(tmp_path: Path) -> None:
+    result = run(Fake(tmp_path), "_command_links")
+    assert result.success
+    (line,) = result.message
+    assert isinstance(line, LinkedText)
+    assert str(line) == "Click to greet @GAnn@w"
+    (anchor,) = line.links
+    assert anchor.link() == {"command": "test.cookbook.greet", "args": ["Ann"]}

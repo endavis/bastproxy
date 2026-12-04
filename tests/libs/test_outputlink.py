@@ -1,0 +1,160 @@
+"""Tests for links in proxy output lines (#960)."""
+
+import copy
+from typing import Any
+
+import pytest
+
+from bastproxy.libs import webview
+from bastproxy.libs.outputlink import (
+    LinkAnchor,
+    LinkedText,
+    OutputLink,
+    apply_links,
+    link_line,
+)
+from bastproxy.libs.webview import ViewError, validate_link
+from tests.plugins.core.web.schema_check import errors, load_schema
+
+ROOT = load_schema()
+LINK_DEF = ROOT["$defs"]["link"]
+
+
+def _span(text: str, **fields: Any) -> dict[str, Any]:
+    span: dict[str, Any] = {"text": text, "fg": None, "bg": None, "bold": False}
+    span.update(fields)
+    return span
+
+
+def _visible(raw: str) -> str:
+    return raw
+
+
+def test_link_line_builds_text_and_one_anchor() -> None:
+    line = link_line("a ", OutputLink("b", "x.y", ["1"]), " c")
+    assert isinstance(line, LinkedText)
+    assert str(line) == "a b c"
+    assert len(line.links) == 1
+    anchor = line.links[0]
+    assert (anchor.text, anchor.tail) == ("b", " c")
+    assert anchor.link() == {"command": "x.y", "args": ["1"]}
+
+
+def test_string_args_stay_a_string_and_none_leaves_no_key() -> None:
+    assert OutputLink("b", "x.y", "one two").link() == {"command": "x.y", "args": "one two"}
+    assert OutputLink("b", "x.y").link() == {"command": "x.y"}
+
+
+def test_two_links_get_their_own_tails() -> None:
+    line = link_line(OutputLink("a", "x.a"), "-", OutputLink("b", "x.b"), "!")
+    assert [a.tail for a in line.links] == ["-b!", "!"]
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: OutputLink("t", ""),
+        lambda: OutputLink("t", "c" * 257),
+        lambda: OutputLink("t", 5),  # type: ignore[arg-type]
+        lambda: OutputLink("t", "x.y", 5),  # type: ignore[arg-type]
+        lambda: OutputLink("t", "x.y", ["a", 1]),  # type: ignore[list-item]
+        lambda: OutputLink("", "x.y"),
+        lambda: OutputLink("a\nb", "x.y"),
+        lambda: link_line("a\rb"),
+        lambda: link_line(5),  # type: ignore[arg-type]
+    ],
+)
+def test_bad_input_is_refused(build: Any) -> None:
+    with pytest.raises(ValueError):
+        build()
+
+
+@pytest.mark.parametrize(
+    ("link", "valid"),
+    [
+        ({"command": "x.y"}, True),
+        ({"command": "x.y", "args": ["a"]}, True),
+        ({"command": ""}, False),
+        ({"command": "c" * 257}, False),
+        ({"command": 5}, False),
+        ({"command": "x.y", "args": 5}, False),
+        ({"command": "x.y", "args": ["a", 1]}, False),
+    ],
+)
+def test_validate_link_and_the_schema_agree(link: dict[str, Any], valid: bool) -> None:
+    if valid:
+        validate_link(link)
+    else:
+        with pytest.raises(ViewError):
+            validate_link(link)
+    assert (not errors(LINK_DEF, link, ROOT)) is valid
+
+
+def test_the_schema_command_limit_is_the_view_limit() -> None:
+    assert LINK_DEF["properties"]["command"]["maxLength"] == webview.MAX_LINK_COMMAND
+
+
+def test_text_in_front_keeps_the_anchors() -> None:
+    line = link_line("a ", OutputLink("b", "x.y"))
+    joined = "   " + line
+    assert isinstance(joined, LinkedText)
+    assert str(joined) == "   a b"
+    assert joined.links == line.links
+
+
+def test_text_after_extends_the_tails() -> None:
+    line = link_line(OutputLink("b", "x.y"), "?")
+    joined = line + "!"
+    assert isinstance(joined, LinkedText)
+    assert joined.links[0].tail == "?!"
+
+
+def test_other_string_operations_give_plain_text() -> None:
+    line = link_line("a ", OutputLink("b", "x.y"))
+    for result in (f"{line}", "".join([line, "!"]), line[1:], f"{line!s}!"):
+        assert type(result) is str
+
+
+def test_apply_links_splits_a_coloured_span_and_keeps_its_style() -> None:
+    spans = [_span("go to room 12 now", fg=2, bold=True)]
+    anchors = [LinkAnchor("12", " now", "x.goto", ("12",))]
+    result = apply_links(spans, anchors, _visible)
+    assert [s["text"] for s in result] == ["go to room ", "12", " now"]
+    assert all(s["fg"] == 2 and s["bold"] is True for s in result)
+    assert [s.get("link") for s in result] == [None, {"command": "x.goto", "args": ["12"]}, None]
+
+
+def test_apply_links_with_several_links() -> None:
+    spans = [_span("a"), _span(" b ", fg=1), _span("c")]
+    anchors = [LinkAnchor("a", " b c", "x.a"), LinkAnchor("b ", "c", "x.b")]
+    result = apply_links(spans, anchors, _visible)
+    linked = {s["text"]: s["link"]["command"] for s in result if "link" in s}
+    assert linked == {"a": "x.a", "b ": "x.b"}
+    assert "".join(s["text"] for s in result) == "a b c"
+
+
+def test_the_same_text_earlier_in_the_line_is_not_linked() -> None:
+    spans = [_span("12 and 12")]
+    result = apply_links(spans, [LinkAnchor("12", "", "x.goto")], _visible)
+    assert [(s["text"], "link" in s) for s in result] == [("12 and ", False), ("12", True)]
+
+
+def test_a_changed_line_drops_the_link_and_keeps_the_text() -> None:
+    spans = [_span("something else entirely")]
+    result = apply_links(spans, [LinkAnchor("12", "", "x.goto")], _visible)
+    assert result == spans
+
+
+def test_an_overlapping_link_is_skipped() -> None:
+    spans = [_span("abcd")]
+    anchors = [LinkAnchor("abc", "d", "x.one"), LinkAnchor("bcd", "", "x.two")]
+    result = apply_links(spans, anchors, _visible)
+    assert [s["link"]["command"] for s in result if "link" in s] == ["x.one"]
+
+
+def test_apply_links_does_not_change_its_input() -> None:
+    spans = [_span("go 12 now")]
+    anchors = [LinkAnchor("12", " now", "x.goto", ("12",))]
+    before = copy.deepcopy(spans)
+    apply_links(spans, anchors, _visible)
+    assert spans == before

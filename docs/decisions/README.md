@@ -179,3 +179,4 @@ The Issue contains the full discussion; the ADR summarizes the outcome.
 | [0027](0027-optional-web-features-live-in-pluginsweb-and-reach-the-server-through-pluginscoreweb-apis.md) | Optional web features live in plugins.web and reach the server through plugins.core.web APIs | Accepted |
 | [0028](0028-data-providers-send-structured-views-that-core-checks-with-a-hand-written-validator.md) | Data providers send structured views that core checks with a hand-written validator | Accepted |
 | [0029](0029-plugins-add-named-socket-requests-through-webrequestadd.md) | Plugins add named socket requests through web.request.add | Accepted |
+| [0030](0030-output-links-travel-beside-the-text-never-in-it.md) | Output links travel beside the text, never in it | Accepted |

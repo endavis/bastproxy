@@ -196,6 +196,7 @@ nav:
       - ADR-0027 Optional web features live in plugins.web and reach the server through plugins.core.web APIs: decisions/0027-optional-web-features-live-in-pluginsweb-and-reach-the-server-through-pluginscoreweb-apis.md
       - ADR-0028 Data providers send structured views that core checks with a hand-written validator: decisions/0028-data-providers-send-structured-views-that-core-checks-with-a-hand-written-validator.md
       - ADR-0029 Plugins add named socket requests through web.request.add: decisions/0029-plugins-add-named-socket-requests-through-webrequestadd.md
+      - "ADR-0030 Output links travel beside the text, never in it": decisions/0030-output-links-travel-beside-the-text-never-in-it.md
       - ADR-9001 uv: decisions/9001-use-uv-for-package-management.md
       - ADR-9002 doit: decisions/9002-use-doit-for-task-automation.md
       - ADR-9003 ruff: decisions/9003-use-ruff-for-linting-and-formatting.md

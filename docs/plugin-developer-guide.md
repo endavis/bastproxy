@@ -69,6 +69,26 @@ must be logged in unless the line is `prelogin`.
 A command does not need any of this. It returns a `CommandResult`, and the commands plugin sends
 the output to the client that ran it (see [Commands](#commands)).
 
+### Linking text to a command
+
+A line of output can hold text a web client user clicks to run a command. Build the line with `link_line` and return it from a command, or send it in a `NetworkData`:
+
+```python
+from bastproxy.libs.outputlink import OutputLink, link_line
+
+        return CommandResult(
+            True,
+            [link_line("Go to ", OutputLink("room 12", "mapper.goto", ["12"]))],
+        )
+```
+
+- Telnet and MXP clients, the logs and the MUD get the text only, with no markup. Only a web client shows a link, and only on a line the proxy made: MUD output never becomes a link.
+- An f-string, `join`, slice or `format` of the line gives a plain `str`: the text stays and the links are lost. `"   " + line` and `line + "!"` keep them.
+- `command` and `args` follow the rules of a link in a view (`command` 1 to 256 characters; `args` text or a list of text). The `args` are values passed to the command, never run as a command. Never build `command` from text the MUD sent.
+- The text of a link is shown to the user. When it comes from the MUD (a mob or room name), escape it with `plugins.core.colors:colorcode.escape` first.
+
+Details: [Output links](claude/web_system.md#output-links-960) and the [cookbook](plugin-cookbook.md#i-want-to-make-output-a-web-client-can-click).
+
 ### To the MUD
 
 From `src/bastproxy/plugins/core/proxy/plugin/_proxy.py`, the password step after connecting:

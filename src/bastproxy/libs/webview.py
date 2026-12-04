@@ -277,6 +277,18 @@ class _Walk:
             self.node(item, f"{path}[{index}]", depth)
 
 
+def validate_link(value: object) -> None:
+    """Check that ``value`` is a valid link: a ``command`` and optional ``args``.
+
+    The rules and limits are those of a span ``link`` in a view.
+
+    Raises:
+        ViewError: The link is not valid; the message names the reason.
+
+    """
+    _Walk().link(value, "link")
+
+
 def validate_view(data: object) -> None:
     """Check that ``data`` is a valid view, within the depth, node and size limits.
 
