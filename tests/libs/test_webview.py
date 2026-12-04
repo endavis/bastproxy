@@ -2,6 +2,7 @@
 
 import copy
 import json
+import re
 from typing import Any
 
 import pytest
@@ -392,3 +393,98 @@ def test_a_view_refuses_a_center_that_is_not_a_boolean(value: Any) -> None:
     data["center"] = value
     with pytest.raises(ViewError, match="center"):
         validate_view(data)
+
+
+# --- window menu (#958) ---
+
+
+def item(**extra: Any) -> dict[str, Any]:
+    return {"label": "Go", "command": "core.web.status", **extra}
+
+
+MENU_OK: list[tuple[str, list[Any]]] = [
+    ("empty", []),
+    ("minimal", [item()]),
+    ("string args", [item(args="-x")]),
+    ("list args", [item(args=["-x", "a b"])]),
+    ("checked true", [item(checked=True)]),
+    ("checked false", [item(checked=False)]),
+    ("max items", [item() for _ in range(webview.MAX_MENU_ITEMS)]),
+    ("max label", [item(label="x" * webview.MAX_MENU_LABEL)]),
+]
+
+
+@pytest.mark.parametrize(("label", "menu"), MENU_OK, ids=[m[0] for m in MENU_OK])
+def test_a_valid_menu_passes(label: str, menu: list[Any]) -> None:
+    validate_view(view(menu=menu))
+
+
+def test_a_view_without_a_menu_is_valid() -> None:
+    validate_view(view())
+
+
+MENU_BAD: list[tuple[str, Any, str]] = [
+    ("not a list", {"label": "a"}, "menu"),
+    ("too many items", [item() for _ in range(webview.MAX_MENU_ITEMS + 1)], "menu"),
+    ("item not an object", ["x"], "menu[0]"),
+    ("missing label", [{"command": "c"}], "menu[0]"),
+    ("missing command", [{"label": "a"}], "menu[0]"),
+    ("empty label", [item(label="")], "menu[0].label"),
+    ("long label", [item(label="x" * (webview.MAX_MENU_LABEL + 1))], "menu[0].label"),
+    ("non-text label", [item(label=1)], "menu[0].label"),
+    ("newline label", [item(label="a\nb")], "menu[0].label"),
+    ("empty command", [item(command="")], "menu[0].command"),
+    (
+        "long command",
+        [item(command="c" * (webview.MAX_LINK_COMMAND + 1))],
+        "menu[0].command",
+    ),
+    ("non-text command", [item(command=3)], "menu[0].command"),
+    ("bad args", [item(args=3)], "menu[0].args"),
+    ("bad args list", [item(args=["a", 1])], "menu[0].args"),
+    ("non-bool checked", [item(checked="yes")], "menu[0].checked"),
+    ("int checked", [item(checked=1)], "menu[0].checked"),
+    ("unknown key", [item(extra=1)], "menu[0]"),
+]
+
+
+@pytest.mark.parametrize(("label", "menu", "where"), MENU_BAD, ids=[m[0] for m in MENU_BAD])
+def test_an_invalid_menu_is_refused_with_its_location(label: str, menu: Any, where: str) -> None:
+    with pytest.raises(ViewError, match=re.escape(where)):
+        validate_view(view(menu=menu))
+
+
+def test_the_menu_item_builder_makes_the_item_shapes(builder: ViewBuilder) -> None:
+    assert builder.menu_item("Go", "core.web.status") == {
+        "label": "Go",
+        "command": "core.web.status",
+    }
+    assert builder.menu_item("Go", "c", ["-x"], True) == {
+        "label": "Go",
+        "command": "c",
+        "args": ["-x"],
+        "checked": True,
+    }
+    assert builder.menu_item("Go", "c", "-x", False)["checked"] is False
+    assert "checked" not in builder.menu_item("Go", "c", "-x")
+
+
+def test_view_sends_a_menu_only_when_given(builder: ViewBuilder) -> None:
+    assert "menu" not in builder.view(builder.text("a"))
+    assert builder.view(builder.text("a"), menu=[])["menu"] == []
+    result = builder.view(builder.text("a"), menu=[builder.menu_item("Go", "c")])
+    assert result["menu"] == [{"label": "Go", "command": "c"}]
+
+
+def test_the_menu_is_not_mutated_or_shared(builder: ViewBuilder) -> None:
+    menu = [builder.menu_item("Go", "c", ["a"])]
+    before = copy.deepcopy(menu)
+    result = builder.view(builder.text("a"), menu=menu)
+    assert menu == before
+    result["menu"][0]["args"].append("b")
+    assert menu == before
+
+
+def test_view_refuses_a_bad_menu_item(builder: ViewBuilder) -> None:
+    with pytest.raises(ViewError, match="menu"):
+        builder.view(builder.text("a"), menu=[builder.menu_item("", "c")])

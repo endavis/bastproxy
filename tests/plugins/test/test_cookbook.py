@@ -5,6 +5,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+# Third Party
+import pytest
+
 # Project
 from bastproxy.libs.persistentdict import PersistentDict
 from bastproxy.libs.webview import validate_view
@@ -224,3 +227,22 @@ def test_view_snapshot_is_a_valid_view(tmp_path: Path) -> None:
     fake = Fake(tmp_path)
     fake.api = lambda name: to_spans  # type: ignore[method-assign]
     validate_view(run(fake, "_view_snapshot"))
+
+
+@pytest.mark.parametrize(("greeting", "checked"), [("Hello", True), ("Hi", False)])
+def test_menu_view_snapshot_is_valid_and_checked_follows_the_setting(
+    tmp_path: Path, greeting: str, checked: bool
+) -> None:
+    def to_spans(text: str) -> list[dict[str, Any]]:
+        return [{"text": text, "fg": None, "bg": None, "bold": False}]
+
+    fake = Fake(tmp_path, {"plugins.core.settings:setting.get": greeting})
+    recorded = fake.api
+
+    def api(name: str) -> Any:
+        return to_spans if name == "plugins.core.colors:colorcode.to.spans" else recorded(name)
+
+    fake.api = api  # type: ignore[method-assign]
+    result = run(fake, "_menu_view_snapshot")
+    validate_view(result)
+    assert result["menu"][1]["checked"] is checked

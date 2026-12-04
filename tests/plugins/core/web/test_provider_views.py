@@ -174,3 +174,10 @@ async def test_the_data_page_serves_none_of_a_view_as_json_null(env: ViewEnv) ->
     assert route is not None
     result = await route.handler(Request("GET", "/data/test/caller/mobs"))
     assert result == {"kind": "json", "data": None}
+
+
+def test_a_menu_item_is_a_valid_socket_call() -> None:
+    entry = BUILDER.menu_item("Go", "core.web.status", ["-x", "a b"], checked=True)
+    call = {key: value for key, value in entry.items() if key in ("command", "args")}
+    message = {"v": 1, "type": "call", "id": "1", **call}
+    assert is_valid(SOCKET_SCHEMA, message)
