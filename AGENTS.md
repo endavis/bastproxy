@@ -122,6 +122,7 @@ bastproxy is an asyncio MUD proxy with a plugin system. The sections above are s
 - **Architecture notes:** `docs/claude/` describes the API, command, event, plugin, record, settings, timer and trigger systems. Read the relevant page before changing one of them.
 - **Plugin development:** the root `CONTRIBUTING.md` covers plugin structure (its run instructions predate the `src/` layout).
 - **Strictness:** ruff ignores only `ANN401`, so an explicit `Any` is allowed.
+- **Web-facing changes are verified live.** A change to the web plugin, the socket protocol, views, links, command output or anything a web client shows needs a live run against a throwaway proxy and the real web client before the PR; unit tests that build records directly never run the real client (#960, #963). Follow the `live-web-checks` rule (`.claude/rules/live-web-checks.md`).
 
 ## Template Layers and Guarded Docs
 
