@@ -943,7 +943,7 @@ class TriggersPlugin(BasePlugin):
 
         if data == "":
             self._raise_builtin(self.emptyline_id, event_record)
-        elif not self._echoes.consume(data):
+        if not self._echoes.consume(data):
             self._match_line(line, data)
 
         if is_prompt:

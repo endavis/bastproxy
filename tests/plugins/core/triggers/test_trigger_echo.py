@@ -83,3 +83,15 @@ def test_beall_and_all_still_fire(harness: Harness) -> None:
 def test_empty_sent_line_is_not_recorded(harness: Harness) -> None:
     sent(harness, "\r\n")
     assert len(harness._echoes) == 0
+
+
+def test_empty_sent_command_records_nothing(harness: Harness) -> None:
+    sent(harness, "")
+    assert len(harness._echoes) == 0
+
+
+def test_blank_mud_line_leaves_pending_echo_intact(harness: Harness) -> None:
+    harness.add("t", r"^look$")
+    sent(harness, "look")
+    harness.send("")
+    assert harness.send("look") == []

@@ -182,3 +182,9 @@ def test_detail_row_only_when_set(harness: Harness) -> None:
     assert "On Prompt" in shown
     harness.command_args = {"trigger": [harness.item("u").trigger_id]}
     assert "On Prompt" not in "\n".join(harness._command_detail().message)
+
+
+def test_empty_prompt_fires_catch_all_then_prompt(harness: Harness) -> None:
+    harness.add("t", r"^.*$")
+    harness.listen("prompt", "plugins.core.triggers")
+    assert prompt_line(harness, "") == ["t", "prompt"]

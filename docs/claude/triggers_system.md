@@ -175,8 +175,8 @@ def handle_hp_warning(self):
 1. A line that is `internal` is skipped.
 2. If the line is a prompt, `_prompts_seen` is set. Held `on_prompt` events older than `PROMPT_MAX_WAIT` are raised with `prompt=None`. The `beall` trigger's event is raised, if something is registered on it.
 3. The text is `line.noansi`: every terminal escape sequence (colour codes, cursor movement, clearing, OSC 8 links) and, when the line has an MXP mode, MXP markup are removed. C0 controls and 8-bit C1 sequences are kept.
-4. If the text is `""`, the `emptyline` trigger's event is raised (if something is registered on it) and no regex is tried. A line of colour codes only counts as empty; a line of spaces does not.
-5. Otherwise, unless the text is the echo of a line the proxy sent ([Echoed Commands](#echoed-commands)), `_match_line` walks a copy of `_ordered`, lowest `priority` first and, within a priority, in the order added. It skips a trigger that was disabled or removed since the walk began. Each trigger's own compiled regex is matched from the start of the text: `line.colorcoded` for a `matchcolor` trigger, `line.noansi` for any other. `colorcoded` is read only when the first `matchcolor` trigger is reached, and then reused. Triggers whose compiled regex has the same pattern text and flags, and that read the same text, share one match per line (a per-line cache in `_match_line`, #383, used only for triggers flagged `shared_pattern`; `_sync_order` and `_sync_order_remove` keep that flag current, so a trigger with a unique pattern is matched directly); each still gets its own `groupdict()`, so `argtypes` never leak between them.
+4. If the text is `""`, the `emptyline` trigger's event is raised (if something is registered on it). The regex triggers are still tried (step 5). `mud_read` strips trailing whitespace from each ended line before the colour codes come off, so a line of spaces, a line of colour codes only, and a line of colour codes followed by spaces all arrive as `""`. A line of spaces followed by a colour code keeps its spaces and is not empty. An unended prompt line is not stripped.
+5. For every line, empty or not, unless the text is the echo of a line the proxy sent ([Echoed Commands](#echoed-commands)), `_match_line` walks a copy of `_ordered`, lowest `priority` first and, within a priority, in the order added. It skips a trigger that was disabled or removed since the walk began. Each trigger's own compiled regex is matched from the start of the text: `line.colorcoded` for a `matchcolor` trigger, `line.noansi` for any other. `colorcoded` is read only when the first `matchcolor` trigger is reached, and then reused. Triggers whose compiled regex has the same pattern text and flags, and that read the same text, share one match per line (a per-line cache in `_match_line`, #383, used only for triggers flagged `shared_pattern`; `_sync_order` and `_sync_order_remove` keep that flag current, so a trigger with a unique pattern is matched directly); each still gets its own `groupdict()`, so `argtypes` never leak between them.
 6. On a match, a trigger with `when` checks its GMCP conditions (`_conditions_hold`). If one fails, the trigger is skipped for this line: no event, no hit, `stopevaluating` not applied, and a DEBUG line is logged. A trigger without `when` pays only an empty-tuple check. Then the named groups are converted with `argtypes`, a fresh `matches` dictionary is built, and `raisetrigger` raises the trigger's event with `args["line"]`, `args["matches"]` and `args["groups"]`. `groups` is the `match.groups()` tuple: every group by position, as the raw strings argtypes never touch, and `None` for a group that did not take part (#709). `omit` sets `line.send = False` before the callbacks run. An `on_prompt` trigger hides the line at this point too, but holds its event ([Prompt Triggers](#prompt-triggers)).
 7. A trigger with `stopevaluating` that matched ends the walk.
 8. If the line is a prompt (also an empty or echo-skipped one), `_prompt_arrived` raises the held `on_prompt` events, then the built-in `prompt` trigger's event, if something is registered on it ([Prompt Triggers](#prompt-triggers)).
@@ -209,7 +209,7 @@ A trigger added with `on_prompt=True` (also accepted by `trigger.update`) matche
 
 Many MUDs echo a command back as output. So that a trigger does not fire on the echo of a command the proxy itself sent (#545), `_eventcb_record_sent` listens on `ev_to_mud_data_read` and records each sent line that is `internal` (sent by a plugin or trigger, not a client) and normal I/O. The record is an `EchoRecord` (`src/bastproxy/plugins/core/triggers/plugin/_echo.py`) kept in `_echoes`.
 
-- The text recorded is `line.noansi` with the trailing `\r\n` removed. An empty line is not recorded.
+- The text recorded is `line.noansi` with the trailing `\r\n` removed. An empty line is not recorded, so a blank MUD line is never taken as an echo and does not use up a pending entry.
 - When `_eventcb_check_trigger` gets a MUD line whose `line.noansi` equals a recorded entry exactly, it removes that one entry and skips `_match_line`. The line is still sent to clients, and `beall`, `emptyline` and `all` are unaffected; only the regex triggers are skipped.
 - One-shot: an entry skips at most one line. `look at sword` against a recorded `look` still matches and leaves the entry.
 - Bounded: at most `ECHO_MAX_ENTRIES` (20) entries, the oldest dropped first, and an entry older than `ECHO_MAX_AGE` (15.0 seconds) is dropped before each lookup, so a command the MUD never echoes does not linger. Both are module constants, not settings.
@@ -254,10 +254,12 @@ The name-taking APIs build the trigger id from the name and the owner; without `
 The plugin adds four triggers without a regex:
 - **beall**: its event is raised for every MUD line, before the regexes are tried
 - **all**: its event is raised for every MUD line, after the regexes
-- **emptyline**: its event is raised for a line whose text without colour codes is `""`
+- **emptyline**: its event is raised for a line whose text without colour codes is `""`, before the regex triggers are tried
 - **prompt**: its event is raised for a line marked `is_prompt`, after the held `on_prompt` events (#544)
 
-They are added enabled, and the flag is not checked for them (TR-8, #353): each is raised when something is registered on its event, and not otherwise. `trigger.toggle.enable` on them raises no error. They are passed the `ev_to_client_data_modify` event's own record, so `trigger_name` and `trigger_id` are written into it ([Data Flow](data_flow.md), #230). A regex trigger `^$` never fires, because an empty line is not matched against the regexes.
+They are added enabled, and the flag is not checked for them (TR-8, #353): each is raised when something is registered on its event, and not otherwise. `trigger.toggle.enable` on them raises no error. They are passed the `ev_to_client_data_modify` event's own record, so `trigger_name` and `trigger_id` are written into it ([Data Flow](data_flow.md), #230). A regex trigger that can match `""` (`^$`, `^\s*$`, `^.*$`, `^(.*)$`) fires on blank lines too (#947). On a blank line the order is `beall`, `emptyline`, the regex triggers, `prompt` (prompt lines only), `all`.
+
+**Avoiding blank lines.** A catch-all such as `^.*$` also matches blank lines, and so does an `omit` or `stopevaluating` trigger built on it. To match only lines that have text, use `.+` instead of `.*`: `^.+$` does not fire on `""`.
 
 ## The `enabled` Setting
 
@@ -561,9 +563,10 @@ self.api("plugins.core.triggers:trigger.update")(
 2. **Use Raw Strings**: `r"pattern"` to avoid escaping backslashes
 3. **Named Groups**: `(?P<name>pattern)` for clarity
 4. **Non-Capturing**: `(?:pattern)` when you don't need the group
-5. **Start/End Anchors**: `^` and `$` for line boundaries
-6. **Character Classes**: `\d` (digit), `\w` (word), `\s` (whitespace)
-7. **Quantifiers**: `*` (0+), `+` (1+), `?` (0-1), `{n,m}` (range)
+5. **Blank Lines**: `.*` matches an empty line, `.+` does not (#947)
+6. **Start/End Anchors**: `^` and `$` for line boundaries
+7. **Character Classes**: `\d` (digit), `\w` (word), `\s` (whitespace)
+8. **Quantifiers**: `*` (0+), `+` (1+), `?` (0-1), `{n,m}` (range)
 
 ## Performance Notes
 
