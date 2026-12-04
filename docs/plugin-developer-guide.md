@@ -83,7 +83,15 @@ from bastproxy.libs.outputlink import OutputLink, link_line
 ```
 
 - Telnet and MXP clients, the logs and the MUD get the text only, with no markup. Only a web client shows a link, and only on a line the proxy made: MUD output never becomes a link.
-- An f-string, `join`, slice or `format` of the line gives a plain `str`: the text stays and the links are lost. `"   " + line` and `line + "!"` keep them.
+- Only `+` with a `str` keeps the links, so build the line with `link_line` last or add to it with `+`. Every other operation gives a plain `str`: the text stays and the links are lost.
+
+  | Keeps the links | Loses the links |
+  | :--- | :--- |
+  | `"   " + line`, `line + "!"`, `line + other_linked` | f-strings, `str.format`, `%` formatting, `"".join(...)` |
+  | The command output path: the output indent, `simple_output` and the default format, `run_internal_command_from_event`, `NetworkData` and the web `output` payload | slices, `strip`, `ljust`, `center`, `replace`, `upper`, `splitlines`, `line * 2`, `str(line)` |
+  | | `colorcode.to.ansicode` on text with colour codes, `string.center.colored` (they build a new `str`) |
+
+  Convert colour codes and pad a line before you pass it to `link_line`, which takes raw text. A link's text may hold colour codes; the proxy matches it from the end of the line.
 - `command` and `args` follow the rules of a link in a view (`command` 1 to 256 characters; `args` text or a list of text). The `args` are values passed to the command, never run as a command. Never build `command` from text the MUD sent.
 - The text of a link is shown to the user. When it comes from the MUD (a mob or room name), escape it with `plugins.core.colors:colorcode.escape` first.
 

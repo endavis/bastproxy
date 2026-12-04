@@ -46,6 +46,7 @@ A Python object cannot be forged from bytes, so an out-of-band carrier is safe a
 ## Related Issues
 
 - Issue #960: let plugin output carry links that a web client can click
+- Issue #963: keep output links when a command's output is formatted. An end-to-end test (`tests/plugins/core/web/test_output_links_command_end_to_end.py`) runs a command that returns a `link_line` the way a client runs it, in the default and `simple_output` formats, and checks the web `output` payload. It fails without `LinkedText.__radd__`, which keeps the anchors through the output indent.
 - Issue #961: MXP links for proxy output
 - Issue #931: replay of buffered output lines
 
