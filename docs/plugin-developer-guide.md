@@ -271,11 +271,17 @@ across plugins follows `is_character_active_priority`. Use it instead of overrid
 `_eventcb_baseplugin_after_character_is_active`:
 
 ```python
+from bastproxy.libs.records import NetworkData, SendDataDirectlyToMud
+
     @RegisterPluginHook("character_active", priority=50)
     def _phook_request_state(self) -> None:
         """Ask the MUD for the current state."""
-        self.api("plugins.core.commands:command.run")("score")
+        SendDataDirectlyToMud(NetworkData(["score"], owner_id=f"{self.plugin_id}:_phook_request_state"))()
 ```
+
+`command.run` is not the way to send a MUD command: it takes a plugin id and a command name and runs a `#bp`
+command. Send with `SendDataDirectlyToMud`, as in [To the MUD](#to-the-mud). To wait for the
+answer, see [Waiting for output](#waiting-for-output).
 
 The base class registers its own hooks at fixed priorities, which decides the order against yours;
 see [plugin hooks](claude/plugin_system.md#plugin-hooks) for the table.
