@@ -514,9 +514,13 @@ Plugin hooks allow plugins to register functions to be called at specific lifecy
    - Use for: Requesting state that needs a logged-in character
 
    ```python
+   from bastproxy.libs.records import NetworkData, SendDataDirectlyToMud
+
    @RegisterPluginHook("character_active", priority=50)
    def _phook_request_state(self):
-       self.api("plugins.core.commands:command.run")("score")
+       SendDataDirectlyToMud(
+           NetworkData(["score"], owner_id=f"{self.plugin_id}:_phook_request_state")
+       )()
    ```
 
 5. **`uninitialize`**: Called before plugin is unloaded
