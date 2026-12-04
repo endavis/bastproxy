@@ -106,7 +106,16 @@ async def test_hello_carries_a_connection_id_and_no_session_id(env: Env) -> None
         assert isinstance(hello["connection"], str)
         assert hello["connection"] != env.sid
         assert env.sid not in json.dumps(hello)
-        assert set(hello) == {"v", "type", "protocol", "proxy", "connection", "topics"}
+        assert set(hello) == {
+            "v",
+            "type",
+            "protocol",
+            "proxy",
+            "connection",
+            "topics",
+            "view_only",
+        }
+        assert hello["view_only"] is False
         assert hello["topics"] == []
         assert env.server.sockets.count() == 1
     await wait_for(lambda: env.server.sockets.count() == 0)

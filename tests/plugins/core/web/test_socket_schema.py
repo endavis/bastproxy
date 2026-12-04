@@ -656,6 +656,7 @@ def test_a_valid_sample_of_each_server_type_passes() -> None:
             "proxy": "1",
             "connection": "c",
             "topics": ["a.b"],
+            "view_only": False,
         },
         {"v": 1, "type": "output", "spans": [span], "prompt": True, "record": "r"},
         {"v": 1, "type": "snapshot", "topic": "t", "data": None},
@@ -709,6 +710,7 @@ HINTED_HELLO: dict[str, Any] = {
     "proxy": "1",
     "connection": "c",
     "topics": ["a.b"],
+    "view_only": False,
     "topic_hints": {
         "a.b": {
             "title": "T",
@@ -754,6 +756,41 @@ async def test_a_live_hello_with_topic_hints_is_valid(live: Live) -> None:
         hello = await receive(conn)
     assert hello["topic_hints"] == {"test.caller.hinted": {"empty": "none"}}
     assert_valid(hello)
+
+
+# ---- hello view_only (#956)
+
+
+def test_hello_view_only_is_true_for_a_view_only_session_and_false_otherwise() -> None:
+    app = WebApp(PageStore(), sessions=SessionStore(), proxy_version="1")
+    assert app.hello("c", view_only=True)["view_only"] is True
+    assert app.hello("c", view_only=False)["view_only"] is False
+    assert app.hello("c")["view_only"] is False
+
+
+def test_the_schema_accepts_hello_view_only_true_and_false() -> None:
+    assert_valid({**HINTED_HELLO, "view_only": True})
+    assert_valid({**HINTED_HELLO, "view_only": False})
+
+
+def test_a_hello_without_view_only_or_with_a_non_boolean_is_invalid() -> None:
+    without = {k: v for k, v in HINTED_HELLO.items() if k != "view_only"}
+    assert not valid(without)
+    assert not valid({**HINTED_HELLO, "view_only": "yes"})
+
+
+async def test_a_live_hello_reports_view_only_per_session(live: Live) -> None:
+    async with await live.open() as conn:
+        full = await receive(conn)
+    assert full["view_only"] is False
+    assert_valid(full)
+    app = live.server._app
+    assert app is not None
+    live.sid = app.sessions.create(3600, view_only=True)
+    async with await live.open() as conn:
+        view = await receive(conn)
+    assert view["view_only"] is True
+    assert_valid(view)
 
 
 # ---- replay messages (#931)

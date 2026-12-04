@@ -118,7 +118,7 @@ A request that core refuses before it reaches the plugin is an `error` message c
 
 ## View-only sessions
 
-A view-only session (from `#bp.core.web.viewlogin`) can `list` and `load` layouts but cannot change them. `save`, `rename`, `delete` and `default` are refused with `error` `view_only` and the file is not touched.
+A client learns it is view-only from `view_only` in the `hello` message, so it can hide the write actions. A view-only session (from `#bp.core.web.viewlogin`) can `list` and `load` layouts but cannot change them. `save`, `rename`, `delete` and `default` are refused with `error` `view_only` and the file is not touched.
 
 ## Storage
 
