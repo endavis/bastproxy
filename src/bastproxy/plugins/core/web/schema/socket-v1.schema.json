@@ -60,6 +60,80 @@
       },
       "additionalProperties": false
     },
+    "outputSpan": {
+      "description": "A span of a proxy output line: a span that may also carry a link, which a client shows as clickable text. Only lines the proxy made carry one; MUD output never does.",
+      "type": "object",
+      "required": [
+        "text",
+        "fg",
+        "bg",
+        "bold"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "fg": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            }
+          ]
+        },
+        "bg": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            }
+          ]
+        },
+        "bold": {
+          "type": "boolean"
+        },
+        "link": {
+          "$ref": "#/$defs/link"
+        }
+      },
+      "additionalProperties": false
+    },
+    "link": {
+      "description": "What a click runs: the command and args of a socket call message, so session permissions apply.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "args": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "additionalProperties": false
+    },
     "reply": {
       "description": "The reply of a command: one list of spans per output line, and the data the command set (else null).",
       "type": "object",
@@ -303,7 +377,7 @@
       "additionalProperties": false
     },
     "output": {
-      "description": "One line of MUD output as spans; record is the line's id.",
+      "description": "One line of output as spans; record is the line's id. A span of a line the proxy made may carry a link: a click runs it as a call. MUD output never has one.",
       "type": "object",
       "required": [
         "v",
@@ -322,7 +396,7 @@
         "spans": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/span"
+            "$ref": "#/$defs/outputSpan"
           }
         },
         "prompt": {

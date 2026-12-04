@@ -21,6 +21,7 @@ from bastproxy.libs.api import API
 from bastproxy.libs.logger import echo_off_placeholder, get_logger
 from bastproxy.libs.net import mxp
 from bastproxy.libs.net.naws import DEFAULT_ROWS, WINDOW_SIZE
+from bastproxy.libs.outputlink import apply_links
 from bastproxy.libs.records import (
     NetworkData,
     NetworkDataLine,
@@ -48,10 +49,23 @@ CONN_TYPE = "websocket"
 RECORD_ID = re.compile(r"[0-9a-f]{32}")
 
 
+def _visible(api: Any, raw: str) -> str:
+    """The text a client sees for ``raw`` (text with colour codes): the span texts joined."""
+    ansi = api("plugins.core.colors:colorcode.to.ansicode")(raw)
+    spans = api("plugins.core.colors:ansicode.to.spans")(ansi)
+    return "".join(str(span["text"]) for span in spans)
+
+
 def output_payload(api: Any, line: NetworkDataLine) -> dict[str, Any]:
-    """The ``output`` message for a line: its text as colour spans."""
+    """The ``output`` message for a line: its text as colour spans.
+
+    A line the proxy made may carry links (#960); they become the ``link`` of the spans. A line
+    from the MUD never gets one, whatever its ``links`` hold.
+    """
     text = cast(str, mxp.render_for_client(line, False)).rstrip("\r\n")
     spans = api("plugins.core.colors:ansicode.to.spans")(text)
+    if line.internal and line.links:
+        spans = apply_links(spans, line.links, lambda raw: _visible(api, raw))
     return envelope("output", spans=spans, prompt=bool(line.is_prompt), record=line.uuid)
 
 

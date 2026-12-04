@@ -16,6 +16,7 @@ from typing import Any
 
 # 3rd Party
 # Project
+from bastproxy.libs.outputlink import OutputLink, link_line
 from bastproxy.libs.persistentdict import PersistentDict
 from bastproxy.libs.records import NetworkData, SendDataDirectlyToClient, SendDataDirectlyToMud
 from bastproxy.libs.webview import ViewBuilder
@@ -122,6 +123,15 @@ class CookbookPlugin(BasePlugin):
         """Greet somebody."""
         args = self.api("plugins.core.commands:command.current.args.get")()
         return CommandResult(True, [f"Hello, {args['name']}!"])
+
+    # I want to make output a web client can click
+    @AddParser(description="show a line a web client can click")
+    def _command_links(self) -> CommandResult:
+        """Show a line with a link that runs the greet command."""
+        return CommandResult(
+            True,
+            [link_line("Click to greet ", OutputLink("@GAnn@w", "test.cookbook.greet", ["Ann"]))],
+        )
 
     # I want to add a setting and react when it changes
     @RegisterPluginHook("after_load")

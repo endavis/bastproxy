@@ -1,0 +1,203 @@
+# Project: bastproxy
+# Filename: libs/outputlink.py
+#
+# File Description: links in a line of proxy output that a web client can click
+#
+# By: Bast
+"""Links in a line of proxy output that a web client can click (#960).
+
+A plugin builds a line with ``link_line``. It returns a ``LinkedText``: a ``str`` with the line's
+text, plus ``links``, the anchors of the links in it. The links travel beside the text, never in
+it, so a Telnet or MXP client, a log and the MUD see the same text as for any line. Only the web
+socket renderer reads the anchors, and only for a line the proxy made.
+
+A Python object cannot be forged from bytes: what the MUD sends is decoded to a plain ``str``,
+so it can never be a ``LinkedText``. That is why the carrier is not colour-code or ANSI markup,
+which MUD text could imitate.
+
+An anchor holds the raw text of its link and the raw text after it (its tail), so ``apply_links``
+finds the link counted from the end of the rendered line, whatever a preamble or an indent added
+in front. If the rendered text is not at that spot, the link is dropped and the text stays.
+
+``+`` with a ``str`` keeps the anchors (``"  " + line``, ``line + "!"``). Every other ``str``
+operation (f-strings, ``join``, slicing, ``format``) returns a plain ``str`` and drops the links.
+
+This module knows nothing about colour codes: ``apply_links`` takes a function that gives the
+visible text of a raw string.
+"""
+
+# Standard Library
+import itertools
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from bastproxy.libs.webview import validate_link
+
+
+def _check_text(text: str, what: str) -> None:
+    """Refuse text with a line break: a link sits inside one line."""
+    if "\r" in text or "\n" in text:
+        msg = f"{what} must not contain a line break"
+        raise ValueError(msg)
+
+
+def _link_data(command: str, args: object) -> dict[str, Any]:
+    """The ``command`` and ``args`` of a link as the plain data a socket message carries."""
+    result: dict[str, Any] = {"command": command}
+    if args is not None:
+        result["args"] = list(args) if isinstance(args, tuple) else args
+    return result
+
+
+@dataclass(frozen=True)
+class OutputLink:
+    """A piece of text that runs a command when a web client user clicks it.
+
+    ``command`` and ``args`` follow the rules and limits of a link in a view span. Never build
+    ``command`` from text the MUD sent; ``args`` are values and are never run as a command.
+
+    Raises:
+        ValueError: The text is empty or has a line break, or the command or args are not valid
+            (``ViewError`` is a ``ValueError``).
+
+    """
+
+    text: str
+    command: str
+    args: str | tuple[str, ...] | list[str] | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.text, str) or not self.text:
+            msg = "link text must be non-empty text"
+            raise ValueError(msg)
+        _check_text(self.text, "link text")
+        if isinstance(self.args, list):
+            object.__setattr__(self, "args", tuple(self.args))
+        validate_link(self.link())
+
+    def link(self) -> dict[str, Any]:
+        """The link as plain data: ``command`` and, when set, ``args`` (text or a list)."""
+        return _link_data(self.command, self.args)
+
+
+@dataclass(frozen=True)
+class LinkAnchor:
+    """A link in a line: its raw text, the raw text after it, and the command it runs."""
+
+    text: str
+    tail: str
+    command: str
+    args: str | tuple[str, ...] | None = None
+
+    def link(self) -> dict[str, Any]:
+        """The link as plain data: ``command`` and, when set, ``args`` (text or a list)."""
+        return _link_data(self.command, self.args)
+
+
+class LinkedText(str):
+    """A ``str`` that also holds the ``links`` in it. See the module docstring for the rules."""
+
+    links: tuple[LinkAnchor, ...]
+
+    def __new__(cls, value: str = "", links: Sequence[LinkAnchor] = ()) -> "LinkedText":
+        """Make the text with its link anchors."""
+        obj = super().__new__(cls, value)
+        obj.links = tuple(links)
+        return obj
+
+    def __radd__(self, other: object) -> "LinkedText":
+        """``"text" + linked``: the text goes in front, so the anchors stay as they are."""
+        if isinstance(other, str):
+            return LinkedText(str.__add__(other, str(self)), self.links)
+        return NotImplemented
+
+    def __add__(self, other: object) -> "LinkedText":
+        """``linked + "text"``: the text goes after, so it joins the tail of each anchor."""
+        if not isinstance(other, str):
+            return NotImplemented
+        tail = str(other)
+        links = [LinkAnchor(a.text, a.tail + tail, a.command, a.args) for a in self.links]
+        if isinstance(other, LinkedText):
+            links.extend(other.links)
+        return LinkedText(str(self) + tail, links)
+
+
+def link_line(*parts: str | OutputLink) -> LinkedText:
+    """Build one line of output from text and links.
+
+    Raises:
+        ValueError: A text part has a line break, or a part is neither text nor an ``OutputLink``.
+
+    """
+    raw: list[str] = []
+    items: Sequence[object] = parts
+    for part in items:
+        if isinstance(part, OutputLink):
+            raw.append(part.text)
+        elif isinstance(part, str):
+            _check_text(part, "line text")
+            raw.append(part)
+        else:
+            msg = f"a line part must be text or an OutputLink, not {type(part).__name__}"
+            raise ValueError(msg)
+    anchors = [
+        LinkAnchor(
+            part.text,
+            "".join(raw[index + 1 :]),
+            part.command,
+            tuple(part.args) if isinstance(part.args, list) else part.args,
+        )
+        for index, part in enumerate(parts)
+        if isinstance(part, OutputLink)
+    ]
+    return LinkedText("".join(raw), anchors)
+
+
+def apply_links(
+    spans: list[dict[str, Any]],
+    anchors: Sequence[LinkAnchor],
+    visible: Callable[[str], str],
+) -> list[dict[str, Any]]:
+    """Return new spans where each anchor's link text carries its ``link``.
+
+    ``visible`` gives the text a client sees for a raw string. An anchor is placed counted from
+    the end of the joined span text; it is skipped when the text at that spot is not its link
+    text, or when it overlaps one already placed. The input spans are not changed.
+    """
+    full = "".join(str(span["text"]) for span in spans)
+    placed: list[tuple[int, int, dict[str, Any]]] = []
+    for anchor in anchors:
+        shown = visible(anchor.text)
+        if not shown:
+            continue
+        end = len(full) - len(visible(anchor.tail))
+        start = end - len(shown)
+        if start < 0 or full[start:end] != shown:
+            continue
+        if any(start < p_end and p_start < end for p_start, p_end, _ in placed):
+            continue
+        placed.append((start, end, anchor.link()))
+    placed.sort(key=lambda item: item[0])
+    result: list[dict[str, Any]] = []
+    offset = 0
+    for span in spans:
+        text = str(span["text"])
+        cuts = {0, len(text)}
+        for start, end, _ in placed:
+            for point in (start - offset, end - offset):
+                if 0 < point < len(text):
+                    cuts.add(point)
+        ordered = sorted(cuts)
+        for low, high in itertools.pairwise(ordered):
+            piece = dict(span)
+            piece["text"] = text[low:high]
+            for start, end, link in placed:
+                if start <= offset + low and offset + high <= end:
+                    piece["link"] = dict(link)
+                    break
+            result.append(piece)
+        if not text:
+            result.append(dict(span))
+        offset += len(text)
+    return result

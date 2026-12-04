@@ -140,6 +140,24 @@ from bastproxy.libs.records import NetworkData, SendDataDirectlyToClient
 
 Details: [To the client](plugin-developer-guide.md#to-the-client) and the [data flow](claude/data_flow.md#processing-records).
 
+### I want to make output a web client can click
+
+`link_line` builds a line with text that runs a command when a web client user clicks it. Every other client gets the text alone. Run it as `#bp.test.cookbook.links`.
+
+```python
+from bastproxy.libs.outputlink import OutputLink, link_line
+
+    @AddParser(description="show a line a web client can click")
+    def _command_links(self) -> CommandResult:
+        """Show a line with a link that runs the greet command."""
+        return CommandResult(
+            True,
+            [link_line("Click to greet ", OutputLink("@GAnn@w", "test.cookbook.greet", ["Ann"]))],
+        )
+```
+
+An f-string, `join` or slice of the line gives plain text and drops its links. Details: [Linking text to a command](plugin-developer-guide.md#linking-text-to-a-command) and the [web system](claude/web_system.md#output-links-960).
+
 ## I want to create an event and raise it
 
 `event.add` describes the event, `event.raise` raises it with `event_args` as the data.

@@ -16,6 +16,7 @@ from pydatatracker import TrackedAttr, TrackedList
 from bastproxy.libs.api import API
 from bastproxy.libs.logger import echo_off_placeholder, get_logger
 from bastproxy.libs.net import mxp
+from bastproxy.libs.outputlink import LinkAnchor, LinkedText
 from bastproxy.libs.records.enums import LineType, Originated
 from bastproxy.libs.records.tracking import (
     TrackedRecordMixin,
@@ -39,6 +40,7 @@ _LINE_FIELDS = (
     "line_type",
     "split_from",
     "mxp_mode",
+    "links",
 )
 # The fields a lock freezes. was_sent stays writable because the network layer sets it after
 # the line is locked. originated, line_type and split_from are tracked so the lock freezes them
@@ -46,7 +48,7 @@ _LINE_FIELDS = (
 _LOCKED_FIELDS = tuple(name for name in _LINE_FIELDS if name != "was_sent")
 # Fields the detail view does not list as monitored rows: line_modified has its own row, and
 # originated and line_type already show through get_attributes_to_format.
-_UNMONITORED_ROWS = ("line_modified", "originated", "line_type", "split_from")
+_UNMONITORED_ROWS = ("line_modified", "originated", "line_type", "split_from", "links")
 
 
 class NetworkDataLine(TrackedRecordMixin, TrackedAttr):
@@ -95,6 +97,13 @@ class NetworkDataLine(TrackedRecordMixin, TrackedAttr):
         )
         self._init_record()
         self._line_locked = False
+        # Links ride beside the text and only a proxy-made line keeps them: a line from the MUD
+        # never has any (#960).
+        links: tuple[LinkAnchor, ...] = ()
+        if isinstance(line, LinkedText):
+            if originated is Originated.INTERNAL:
+                links = line.links
+            line = str(line)
         if originated is not Originated.INTERNAL and (
             (isinstance(line, str) and ("\n" in line or "\r" in line))
             or (isinstance(line, (bytes, bytearray)) and (b"\n" in line or b"\r" in line))
@@ -127,6 +136,8 @@ class NetworkDataLine(TrackedRecordMixin, TrackedAttr):
         # The MXP mode at the start of the line when it came from a MUD with MXP enabled, else
         # None (#61). Set before the line is locked.
         self.mxp_mode: mxp.MxpMode | None = None
+        # Anchors of the links in the text, set only on an internal line (#960).
+        self.links: tuple[LinkAnchor, ...] = links
 
         # preamble defaults to True because a large percentage
         # of the data that is internal will need it
