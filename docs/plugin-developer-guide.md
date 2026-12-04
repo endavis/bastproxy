@@ -13,7 +13,8 @@ tags:
 This page is the path through writing a plugin. Each section gives a short how-to with excerpts
 from code that ships with bastproxy, then links to the architecture page that holds the detail.
 The pages under `docs/claude/` are organised by system; this one is organised by what a plugin
-author does.
+author does. For short worked examples organised as "I want to ...", see the
+[Plugin Cookbook](plugin-cookbook.md).
 
 Every excerpt names its source file. The API names in this page are checked against the source by
 `tests/test_plugin_developer_guide.py`.

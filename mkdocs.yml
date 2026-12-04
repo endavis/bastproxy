@@ -101,6 +101,7 @@ validation:
 nav:
   - Home: index.md
   - Plugin Developer Guide: plugin-developer-guide.md
+  - Plugin Cookbook: plugin-cookbook.md
   - Web Server: web-server.md
   - Client Features:
       - Actions: client/actions.md

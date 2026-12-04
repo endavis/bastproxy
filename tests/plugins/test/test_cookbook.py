@@ -1,0 +1,226 @@
+"""Each example in the cookbook plugin runs against a recording fake API (#935)."""
+
+# Standard Library
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+# Project
+from bastproxy.libs.persistentdict import PersistentDict
+from bastproxy.libs.webview import validate_view
+from bastproxy.plugins.test.cookbook.plugin._cookbook import CookbookPlugin
+
+PLUGIN_ID = "plugins.test.cookbook"
+Call = tuple[str, tuple[Any, ...], dict[str, Any]]
+
+
+class Fake:
+    """Stands in for the plugin: records API calls and returns what a test set."""
+
+    plugin_id = PLUGIN_ID
+
+    def __init__(self, tmp_path: Path, returns: dict[str, Any] | None = None) -> None:
+        self.calls: list[Call] = []
+        self.returns = returns or {}
+        self.plugin_info = SimpleNamespace(data_directory=tmp_path)
+        self.notes = PersistentDict(PLUGIN_ID, tmp_path / "notes.txt")
+        self.last_said: tuple[str, str] | None = None
+        self.last_vitals: dict[str, Any] = {}
+        self.last_greeted = ""
+
+    def api(self, name: str) -> Any:
+        def call(*args: Any, **kwargs: Any) -> Any:
+            self.calls.append((name, args, kwargs))
+            return self.returns.get(name)
+
+        return call
+
+    def __getattr__(self, name: str) -> Any:
+        # the examples call their own helpers (_trigger_say, _on_timer, ...)
+        method = getattr(CookbookPlugin, name)
+        return lambda *a, **k: method(self, *a, **k)
+
+    def names(self) -> list[str]:
+        return [name for name, _, _ in self.calls]
+
+
+def run(fake: Fake, method: str, *args: Any) -> Any:
+    func = getattr(CookbookPlugin, method)
+    return getattr(func, "__wrapped__", func)(fake, *args)
+
+
+def test_trigger_is_added_and_registered(tmp_path: Path) -> None:
+    result = SimpleNamespace(success=True, trigger=SimpleNamespace(trigger_id="t_x"))
+    fake = Fake(tmp_path, {"plugins.core.triggers:trigger.add": result})
+    run(fake, "_phook_cookbook_add_trigger")
+    assert fake.names() == [
+        "plugins.core.triggers:trigger.add",
+        "plugins.core.triggers:trigger.register",
+    ]
+    assert fake.calls[1][1][0] == "t_x"
+
+
+def test_trigger_is_not_registered_when_the_add_fails(tmp_path: Path) -> None:
+    fake = Fake(tmp_path, {"plugins.core.triggers:trigger.add": SimpleNamespace(success=False)})
+    run(fake, "_phook_cookbook_add_trigger")
+    assert fake.names() == ["plugins.core.triggers:trigger.add"]
+
+
+def test_trigger_callback_reads_the_named_groups(tmp_path: Path) -> None:
+    record = {"matches": {"who": "Bob", "what": "hello"}}
+    fake = Fake(tmp_path, {"plugins.core.events:event.current.record.get": record})
+    run(fake, "_trigger_say")
+    assert fake.last_said == ("Bob", "hello")
+
+
+def test_gmcp_value_is_read_with_a_default(tmp_path: Path) -> None:
+    fake = Fake(tmp_path, {"libs.net.protocols:gmcp.value.get": 42})
+    assert run(fake, "_read_hp") == 42
+    assert fake.calls[0][1] == ("Char.Vitals.hp", 0)
+
+
+def test_gmcp_event_keeps_the_data(tmp_path: Path) -> None:
+    fake = Fake(tmp_path, {"plugins.core.events:event.current.record.get": {"data": {"hp": 5}}})
+    run(fake, "_eventcb_vitals")
+    assert fake.last_vitals == {"hp": 5}
+
+
+def test_timer_is_added_and_its_callback_counts(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    run(fake, "_start_timer")
+    name, args, _ = fake.calls[0]
+    assert name == "plugins.core.timers:timer.add"
+    assert args[0] == "cookbook_tick"
+    assert args[2] == 60
+    run(fake, "_on_timer")
+    run(fake, "_on_timer")
+    assert fake.notes["ticks"] == 2
+
+
+def test_other_plugin_is_called_through_the_api(tmp_path: Path) -> None:
+    fake = Fake(
+        tmp_path,
+        {
+            "libs.api:api.exists": True,
+            "plugins.core.commands:command.run": (True, ["info"]),
+        },
+    )
+    assert run(fake, "_ask_proxy") == ["info"]
+    assert fake.calls[1][1] == ("plugins.core.proxy", "info")
+
+
+def test_other_plugin_is_skipped_when_the_api_is_missing(tmp_path: Path) -> None:
+    fake = Fake(tmp_path, {"libs.api:api.exists": False})
+    assert run(fake, "_ask_proxy") == []
+    assert fake.names() == ["libs.api:api.exists"]
+
+
+def test_send_to_mud_builds_the_record(tmp_path: Path, monkeypatch: Any) -> None:
+    sent: list[Any] = []
+
+    class Rec:
+        def __init__(self, data: Any) -> None:
+            self.data = data
+
+        def __call__(self) -> None:
+            sent.append(self.data)
+
+    monkeypatch.setattr(
+        "bastproxy.plugins.test.cookbook.plugin._cookbook.SendDataDirectlyToMud", Rec
+    )
+    run(Fake(tmp_path), "_send_to_mud")
+    assert [str(line) for line in sent[0]] == ["look"]
+
+
+def test_send_to_client_builds_the_record(tmp_path: Path, monkeypatch: Any) -> None:
+    sent: list[Any] = []
+
+    class Rec:
+        def __init__(self, data: Any) -> None:
+            self.data = data
+
+        def __call__(self) -> None:
+            sent.append(self.data)
+
+    monkeypatch.setattr(
+        "bastproxy.plugins.test.cookbook.plugin._cookbook.SendDataDirectlyToClient", Rec
+    )
+    run(Fake(tmp_path), "_send_to_client")
+    assert [str(line) for line in sent[0]] == ["Hello from the cookbook"]
+
+
+def test_event_is_created_and_raised(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    run(fake, "_raise_greeted")
+    assert fake.names() == ["plugins.core.events:event.add", "plugins.core.events:event.raise"]
+    assert fake.calls[1][1] == (f"ev_{PLUGIN_ID}_greeted",)
+    assert fake.calls[1][2] == {"event_args": {"who": "world"}}
+
+
+def test_event_callback_reads_the_record(tmp_path: Path) -> None:
+    fake = Fake(tmp_path, {"plugins.core.events:event.current.record.get": {"who": "world"}})
+    run(fake, "_eventcb_greeted")
+    assert fake.last_greeted == "world"
+
+
+def test_command_greets_by_name(tmp_path: Path) -> None:
+    fake = Fake(tmp_path, {"plugins.core.commands:command.current.args.get": {"name": "Ann"}})
+    result = run(fake, "_command_greet")
+    assert result.success
+    assert result.message == ["Hello, Ann!"]
+
+
+def test_setting_is_added_and_a_change_is_seen(tmp_path: Path) -> None:
+    fake = Fake(tmp_path, {"plugins.core.events:event.current.record.get": {"newvalue": "Hi"}})
+    run(fake, "_phook_cookbook_add_setting")
+    assert fake.calls[0][1] == (
+        PLUGIN_ID,
+        "greeting",
+        "Hello",
+        str,
+        "the word that starts a greeting",
+    )
+    run(fake, "_eventcb_greeting_modified")
+    assert fake.last_greeted == "Hi"
+
+
+def test_persistent_dict_round_trip(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert run(fake, "_count_visit") == 1
+    assert run(fake, "_count_visit") == 2
+    assert PersistentDict(PLUGIN_ID, tmp_path / "notes.txt")["visits"] == 2
+
+
+def test_hidden_command_is_added_queued_and_finished(tmp_path: Path) -> None:
+    result = SimpleNamespace(success=True, trigger=SimpleNamespace(trigger_id="t_who"))
+    fake = Fake(tmp_path, {"plugins.core.triggers:trigger.add": result})
+    run(fake, "_add_hidden_command")
+    name, args, kwargs = fake.calls[0]
+    assert name == "plugins.core.mudcmds:type.add"
+    assert args[0] == "cookbook_who"
+    assert kwargs["hide_output"] is True
+    assert "hide_end" in kwargs
+    run(fake, "_run_hidden_command")
+    run(fake, "_who_done")
+    assert fake.names()[-2:] == [
+        "plugins.core.mudcmds:command.queue",
+        "plugins.core.mudcmds:command.finish",
+    ]
+
+
+def test_provider_is_added_as_a_view(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    run(fake, "_phook_cookbook_add_view")
+    name, args, kwargs = fake.calls[0]
+    assert name == "plugins.core.web:web.provider.add"
+    assert args[:2] == (PLUGIN_ID, "status")
+    assert kwargs["kind"] == "view"
+
+
+def test_view_snapshot_is_a_valid_view(tmp_path: Path) -> None:
+    def to_spans(text: str) -> list[dict[str, Any]]:
+        return [{"text": text, "fg": None, "bg": None, "bold": False}]
+
+    fake = Fake(tmp_path)
+    fake.api = lambda name: to_spans  # type: ignore[method-assign]
+    validate_view(run(fake, "_view_snapshot"))
