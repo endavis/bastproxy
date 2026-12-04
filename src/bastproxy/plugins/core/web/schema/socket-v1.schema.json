@@ -115,7 +115,8 @@
         "unknown_topic",
         "snapshot_failed",
         "topic_removed",
-        "view_only"
+        "view_only",
+        "unknown_request"
       ]
     },
     "closeCode": {
@@ -173,6 +174,9 @@
           "$ref": "#/$defs/result"
         },
         {
+          "$ref": "#/$defs/response"
+        },
+        {
           "$ref": "#/$defs/error"
         }
       ]
@@ -194,6 +198,9 @@
         },
         {
           "$ref": "#/$defs/call"
+        },
+        {
+          "$ref": "#/$defs/request"
         }
       ]
     },
@@ -474,8 +481,88 @@
         }
       ]
     },
+    "response": {
+      "description": "The answer of a plugin's handler to a request. With ok false it carries a code and a message: the handler's own code, or the core codes error (the handler failed) and timeout (no answer in 25 seconds).",
+      "oneOf": [
+        {
+          "description": "A request that succeeded; data is the handler's JSON value.",
+          "type": "object",
+          "required": [
+            "v",
+            "type",
+            "id",
+            "name",
+            "ok",
+            "data"
+          ],
+          "properties": {
+            "v": {
+              "$ref": "#/$defs/version"
+            },
+            "type": {
+              "const": "response"
+            },
+            "id": {
+              "$ref": "#/$defs/callId"
+            },
+            "name": {
+              "$ref": "#/$defs/requestName"
+            },
+            "ok": {
+              "const": true
+            },
+            "data": {}
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "A request that failed.",
+          "type": "object",
+          "required": [
+            "v",
+            "type",
+            "id",
+            "name",
+            "ok",
+            "code",
+            "message"
+          ],
+          "properties": {
+            "v": {
+              "$ref": "#/$defs/version"
+            },
+            "type": {
+              "const": "response"
+            },
+            "id": {
+              "$ref": "#/$defs/callId"
+            },
+            "name": {
+              "$ref": "#/$defs/requestName"
+            },
+            "ok": {
+              "const": false
+            },
+            "code": {
+              "type": "string",
+              "minLength": 1
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "requestName": {
+      "description": "The full name of a request a plugin added: the plugin path with dots and the request name, such as web.layouts.save.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
     "error": {
-      "description": "An error; for names the client message type it answers, topic the topic it is about, id the call it refuses.",
+      "description": "An error; for names the client message type it answers, topic the topic it is about, id the call or request it refuses.",
       "type": "object",
       "required": [
         "v",
@@ -639,6 +726,34 @@
               "type": "null"
             }
           ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "request": {
+      "description": "Make a request a plugin added with web.request.add; data is an object and may be left out. The answer is a response, or an error carrying the id.",
+      "type": "object",
+      "required": [
+        "v",
+        "type",
+        "id",
+        "name"
+      ],
+      "properties": {
+        "v": {
+          "$ref": "#/$defs/version"
+        },
+        "type": {
+          "const": "request"
+        },
+        "id": {
+          "$ref": "#/$defs/callId"
+        },
+        "name": {
+          "$ref": "#/$defs/requestName"
+        },
+        "data": {
+          "type": "object"
         }
       },
       "additionalProperties": false

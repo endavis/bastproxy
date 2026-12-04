@@ -29,6 +29,7 @@ from bastproxy.plugins.core.web.libs._auth import FormTokens, LoginLimiter
 from bastproxy.plugins.core.web.libs._call import Calls
 from bastproxy.plugins.core.web.libs._proxyclient import OutputBuffer, SocketClients
 from bastproxy.plugins.core.web.libs._render import render_page
+from bastproxy.plugins.core.web.libs._request import Requests, RequestTable
 from bastproxy.plugins.core.web.libs._server import WebApp, WebServer
 from bastproxy.plugins.core.web.libs._store import (
     LoginTokens,
@@ -86,6 +87,9 @@ class WebPlugin(BasePlugin):
             lambda command, arguments: self._run_call(command, arguments),
             lambda text: self._spans(text),
         )
+        self.requests = RequestTable()
+        # a lazy lookup: self.requests is replaced when the plugin reloads
+        self.socket_requests = Requests(self.server.sockets, lambda: self.requests)
         self.cert: CertManager | None = None
         self._generation = 0
         self._restart_sequence = 0
@@ -98,6 +102,7 @@ class WebPlugin(BasePlugin):
             "login_limiter",
             "login_forms",
             "output_buffer",
+            "requests",
         ]
 
     @RegisterPluginHook("after_load")
@@ -248,6 +253,11 @@ class WebPlugin(BasePlugin):
         self.command_calls.close()
         self.server.close()
         self.api("libs.asynch:task.add")(self.server.wait_closed(), f"{self.plugin_id}:close")
+
+    @RegisterPluginHook("uninitialize", priority=12)
+    def _phook_close_requests(self) -> None:
+        """Drop the handler of the request message."""
+        self.socket_requests.close()
 
     @RegisterPluginHook("uninitialize", priority=11)
     def _phook_close_socket_clients(self) -> None:
@@ -636,6 +646,47 @@ class WebPlugin(BasePlugin):
                 removed,
                 event_record["plugin_id"],
             )
+
+    @AddAPI("web.request.add", description="add a named request that web clients can make")
+    def _api_web_request_add(
+        self, owner: str, name: str, handler: object, *, view_only: bool = False
+    ) -> str | None:
+        """Add a request that a client socket makes with a ``request`` message.
+
+        @Yowner@w       = the plugin id; it must be the calling plugin
+        @Yname@w        = lower case letters, digits, _ and -; the full name adds the plugin
+                          path with dots in front, so plugins.web.layouts and ``save`` give
+                          ``web.layouts.save``
+        @Yhandler@w     = a sync or async function taking ``(data, context)``: the data
+                          object of the message and ``{"view_only": bool, "connection": str}``;
+                          it returns ``{"ok": True, "data": ...}`` or
+                          ``{"ok": False, "code": ..., "message": ...}``
+        @Yview_only@w   = True lets a view-only session make the request; the default
+                          refuses it
+
+        Adding a name the plugin already has replaces it. Returns the full name, or None
+        (and logs an error) when the request is refused.
+        """
+        return self._refuse(
+            "request",
+            name,
+            owner,
+            lambda: self.requests.add(owner, name, handler, view_only=view_only),
+        )
+
+    @AddAPI("web.request.remove", description="remove the requests of a plugin")
+    def _api_web_request_remove(self, owner: str) -> int:
+        """Remove every request of a plugin and return how many there were.
+
+        @Yowner@w   = the plugin id
+        """
+        return self.requests.remove(owner)
+
+    @RegisterToEvent(event_name="ev_plugin_unloaded")
+    def _eventcb_plugin_unloaded_requests(self) -> None:
+        """A plugin was unloaded: drop its requests."""
+        event_record = self.api("plugins.core.events:event.current.record.get")()
+        self.requests.remove(event_record["plugin_id"])
 
     @AddCommand(show_in_history=False)
     @AddParser(description="get a one-time link that logs a browser in")
