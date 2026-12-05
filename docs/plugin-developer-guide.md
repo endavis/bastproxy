@@ -262,6 +262,32 @@ module is called. The name must be a valid identifier.
 
 See [Installed Plugin Packages](claude/plugin_system.md#installed-plugin-packages).
 
+### I want my plugin package's version on the About page
+
+Define `__version__` in the package's top-level module, and web clients list the package next
+to the proxy version. A package is listed when it is an installed plugin package or a user
+package imported under its own name, and one of its plugins is loaded. Bundled plugins are not
+listed: the proxy version covers them.
+
+```python
+# src/bastproxy_aardwolf/__init__.py
+__version__ = "1.4.0"  # required, a string
+__title__ = "bastproxy-aardwolf"  # optional display name
+__url__ = "https://github.com/example/bastproxy-aardwolf"  # optional, https only
+```
+
+The proxy sends `{"name": "bastproxy-aardwolf", "version": "1.4.0", "url": "..."}` in the
+socket `hello`. Without `__title__` the name is the module name. A version or title longer than
+100 characters, or a missing or non-string `__version__`, leaves the package out; a `__url__`
+that is not `https` or is over 300 characters is dropped.
+
+When the package runs from a git checkout (for example installed editable), the proxy works out
+the version from git instead, so it matches the code that runs: `1.4.0` on a tag,
+`1.4.1.dev3+gabc123def` three commits past it, and `.dYYYYMMDD` added when tracked files have
+uncommitted changes. Only plain release tags (`1.4.0` or `v1.4.0`) are understood; any other
+nearest tag, no `git`, or a package outside a checkout uses `__version__`. See
+[Plugin package versions](claude/web_system.md).
+
 ## Hooks and events
 
 bastproxy has two mechanisms that are both called hooks in conversation. They differ in who may

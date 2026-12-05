@@ -853,3 +853,68 @@ async def test_resumed_client_messages_are_valid() -> None:
     assert sock.waited
     for message in sock.waited:
         assert_valid(wire(message))
+
+
+PACKAGES_HELLO: dict[str, Any] = {
+    "v": 1,
+    "type": "hello",
+    "protocol": 1,
+    "proxy": "1",
+    "connection": "c",
+    "topics": [],
+    "view_only": False,
+}
+
+
+def test_a_hello_with_packages_is_valid() -> None:
+    assert_valid({**PACKAGES_HELLO, "packages": [{"name": "zzpkg970", "version": "1.2"}]})
+    assert_valid(
+        {
+            **PACKAGES_HELLO,
+            "packages": [{"name": "zzpkg970", "version": "1.2", "url": "https://example.com"}],
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "package",
+    [
+        {"name": "n"},
+        {"version": "1"},
+        {"name": "", "version": "1"},
+        {"name": "n", "version": ""},
+        {"name": "n" * 101, "version": "1"},
+        {"name": "n", "version": "1" * 101},
+        {"name": "n", "version": "1", "url": "https://" + "a" * 300},
+        {"name": "n", "version": "1", "extra": 1},
+        {"name": 1, "version": "1"},
+    ],
+)
+def test_a_bad_package_fails_the_schema(package: dict[str, Any]) -> None:
+    assert not valid({**PACKAGES_HELLO, "packages": [package]})
+
+
+def test_packages_must_be_a_list() -> None:
+    assert not valid({**PACKAGES_HELLO, "packages": {"name": "n", "version": "1"}})
+
+
+def test_webapp_hello_adds_packages_only_when_there_are_some() -> None:
+    package = {"name": "zzpkg970", "version": "1.2"}
+    with_packages = WebApp(PageStore(), proxy_version="1", packages=lambda: [package])
+    hello = wire(with_packages.hello("c"))
+    assert hello["packages"] == [package]
+    assert_valid(hello)
+    empties: tuple[Any, ...] = (None, lambda: [])
+    for packages in empties:
+        hello = wire(WebApp(PageStore(), proxy_version="1", packages=packages).hello("c"))
+        assert "packages" not in hello
+        assert_valid(hello)
+
+
+def test_webapp_hello_survives_a_bad_package_callable(caplog: pytest.LogCaptureFixture) -> None:
+    def boom() -> list[dict[str, str]]:
+        raise RuntimeError("bad")
+
+    for packages in (boom, lambda: None, lambda: "x"):
+        app = WebApp(PageStore(), proxy_version="1", packages=packages)  # type: ignore[arg-type]
+        assert "packages" not in app.hello("c")

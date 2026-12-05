@@ -797,6 +797,7 @@ class Plugin(BasePlugin):
 - `libs.plugins.loader:plugin.id.is.valid` - Check if a string is a plugin ID
 - `libs.plugins.loader:plugin.list.not.loaded` - Get unloaded plugins
 - `libs.plugins.loader:package.list` - Get the plugin packages
+- `libs.plugins.loader:package.version.list` - Get `{name, version, url?}` for the loaded installed and own-name user packages that define `__version__` (see [Web system](web_system.md))
 - `libs.plugins.loader:plugin.list.in.package` - Get the loaded plugins in a package
 - `libs.plugins.loader:plugin.id.match` - Find a plugin ID from a partial string; returns `PluginIdMatch(package, plugin)`, with `""` for any part that did not match
 - `libs.plugins.loader:plugin.file.list.changed` - Files changed since the plugin loaded

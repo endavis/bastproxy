@@ -286,6 +286,26 @@ async def test_the_allowed_origin_follows_publicurl(stub: Any) -> None:
     await conn.close()
 
 
+async def test_hello_lists_the_plugin_packages_from_the_loader_api(stub: Any) -> None:
+    stub.packages = [{"name": "zzpkg970", "version": "1.2", "url": "https://example.com/zz"}]
+    await stub._restart(0)
+    stub.settings["publicurl"] = f"http://127.0.0.1:{stub.port}"
+    sid = await _login_sid(stub)
+    conn = await _open_socket(stub, sid, f"http://127.0.0.1:{stub.port}")
+    hello = json.loads(await conn.recv())
+    assert hello["packages"] == stub.packages
+    await conn.close()
+
+
+async def test_hello_leaves_out_packages_when_there_are_none(stub: Any) -> None:
+    await stub._restart(0)
+    stub.settings["publicurl"] = f"http://127.0.0.1:{stub.port}"
+    sid = await _login_sid(stub)
+    conn = await _open_socket(stub, sid, f"http://127.0.0.1:{stub.port}")
+    assert "packages" not in json.loads(await conn.recv())
+    await conn.close()
+
+
 def test_viewlogin_is_hidden_from_history_and_says_so_when_disabled(stub: Any) -> None:
     kwargs = WebPlugin._command_viewlogin.command_data.command["kwargs"]
     assert kwargs["show_in_history"] is False
