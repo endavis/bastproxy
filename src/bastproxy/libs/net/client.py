@@ -58,7 +58,7 @@ from bastproxy.libs.api import API
 from bastproxy.libs.asynch import TaskItem
 from bastproxy.libs.logger import echo_off_placeholder, get_logger, input_placeholder
 from bastproxy.libs.net import mxp, telnet
-from bastproxy.libs.net.address import format_address
+from bastproxy.libs.net.address import format_address, local_port
 from bastproxy.libs.net.naws import WINDOW_SIZE
 from bastproxy.libs.net.negotiation import option_names
 from bastproxy.libs.net.protocols import PROTOCOLS
@@ -113,6 +113,7 @@ class ClientConnection:
         self.api = API(owner_id=f"libs.net.client:{self.uuid}")
         self.login_attempts: int = 0
         self.conn_type: str = conn_type
+        self.listener_port: int | None = local_port(writer)
         self.connected: bool = True
         self.state: dict[str, bool] = {"logged in": False}
         self.view_only = False

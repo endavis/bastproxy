@@ -44,3 +44,43 @@ def client_type_label(conn_type: str | None) -> str:
     if not conn_type:
         return "-"
     return _TYPE_LABELS.get(conn_type, conn_type)
+
+
+def local_port(writer: object) -> int | None:
+    """Return the local (listener) port of a writer, or None when it cannot say.
+
+    Args:
+        writer: a stream writer whose ``get_extra_info("sockname")`` names the local socket.
+
+    Returns:
+        The port, or None for a writer without a usable socket name.
+
+    """
+    try:
+        sockname = writer.get_extra_info("sockname")  # type: ignore[attr-defined]
+    except Exception:
+        return None
+    if not isinstance(sockname, tuple | list) or len(sockname) < 2:
+        return None
+    port = sockname[1]
+    if isinstance(port, bool) or not isinstance(port, int):
+        return None
+    return port
+
+
+def protocol_label(conn_type: str | None, listener_port: int | None) -> str:
+    """Return ``Telnet:9999`` or ``Web:9998`` for a client, just the protocol if no port.
+
+    Args:
+        conn_type: ``telnet``, ``websocket``, another value, or None.
+        listener_port: the local port the client connected to, if known.
+
+    Returns:
+        The protocol name with the listener port when known.
+
+    """
+    names = {"telnet": "Telnet", "websocket": "Web"}
+    name = names.get(conn_type or "", conn_type or "-")
+    if isinstance(listener_port, int) and not isinstance(listener_port, bool):
+        return f"{name}:{listener_port}"
+    return name

@@ -875,3 +875,28 @@ async def test_resuming_is_set_only_for_an_id_found_in_the_buffer(env: Env) -> N
     assert no_buffer[2].resuming is False
     for sockets, _sock, _client in (known, unknown, no_buffer):
         sockets.close()
+
+
+async def test_listener_port_comes_from_the_socket(env: Env) -> None:
+    sockets = SocketClients(SocketHub())
+    sock = FakeSocket()
+    sock.listener_port = 9998  # type: ignore[attr-defined]
+    sockets.opened(sock)  # type: ignore[arg-type]
+    client = sockets.client_for(sock)  # type: ignore[arg-type]
+    assert client is not None
+    assert client.listener_port == 9998
+    assert client.logged_out is False
+    sockets.close()
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"), [(4001, True), (1001, False), (1011, False), (None, False)]
+)
+async def test_logged_out_only_when_the_session_ended(
+    env: Env, code: int | None, expected: bool
+) -> None:
+    sockets, sock, client = _open(env)
+    sock.close_code = code  # type: ignore[attr-defined]
+    sockets.closed(sock)  # type: ignore[arg-type]
+    await _settle()
+    assert client.logged_out is expected

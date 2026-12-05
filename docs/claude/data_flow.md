@@ -372,7 +372,15 @@ SendDataDirectlyToClient(NetworkData("Timer completed"))()
 
 ### Client notices (#934)
 
-The proxy plugin tells the other logged-in, non-view clients about a client's actions with `SendDataDirectlyToClient(..., clients=targets)`, never to the client that acted. Notices cover a full client logging in or disconnecting, a setting a client changed (`ev_plugins.core.settings_setting_changed_by_user`), and the `connect` and `disconnect` commands. View client logins, auto-connect, the MUD closing, SSC password changes and shutdown send nothing. With no targets nothing is sent, because an empty list means every client. The `clientnotices` setting (default `true`) turns them off.
+The proxy plugin tells the other logged-in full clients (never view clients, never clients that have not logged in) about a client's actions with `SendDataDirectlyToClient(..., clients=targets)`, never to the client that acted. A notice names the client with a prefix and ends with the event:
+
+`Client - <address:port> | <Protocol>:<listener port> | <Full|View> | <event>`
+
+- The address is the client's, IPv6 bracketed (`[::1]:5000`). `Protocol` is `Telnet` or `Web`, and the listener port is the local port the client connected to (`ClientConnection.listener_port`, `SocketConnection.listener_port`); when it is unknown only the protocol shows. `Full` or `View` is the login kind.
+- Events: `logged in`, `logged out` and `disconnected`. `logged out` is a web client whose session ended (close code 4001: the `ev_plugins.core.clients_client_disconnected` event carries `logged_out`, set by the web plugin); every other end is `disconnected`. Full and view clients are both announced, to the full clients only. A resumed web socket is not announced as a login, but its label is kept so its disconnect is.
+- A setting a client changed (`ev_plugins.core.settings_setting_changed_by_user`) and the `connect` and `disconnect` commands use the same prefix followed by the action, for example `Client - 1.2.3.4:5 | Telnet:9999 | Full | changed plugins.core.proxy linelen from 80 to 100`. With no known client the notice starts `A client` instead.
+
+Auto-connect, the MUD closing, SSC password changes and shutdown send nothing. With no targets nothing is sent, because an empty list means every client. The `clientnotices` setting (default `true`) turns them off.
 
 ## How Each Step Is Tracked
 

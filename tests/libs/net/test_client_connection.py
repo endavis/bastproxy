@@ -404,3 +404,17 @@ async def test_client_read_logs_logged_in_line_while_mud_echo_on(
     assert any("typed line" in m for m in data)
     assert any("typed line" in r.getMessage() for r in caplog.records if r.name == "event.test")
     assert all("echo is off" not in r.getMessage() for r in caplog.records)
+
+
+def test_listener_port_comes_from_the_writer_sockname() -> None:
+    writer = _writer()
+    writer.get_extra_info.return_value = ("127.0.0.1", 9999)
+    conn = ClientConnection("127.0.0.1", "5555", "telnet", MagicMock(), writer)
+    assert conn.listener_port == 9999
+
+
+def test_listener_port_is_none_without_a_sockname() -> None:
+    writer = _writer()
+    writer.get_extra_info.return_value = None
+    conn = ClientConnection("127.0.0.1", "5555", "telnet", MagicMock(), writer)
+    assert conn.listener_port is None

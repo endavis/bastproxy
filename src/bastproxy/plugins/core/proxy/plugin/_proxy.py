@@ -36,7 +36,7 @@ from bastproxy.libs.api import AddAPI
 from bastproxy.libs.commandsplit import build_command_split_regex
 from bastproxy.libs.context import get_output_client
 from bastproxy.libs.logger import get_logger, log_to
-from bastproxy.libs.net.address import client_type_label, format_address
+from bastproxy.libs.net.address import format_address, protocol_label
 from bastproxy.libs.net.mud import (
     MUD_CONNECT_EVENT,
     MUD_CONNECT_EVENT_SPEC,
@@ -101,8 +101,8 @@ class ProxyPlugin(BasePlugin):
         self.proxyvpw = None
         self.mudpw = None
         self.mud_connection: MudConnection | None = None
-        # client uuid -> "type address" for each logged-in full client, kept so a
-        # disconnect can be announced after the client is gone (#934)
+        # client uuid -> "Client - addr:port | Protocol:Port | Full|View" for each logged-in
+        # client, kept so a disconnect can be announced after the client is gone (#934, #977)
         self.client_labels: dict[str, str] = {}
         self.attributes_to_save_on_reload = ["mud_connection"]
 
@@ -629,10 +629,16 @@ class ProxyPlugin(BasePlugin):
             SendDataDirectlyToClient(new_message, clients=[client_uuid] if client_uuid else None)()
 
     def _client_label(self, client_uuid: str | None) -> str:
-        """Return the opening words naming a client: its type and address, or a generic name."""
+        """Return the opening words naming a client, or a generic name when it is unknown."""
         if client_uuid and client_uuid in self.client_labels:
-            return f"Client {self.client_labels[client_uuid]}"
+            return self.client_labels[client_uuid]
         return "A client"
+
+    def _actor_text(self, client_uuid: str | None, action: str) -> str:
+        """Return a notice of an action: the client's prefix, ``|`` and the action."""
+        if client_uuid and client_uuid in self.client_labels:
+            return f"{self.client_labels[client_uuid]} | {action}"
+        return f"A client {action}"
 
     def _notify_clients(self, text: str, actor: str | None = None) -> None:
         """Tell the logged-in full clients, except the actor, about a client action (#934)."""
@@ -658,11 +664,10 @@ class ProxyPlugin(BasePlugin):
         """Announce an action of the client running the current command, if there is one."""
         actor = get_output_client()
         if actor:
-            self._notify_clients(f"{self._client_label(actor)} {action}", actor)
+            self._notify_clients(self._actor_text(actor, action), actor)
 
-    @RegisterToEvent(event_name="ev_plugins.core.clients_client_logged_in")
-    def _eventcb_notice_client_logged_in(self) -> None:
-        """Remember a full client's label and announce its login."""
+    def _remember_and_announce_login(self, mode: str) -> None:
+        """Remember a client's label and announce its login to the full clients."""
         record = self.api("plugins.core.events:event.current.record.get")()
         if not record:
             return
@@ -670,25 +675,36 @@ class ProxyPlugin(BasePlugin):
         client = self.api("plugins.core.clients:client.get")(client_uuid)
         if client is None:
             return
-        label = (
-            f"{client_type_label(getattr(client, 'conn_type', None))} "
-            f"{format_address(client.addr, client.port)}"
+        protocol = protocol_label(
+            getattr(client, "conn_type", None), getattr(client, "listener_port", None)
         )
+        label = f"Client - {format_address(client.addr, client.port)} | {protocol} | {mode}"
         self.client_labels[client_uuid] = label
         if getattr(client, "resuming", False) is True:
             return  # a resumed socket is not a new login for the other clients
-        self._notify_clients(f"Client {label} logged in", client_uuid)
+        self._notify_clients(f"{label} | logged in", client_uuid)
+
+    @RegisterToEvent(event_name="ev_plugins.core.clients_client_logged_in")
+    def _eventcb_notice_client_logged_in(self) -> None:
+        """Remember a full client's label and announce its login."""
+        self._remember_and_announce_login("Full")
+
+    @RegisterToEvent(event_name="ev_plugins.core.clients_client_logged_in_view_only")
+    def _eventcb_notice_client_logged_in_view_only(self) -> None:
+        """Remember a view client's label and announce its login to the full clients."""
+        self._remember_and_announce_login("View")
 
     @RegisterToEvent(event_name="ev_plugins.core.clients_client_disconnected")
     def _eventcb_notice_client_disconnected(self) -> None:
-        """Announce the disconnect of a client that had logged in as a full client."""
+        """Announce the disconnect or logout of a client that had logged in."""
         record = self.api("plugins.core.events:event.current.record.get")()
         if not record:
             return
         client_uuid = record["client_uuid"]
         label = self.client_labels.pop(client_uuid, None)
         if label is not None:
-            self._notify_clients(f"Client {label} disconnected", client_uuid)
+            event = "logged out" if record.get("logged_out") else "disconnected"
+            self._notify_clients(f"{label} | {event}", client_uuid)
 
     @RegisterToEvent(event_name="ev_plugins.core.settings_setting_changed_by_user")
     def _eventcb_notice_setting_changed(self) -> None:
@@ -698,8 +714,11 @@ class ProxyPlugin(BasePlugin):
             return
         actor = record["client_uuid"]
         self._notify_clients(
-            f"{self._client_label(actor)} changed {record['plugin']} "
-            f"{record['setting']} from {record['old']} to {record['new']}",
+            self._actor_text(
+                actor,
+                f"changed {record['plugin']} "
+                f"{record['setting']} from {record['old']} to {record['new']}",
+            ),
             actor,
         )
 
