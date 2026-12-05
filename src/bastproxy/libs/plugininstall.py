@@ -486,20 +486,57 @@ def _version_file_path(repo: Path, setting: str) -> Path:
     return target
 
 
+def _bump_last_number(tag: str) -> str:
+    """Increment the last run of digits in ``tag`` (setuptools-scm ``guess-next-dev``)."""
+    matches = list(re.finditer(r"\d+", tag))
+    if not matches:
+        return f"{tag}0"
+    last = matches[-1]
+    return f"{tag[: last.start()]}{int(last.group()) + 1}{tag[last.end() :]}"
+
+
+def _version_tuple(version: str) -> tuple[int | str, ...]:
+    """Split a version like setuptools-scm: dotted pieces, then the local part whole."""
+    public, _, local = version.partition("+")
+    parts: list[int | str] = []
+    for piece in public.split("."):
+        split = re.match(r"^(\d+)(.+)$", piece)
+        if piece.isdigit():
+            parts.append(int(piece))
+        elif split is not None:
+            parts.extend((int(split.group(1)), split.group(2)))
+        else:
+            parts.append(piece)
+    if local:
+        parts.append(local)
+    return tuple(parts)
+
+
 def _git_version_fields(repo: Path) -> tuple[str, tuple[int | str, ...]]:
-    """The version string and tuple for ``repo``'s HEAD, as hatch-vcs would write them."""
+    """The version string and tuple for ``repo``'s HEAD, as hatch-vcs would write them.
+
+    Follows setuptools-scm's default ``guess-next-dev`` version scheme and ``node-and-date``
+    local scheme: the tag itself when HEAD is a clean tagged commit, otherwise the tag with
+    its last number bumped plus ``.dev<distance>+g<sha>``, with ``.d<YYYYMMDD>`` (UTC) when
+    tracked files are modified. Untracked files do not make the tree dirty.
+    """
     sha = _run_git(repo, "rev-parse", "--short=9", "HEAD", check=False) or "unknown"
     described = _run_git(repo, "describe", "--tags", "--long", "--abbrev=9", check=False)
+    dirty = bool(_run_git(repo, "status", "--porcelain", "--untracked-files=no", check=False))
+    date = datetime.datetime.now(datetime.UTC).strftime("%Y%m%d")
+    local = f"g{sha}.d{date}" if dirty else f"g{sha}"
     match = re.match(r"^(.+)-(\d+)-g[0-9a-f]+$", described)
-    version = f"0.0.0+g{sha}"
     if match is not None:
         tag = match.group(1).removeprefix("v")
         distance = int(match.group(2))
-        version = tag if distance == 0 else f"{tag}.dev{distance}+g{sha}"
-    parts: list[int | str] = [
-        int(piece) if piece.isdigit() else piece for piece in re.split(r"[.+]", version)
-    ]
-    return version, tuple(parts)
+        if distance == 0 and not dirty:
+            version = tag
+        else:
+            version = f"{_bump_last_number(tag)}.dev{distance}+{local}"
+    else:
+        count = _run_git(repo, "rev-list", "--count", "HEAD", check=False) or "0"
+        version = f"0.1.dev{count}+{local}"
+    return version, _version_tuple(version)
 
 
 def _ensure_version_file(repo: Path, *, refresh: bool) -> None:
