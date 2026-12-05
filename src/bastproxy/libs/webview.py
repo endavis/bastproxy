@@ -41,6 +41,7 @@ TAB_ID_RE = re.compile(r"[a-z0-9_-]+")
 
 _SPAN_REQUIRED = ("text", "fg", "bg", "bold")
 _SPAN_OPTIONAL = ("italic", "underline", "link", "countdown", "format")
+_BADGE_OPTIONAL: tuple[str, ...] = ()
 
 SpansConverter = Callable[[str], list[dict[str, Any]]]
 
@@ -118,6 +119,8 @@ class _Walk:
     @staticmethod
     def call_target(item: dict[str, Any], path: str) -> None:
         """Check the ``command`` and ``args`` of a link or a menu item."""
+        if "command" not in item:
+            raise _fail(_join(path, "args"), "needs command")
         command = item["command"]
         if not isinstance(command, str) or not 0 < len(command) <= MAX_LINK_COMMAND:
             raise _fail(
@@ -142,13 +145,14 @@ class _Walk:
             raise _fail(path, f"more than {MAX_MENU_ITEMS} items")
         for index, entry in enumerate(entries):
             here = f"{path}[{index}]"
-            item = self.obj(entry, here, ("label", "command"), ("args", "checked"))
+            item = self.obj(entry, here, ("label",), ("command", "args", "checked"))
             label = self.text(item["label"], _join(here, "label"), single_line=True)
             if not 0 < len(label) <= MAX_MENU_LABEL:
                 raise _fail(
                     _join(here, "label"), f"must be text of 1 to {MAX_MENU_LABEL} characters"
                 )
-            self.call_target(item, here)
+            if "command" in item or "args" in item:
+                self.call_target(item, here)
             if "checked" in item:
                 self.flag(item["checked"], _join(here, "checked"))
 
@@ -163,10 +167,14 @@ class _Walk:
         ):
             raise _fail(path, f"must be epoch seconds from 0 to {MAX_COUNTDOWN_END}")
 
-    def spans(self, value: object, path: str) -> None:
+    def badge(self, value: object, path: str) -> None:
+        """Check a title badge: spans with colour and bold only."""
+        self.spans(value, path, optional=_BADGE_OPTIONAL)
+
+    def spans(self, value: object, path: str, optional: Sequence[str] = _SPAN_OPTIONAL) -> None:
         for index, item in enumerate(self.items(value, path)):
             here = f"{path}[{index}]"
-            span = self.obj(item, here, _SPAN_REQUIRED, _SPAN_OPTIONAL)
+            span = self.obj(item, here, _SPAN_REQUIRED, optional)
             self.text(span["text"], _join(here, "text"), single_line=True)
             self.colour(span["fg"], _join(here, "fg"))
             self.colour(span["bg"], _join(here, "bg"))
@@ -297,7 +305,7 @@ def validate_view(data: object) -> None:
 
     """
     walk = _Walk()
-    optional = ("title", "header", "footer", "center", "menu")
+    optional = ("title", "badge", "header", "footer", "center", "menu")
     view = walk.obj(data, "", ("v", "type", "body"), optional)
     version = view["v"]
     if not isinstance(version, int) or isinstance(version, bool) or version != VIEW_VERSION:
@@ -306,6 +314,8 @@ def validate_view(data: object) -> None:
         raise _fail("type", "must be 'view'")
     if "title" in view:
         walk.text(view["title"], "title")
+    if "badge" in view:
+        walk.badge(view["badge"], "badge")
     if "center" in view:
         walk.flag(view["center"], "center")
     if "menu" in view:
@@ -340,15 +350,25 @@ class ViewBuilder:
     @staticmethod
     def menu_item(
         label: str,
-        command: str,
+        command: str | None = None,
         args: str | Sequence[str] | None = None,
         checked: bool | None = None,
     ) -> dict[str, Any]:
         """A window menu item; ``command`` and ``args`` are those of a ``link``.
 
-        ``checked`` shows the item as a toggle; it is sent only when not None.
+        Without ``command`` the item is display-only: a click runs nothing. ``args`` needs a
+        ``command``. ``checked`` shows the item as a toggle; it is sent only when not None.
+
+        Raises:
+            ViewError: ``args`` is given without ``command``.
+
         """
-        result: dict[str, Any] = {"label": label, **ViewBuilder.link(command, args)}
+        if command is None:
+            if args is not None:
+                raise _fail("menu_item.args", "needs command")
+            result: dict[str, Any] = {"label": label}
+        else:
+            result = {"label": label, **ViewBuilder.link(command, args)}
         if checked is not None:
             result["checked"] = checked
         return result
@@ -519,12 +539,14 @@ class ViewBuilder:
         footer: Sequence[str | Mapping[str, Any]] | None = None,
         center: bool = False,
         menu: Sequence[Mapping[str, Any]] | None = None,
+        badge: str | None = None,
     ) -> dict[str, Any]:
         """The root of a view; ``header`` and ``footer`` are lines (text, or ``line`` results).
 
         ``center`` asks a client to centre the body as one block; it is sent only when set.
         ``menu`` is a list of ``menu_item`` results the client adds to the window's menu; an
-        empty list is sent too, to clear earlier items.
+        empty list is sent too, to clear earlier items. ``badge`` is text with ``@`` codes shown in
+        the title bar; only colour and bold are kept, and None or empty sends no field.
 
         Raises:
             ViewError: The result is not a valid view.
@@ -541,6 +563,10 @@ class ViewBuilder:
             result["header"] = [self._line_of(item) for item in header]
         if footer is not None:
             result["footer"] = [self._line_of(item) for item in footer]
+        if badge:
+            result["badge"] = [
+                {key: span[key] for key in _SPAN_REQUIRED} for span in self._to_spans(badge)
+            ]
         if center:
             result["center"] = center
         if menu is not None:

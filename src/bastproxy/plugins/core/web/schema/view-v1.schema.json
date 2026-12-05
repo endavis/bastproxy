@@ -70,6 +70,44 @@
       },
       "additionalProperties": false
     },
+    "badgespan": {
+      "description": "A span of a title badge: colour and bold only, no link, italic, underline or countdown. text holds no newline.",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "not": {
+            "pattern": "\\n"
+          }
+        },
+        "fg": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 255
+        },
+        "bg": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 255
+        },
+        "bold": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "text",
+        "fg",
+        "bg",
+        "bold"
+      ],
+      "additionalProperties": false
+    },
     "link": {
       "description": "What a click runs: the command and args of a socket call message, so session permissions apply.",
       "type": "object",
@@ -99,7 +137,7 @@
       "additionalProperties": false
     },
     "menuitem": {
-      "description": "An item a client adds to the window's menu. A click runs command and args as a socket call, as a link does, so session permissions apply. checked shows the item as a toggle.",
+      "description": "An item a client adds to the window's menu. A click runs command and args as a socket call, as a link does, so session permissions apply. An item without command is display-only: a click runs nothing. checked shows the item as a toggle.",
       "type": "object",
       "properties": {
         "label": {
@@ -121,10 +159,14 @@
         }
       },
       "required": [
-        "label",
-        "command"
+        "label"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "dependentRequired": {
+        "args": [
+          "command"
+        ]
+      }
     },
     "align": {
       "enum": [
@@ -332,6 +374,13 @@
     },
     "title": {
       "type": "string"
+    },
+    "badge": {
+      "description": "A short coloured indicator a client shows in the title bar. An empty list or a missing field means no badge.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/badgespan"
+      }
     },
     "header": {
       "type": "array",

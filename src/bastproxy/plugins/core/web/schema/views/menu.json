@@ -32,6 +32,10 @@
       "args": [
         "now"
       ]
+    },
+    {
+      "label": "Auto mode is on",
+      "checked": true
     }
   ]
 }

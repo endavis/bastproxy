@@ -411,6 +411,8 @@ MENU_OK: list[tuple[str, list[Any]]] = [
     ("checked false", [item(checked=False)]),
     ("max items", [item() for _ in range(webview.MAX_MENU_ITEMS)]),
     ("max label", [item(label="x" * webview.MAX_MENU_LABEL)]),
+    ("display only", [{"label": "a"}]),
+    ("display only checked", [{"label": "a", "checked": True}]),
 ]
 
 
@@ -428,7 +430,7 @@ MENU_BAD: list[tuple[str, Any, str]] = [
     ("too many items", [item() for _ in range(webview.MAX_MENU_ITEMS + 1)], "menu"),
     ("item not an object", ["x"], "menu[0]"),
     ("missing label", [{"command": "c"}], "menu[0]"),
-    ("missing command", [{"label": "a"}], "menu[0]"),
+    ("args without command", [{"label": "a", "args": "x"}], "menu[0].args"),
     ("empty label", [item(label="")], "menu[0].label"),
     ("long label", [item(label="x" * (webview.MAX_MENU_LABEL + 1))], "menu[0].label"),
     ("non-text label", [item(label=1)], "menu[0].label"),
@@ -488,3 +490,74 @@ def test_the_menu_is_not_mutated_or_shared(builder: ViewBuilder) -> None:
 def test_view_refuses_a_bad_menu_item(builder: ViewBuilder) -> None:
     with pytest.raises(ViewError, match="menu"):
         builder.view(builder.text("a"), menu=[builder.menu_item("", "c")])
+
+
+# --- title badge and display-only menu items (#969) ---
+
+
+def badge_span(**extra: Any) -> dict[str, Any]:
+    return {"text": "NOEXP", "fg": 9, "bg": None, "bold": True, **extra}
+
+
+BADGE_OK: list[tuple[str, Any]] = [
+    ("empty", []),
+    ("one span", [badge_span()]),
+    ("two spans", [badge_span(), badge_span(fg=None, bold=False)]),
+]
+
+BADGE_BAD: list[tuple[str, Any, str]] = [
+    ("not a list", "NOEXP", "badge"),
+    ("span not an object", ["x"], "badge[0]"),
+    ("link", [badge_span(link={"command": "c"})], "badge[0]"),
+    ("italic", [badge_span(italic=True)], "badge[0]"),
+    ("underline", [badge_span(underline=True)], "badge[0]"),
+    ("countdown", [badge_span(countdown=5)], "badge[0]"),
+    ("format", [badge_span(format="auto")], "badge[0]"),
+    ("newline", [badge_span(text="a\nb")], "badge[0].text"),
+    ("bad colour", [badge_span(fg=256)], "badge[0].fg"),
+    ("missing bold", [{"text": "a", "fg": None, "bg": None}], "badge[0]"),
+]
+
+
+@pytest.mark.parametrize(("label", "badge"), BADGE_OK, ids=[b[0] for b in BADGE_OK])
+def test_a_valid_badge_passes(label: str, badge: Any) -> None:
+    validate_view(view(badge=badge))
+
+
+@pytest.mark.parametrize(("label", "badge", "where"), BADGE_BAD, ids=[b[0] for b in BADGE_BAD])
+def test_an_invalid_badge_is_refused_with_its_location(label: str, badge: Any, where: str) -> None:
+    with pytest.raises(ViewError, match=re.escape(where)):
+        validate_view(view(badge=badge))
+
+
+def test_view_builds_a_badge_from_colour_codes(builder: ViewBuilder) -> None:
+    result = builder.view(builder.text("a"), badge="@RNOEXP")
+    validate_view(result)
+    assert result["badge"] == [
+        {key: span[key] for key in ("text", "fg", "bg", "bold")}
+        for span in builder.spans("@RNOEXP")
+    ]
+    red = ViewBuilder(lambda text: [{"text": text[2:], "fg": 9, "bg": None, "bold": False}])
+    assert red.view(red.text("a"), badge="@RNOEXP")["badge"] == [
+        {"text": "NOEXP", "fg": 9, "bg": None, "bold": False}
+    ]
+
+
+def test_view_sends_no_badge_when_missing_none_or_empty(builder: ViewBuilder) -> None:
+    assert "badge" not in builder.view(builder.text("a"))
+    assert "badge" not in builder.view(builder.text("a"), badge=None)
+    assert "badge" not in builder.view(builder.text("a"), badge="")
+
+
+def test_a_display_only_menu_item_has_no_command(builder: ViewBuilder) -> None:
+    assert builder.menu_item("Noexp is on", checked=True) == {
+        "label": "Noexp is on",
+        "checked": True,
+    }
+    assert builder.menu_item("Info") == {"label": "Info"}
+    validate_view(builder.view(builder.text("a"), menu=[builder.menu_item("x", checked=True)]))
+
+
+def test_the_menu_item_builder_refuses_args_without_a_command(builder: ViewBuilder) -> None:
+    with pytest.raises(ViewError, match=re.escape("args")):
+        builder.menu_item("Go", args=["-x"])

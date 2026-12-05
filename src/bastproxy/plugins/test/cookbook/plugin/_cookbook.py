@@ -199,9 +199,11 @@ class CookbookPlugin(BasePlugin):
         menu = [
             builder.menu_item("Greet", "test.cookbook.greet", ["Ann"]),
             builder.menu_item("Plain greeting", "test.cookbook.greet", checked=greeting == "Hello"),
+            builder.menu_item(f"Greeting is {greeting}", checked=greeting == "Hello"),
         ]
         return builder.view(
             builder.text(f"@GHello@w from the cookbook: greeting {greeting}, {visits} visits"),
             title="Cookbook",
             menu=menu,
+            badge=None if greeting == "Hello" else "@RCUSTOM",
         )
