@@ -57,6 +57,7 @@ Accepted in issue #869, after all its parts merged. The text above was corrected
 - Issue #870: spans are exactly `{text, fg, bg, bold}`, `output` carries one `record`, and the output queue closes with 1008. These were corrected with the schema.
 - Issue #931: a socket first gets the recent MUD output in `replay` messages (server to client, `{v, type, lines}`, each line an `output` message, at most 64 KiB per message), then its live output. The buffer holds the newest `replaylines` (default 5000) lines of MUD output only (`line.frommud and line.is_io`), fed from `ev_to_client_data_read` while the server is enabled. It is narrower than the issue's wording ("the `output` messages it sends"): internal lines such as command replies are often sent to one client and hidden from view-only clients, so replaying them to everyone would leak one client's command output. The new message type is optional for a client to handle, so `v` stays 1.
 - Issue #917: a provider may be of kind `view`: a versioned tree of typed nodes (text, table, tabs) that core checks at send time and never sends when invalid. Topics, snapshots and updates are unchanged, so `v` stays 1 (ADR-0028).
+- Issue #970: `hello.proxy` is the live version from git when the proxy runs from a checkout, and an optional `hello.packages` lists the loaded plugin packages with their `__version__`, so `v` stays 1 (see [Plugin package versions](../claude/web_system.md)).
 
 ## Rationale
 
@@ -99,6 +100,7 @@ One listener keeps one port, one TLS setup and one login, and the upgrade check 
 - Issue #870: a JSON Schema of the socket messages, checked by tests
 - Issue #917: a provider of kind `view` sends a structured view (ADR-0028)
 - Issue #931: recent MUD output is replayed to a socket when it connects
+- Issue #970: the live proxy version and the loaded plugin packages' versions are sent in `hello`
 - Issue #869: the ADR accepted and matched to the merged code
 - The core issues filed with this ADR, listed in its PR
 

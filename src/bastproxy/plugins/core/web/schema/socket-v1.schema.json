@@ -318,6 +318,40 @@
         },
         "topic_hints": {
           "$ref": "#/$defs/topicHints"
+        },
+        "packages": {
+          "description": "The plugin packages with loaded plugins, sorted by name; left out of hello when there are none. A client may list them, for example in an About dialog.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/package"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "package": {
+      "description": "A plugin package and its version, from the package's __title__ (or module name), __version__ and __url__.",
+      "type": "object",
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "url": {
+          "description": "An https link; the proxy drops any other url.",
+          "type": "string",
+          "minLength": 9,
+          "maxLength": 300
         }
       },
       "additionalProperties": false

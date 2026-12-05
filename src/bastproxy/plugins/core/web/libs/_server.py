@@ -111,6 +111,7 @@ class WebApp:
         client_dir: Callable[[], Path | None] = lambda: None,
         allowed_origins: Callable[[], Iterable[str]] = lambda: (),
         proxy_version: str = "",
+        packages: Callable[[], list[dict[str, str]]] | None = None,
         passwords: Callable[[], tuple[str, str]] = lambda: (
             DEFAULT_PASSWORD,
             DEFAULT_VIEW_PASSWORD,
@@ -132,6 +133,7 @@ class WebApp:
         self._client_dir = client_dir
         self._allowed_origins = allowed_origins
         self._proxy_version = proxy_version
+        self._packages = packages
         self._passwords = passwords
         self._password_command = password_command
         self.limiter = limiter if limiter is not None else LoginLimiter()
@@ -171,6 +173,9 @@ class WebApp:
         hints = self.routes.topic_hints()
         if hints:
             extra["topic_hints"] = hints
+        packages = self._package_list()
+        if packages:
+            extra["packages"] = packages
         return envelope(
             "hello",
             protocol=PROTOCOL_VERSION,
@@ -180,6 +185,22 @@ class WebApp:
             view_only=view_only,
             **extra,
         )
+
+    def _package_list(self) -> list[dict[str, str]]:
+        """The plugin package versions for ``hello``; empty when none or the lookup fails."""
+        if self._packages is None:
+            return []
+        try:
+            packages: Any = self._packages()
+        except Exception:
+            get_logger(LOGGER_NAME).exception("could not list the plugin package versions")
+            return []
+        if not isinstance(packages, list):
+            get_logger(LOGGER_NAME).error(
+                "the plugin package versions are not a list: %r", type(packages)
+            )
+            return []
+        return packages
 
     async def dispatch(self, request: Request) -> Response:
         """Answer one request.

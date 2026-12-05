@@ -61,6 +61,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Literal
 
+from bastproxy.libs import packageversion
+
 # 3rd Party
 # Project
 from bastproxy.libs.api import API, AddAPI
@@ -455,6 +457,47 @@ class PluginLoader:
             packages = [plugin_info.package for plugin_info in self.plugins_info.values()]
 
         return list(set(packages))
+
+    def _top_level_package_names(self) -> list[str]:
+        """The top-level modules of the plugin packages that have loaded plugins.
+
+        The bundled ``bastproxy`` package and the synthetic ``userplugins`` root are left
+        out: the proxy version covers the first and the second is not a package.
+        """
+        names = {
+            plugin_info.package_import_location.split(".", maxsplit=1)[0]
+            for plugin_info in self.plugins_info.values()
+            if plugin_info.runtime_info.is_loaded
+        }
+        names.discard("")
+        names.discard("bastproxy")
+        names.discard(USER_PLUGIN_IMPORT_ROOT)
+        return sorted(names)
+
+    def _warm_package_versions(self) -> None:
+        """Work out the package versions now, so git never runs while a client connects."""
+        try:
+            packageversion.package_entries(self._top_level_package_names())
+        except Exception:
+            logger.exception("could not read the plugin package versions")
+
+    @AddAPI(
+        "package.version.list",
+        description="get the name, version and url of each loaded plugin package",
+    )
+    def _api_package_version_list(self) -> list[dict[str, str]]:
+        """Get the versions of the plugin packages that have loaded plugins.
+
+        A package is an installed plugin package or a user plugin package imported under
+        its own name. It is listed when its top-level module defines ``__version__`` as a
+        string; ``__title__`` and ``__url__`` (``https`` only) are optional. Bundled
+        plugins are not listed.
+
+        Returns:
+            A list of ``{"name", "version", "url"?}`` records, sorted by name.
+
+        """
+        return packageversion.package_entries(self._top_level_package_names())
 
     @AddAPI(
         "plugin.list.in.package",
@@ -1185,6 +1228,8 @@ class PluginLoader:
                     plugin_info.runtime_info.plugin_instance = None
                 for name in reloadable_plugin_module_names(plugin_info.package_import_location):
                     sys.modules.pop(name, None)
+
+        self._warm_package_versions()
 
         if bad_plugins and exit_on_error:
             sys.exit(1)

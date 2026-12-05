@@ -84,6 +84,8 @@ class _Api:
             if name == "plugins.core.proxy:ssc.proxypwview.get":
                 assert kwargs == {"quiet": True}
                 return stub.passwords[1]
+            if name == "libs.plugins.loader:package.version.list":
+                return stub.packages
             if name == "libs.asynch:task.add":
                 return asyncio.get_running_loop().create_task(args[0])
             return None
@@ -122,6 +124,7 @@ class _Stub:
         self.login_limiter = LoginLimiter()
         self.login_forms = FormTokens()
         self.passwords = ("s3cret-full", "s3cret-view")
+        self.packages: list[dict[str, str]] = []
         self.server = WebServer()
         self.subscriptions = Subscriptions(
             self.server.sockets, lambda: self.routes, self.provider_listeners

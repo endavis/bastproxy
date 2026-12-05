@@ -235,6 +235,21 @@ def _isolated_git_config(
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
 
 
+@pytest.fixture(autouse=True)
+def _no_git_package_versions(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Make package version lookups skip git, so a version is the package's ``__version__``.
+
+    A real git lookup would make the proxy version depend on the checkout the tests run
+    in. Tests of the git path restore ``_run_git`` with the ``real_git`` fixture (#970).
+    """
+    from bastproxy.libs import packageversion
+
+    monkeypatch.setattr(packageversion, "_run_git", lambda directory, *args: None)
+    packageversion.clear_cache()
+    yield
+    packageversion.clear_cache()
+
+
 # ---------------------------------------------------------------------------
 # bastproxy fixtures
 # ---------------------------------------------------------------------------

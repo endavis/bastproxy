@@ -15,9 +15,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from bastproxy import __version__
 from bastproxy.libs.api import AddAPI
 from bastproxy.libs.logger import log_to
+from bastproxy.libs.packageversion import proxy_version
 from bastproxy.libs.validators import int_range
 
 # 3rd Party
@@ -303,7 +303,8 @@ class WebPlugin(BasePlugin):
             session_seconds=lambda: int(str(self._setting("sessionhours"))) * 3600,
             client_dir=self._client_dir,
             allowed_origins=lambda: [self._base_url()],
-            proxy_version=__version__,
+            proxy_version=proxy_version(),
+            packages=self.api("libs.plugins.loader:package.version.list"),
             passwords=self._login_passwords,
             password_command=lambda: self.api("plugins.core.commands:command.format")(
                 "plugins.core.proxy", "proxypw"
