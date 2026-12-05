@@ -1,6 +1,8 @@
 """Tests for installing plugin packages from source (#972, ADR-0031)."""
 
+import datetime
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -586,8 +588,105 @@ def test_version_file_no_tags_fallback(home: Path, tmp_path: Path) -> None:
     plugininstall.install(home, str(repo))
     namespace = _load_version_module(home / "plugins" / "zzplug" / "_version.py")
     sha = _git(repo, "rev-parse", "--short=9", "HEAD")
-    assert namespace["__version__"] == f"0.0.0+g{sha}"
-    assert namespace["__version_tuple__"] == (0, 0, 0, f"g{sha}")
+    count = _git(repo, "rev-list", "--count", "HEAD")
+    assert namespace["__version__"] == f"0.1.dev{count}+g{sha}"
+    assert namespace["__version_tuple__"] == (0, 1, f"dev{count}", f"g{sha}")
+
+
+def _utc_dates() -> set[str]:
+    """Today's UTC date, tolerant of a midnight rollover during a test."""
+    now = datetime.datetime.now(datetime.UTC)
+    return {now.strftime("%Y%m%d"), (now + datetime.timedelta(seconds=5)).strftime("%Y%m%d")}
+
+
+@needs_git
+def test_version_fields_exactly_on_tag(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path)
+    _git(repo, "tag", "v1.2.3")
+    assert plugininstall._git_version_fields(repo) == ("1.2.3", (1, 2, 3))
+
+
+@needs_git
+def test_version_fields_after_tag_bumps_and_adds_dev(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path)
+    _git(repo, "tag", "v1.2.3")
+    (repo / "extra.txt").write_text("x", encoding="utf-8")
+    _commit(repo, "two")
+    sha = _git(repo, "rev-parse", "--short=9", "HEAD")
+    assert plugininstall._git_version_fields(repo) == (
+        f"1.2.4.dev1+g{sha}",
+        (1, 2, 4, "dev1", f"g{sha}"),
+    )
+
+
+@needs_git
+@pytest.mark.parametrize(
+    ("tag", "bumped", "head"),
+    [
+        ("v2.0rc1", "2.0rc2", (2, 0, "rc2")),
+        ("v1.2.3.4", "1.2.3.5", (1, 2, 3, 5)),
+        ("5", "6", (6,)),
+    ],
+)
+def test_version_fields_bumps_last_number_of_tag(
+    tmp_path: Path, tag: str, bumped: str, head: tuple[int | str, ...]
+) -> None:
+    repo = make_repo(tmp_path)
+    _git(repo, "tag", tag)
+    (repo / "extra.txt").write_text("x", encoding="utf-8")
+    _commit(repo, "two")
+    sha = _git(repo, "rev-parse", "--short=9", "HEAD")
+    assert plugininstall._git_version_fields(repo) == (
+        f"{bumped}.dev1+g{sha}",
+        (*head, "dev1", f"g{sha}"),
+    )
+
+
+@needs_git
+def test_version_fields_no_tags_counts_commits(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path)
+    (repo / "extra.txt").write_text("x", encoding="utf-8")
+    _commit(repo, "two")
+    sha = _git(repo, "rev-parse", "--short=9", "HEAD")
+    assert plugininstall._git_version_fields(repo) == (
+        f"0.1.dev2+g{sha}",
+        (0, 1, "dev2", f"g{sha}"),
+    )
+
+
+@needs_git
+def test_version_fields_dirty_after_tag_adds_utc_date(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path)
+    _git(repo, "tag", "v1.2.3")
+    (repo / "extra.txt").write_text("x", encoding="utf-8")
+    _commit(repo, "two")
+    (repo / "extra.txt").write_text("changed", encoding="utf-8")
+    sha = _git(repo, "rev-parse", "--short=9", "HEAD")
+    version, version_tuple = plugininstall._git_version_fields(repo)
+    match = re.fullmatch(rf"1\.2\.4\.dev1\+g{sha}\.d(\d{{8}})", version)
+    assert match is not None
+    assert match.group(1) in _utc_dates()
+    assert version_tuple == (1, 2, 4, "dev1", f"g{sha}.d{match.group(1)}")
+
+
+@needs_git
+def test_version_fields_dirty_on_tag_is_dev0_of_next(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path)
+    _git(repo, "tag", "v5")
+    (repo / "pyproject.toml").write_text(PYPROJECT + "# edit\n", encoding="utf-8")
+    sha = _git(repo, "rev-parse", "--short=9", "HEAD")
+    version, version_tuple = plugininstall._git_version_fields(repo)
+    match = re.fullmatch(rf"6\.dev0\+g{sha}\.d(\d{{8}})", version)
+    assert match is not None
+    assert version_tuple == (6, "dev0", f"g{sha}.d{match.group(1)}")
+
+
+@needs_git
+def test_version_fields_untracked_files_are_not_dirty(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path)
+    _git(repo, "tag", "v1.2.3")
+    (repo / "untracked.txt").write_text("x", encoding="utf-8")
+    assert plugininstall._git_version_fields(repo) == ("1.2.3", (1, 2, 3))
 
 
 @needs_git
