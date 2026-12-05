@@ -146,8 +146,8 @@ class CookbookPlugin(BasePlugin):
         """Remember the new value of the setting."""
         record = self.api("plugins.core.events:event.current.record.get")()
         self.last_greeted = record["newvalue"]
-        # the menu view shows the setting, so tell the web clients it changed
-        self.api("plugins.core.web:web.provider.changed.raise")(self.plugin_id, "menu")
+        # the status view shows the setting, so tell the web clients it changed
+        self.api("plugins.core.web:web.provider.changed.raise")(self.plugin_id, "status")
 
     # I want to keep data between restarts
     def _count_visit(self) -> int:
@@ -190,21 +190,18 @@ class CookbookPlugin(BasePlugin):
         self.api("plugins.core.web:web.provider.add")(
             self.plugin_id, "status", self._view_snapshot, kind="view", title="Cookbook status"
         )
-        self.api("plugins.core.web:web.provider.add")(
-            self.plugin_id, "menu", self._menu_view_snapshot, kind="view", title="Cookbook menu"
-        )
 
     def _view_snapshot(self) -> dict[str, Any]:
-        """Build the view each time it is asked for."""
-        builder = ViewBuilder(self.api("plugins.core.colors:colorcode.to.spans"))
-        return builder.view(builder.text("@GHello@w from the cookbook"), title="Cookbook")
-
-    def _menu_view_snapshot(self) -> dict[str, Any]:
-        """Add items to the window menu; a click runs the command like a link does."""
+        """Build the view each time it is asked for; a menu click runs the command like a link."""
         builder = ViewBuilder(self.api("plugins.core.colors:colorcode.to.spans"))
         greeting = self.api("plugins.core.settings:setting.get")(self.plugin_id, "greeting")
+        visits = int(self.notes.get("visits", 0))
         menu = [
             builder.menu_item("Greet", "test.cookbook.greet", ["Ann"]),
             builder.menu_item("Plain greeting", "test.cookbook.greet", checked=greeting == "Hello"),
         ]
-        return builder.view(builder.text("Use the window menu"), title="Cookbook", menu=menu)
+        return builder.view(
+            builder.text(f"@GHello@w from the cookbook: greeting {greeting}, {visits} visits"),
+            title="Cookbook",
+            menu=menu,
+        )

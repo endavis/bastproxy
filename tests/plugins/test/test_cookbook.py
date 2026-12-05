@@ -221,40 +221,32 @@ def test_provider_is_added_as_a_view(tmp_path: Path) -> None:
     assert kwargs["kind"] == "view"
 
 
-def test_menu_provider_is_added_as_a_view(tmp_path: Path) -> None:
+def test_only_the_status_provider_is_added(tmp_path: Path) -> None:
     fake = Fake(tmp_path)
     run(fake, "_phook_cookbook_add_view")
-    name, args, kwargs = fake.calls[1]
-    assert name == "plugins.core.web:web.provider.add"
-    assert args[:2] == (PLUGIN_ID, "menu")
-    assert kwargs == {"kind": "view", "title": "Cookbook menu"}
+    assert fake.names() == ["plugins.core.web:web.provider.add"]
+    assert fake.calls[0][1][:2] == (PLUGIN_ID, "status")
+    assert fake.calls[0][2] == {"kind": "view", "title": "Cookbook status"}
 
 
-def test_menu_items_run_greet_and_the_setting_change_refreshes_the_provider(
-    tmp_path: Path,
-) -> None:
+def _view_fake(tmp_path: Path, greeting: str = "Hello") -> Fake:
     def to_spans(text: str) -> list[dict[str, Any]]:
         return [{"text": text, "fg": None, "bg": None, "bold": False}]
 
     fake = Fake(
         tmp_path,
         {
-            "plugins.core.settings:setting.get": "Hello",
+            "plugins.core.settings:setting.get": greeting,
             "plugins.core.events:event.current.record.get": {"newvalue": "Hi"},
         },
     )
     recorded = fake.api
-    fake.api = lambda name: to_spans if name.endswith("colorcode.to.spans") else recorded(name)  # type: ignore[method-assign]
-    menu = run(fake, "_menu_view_snapshot")["menu"]
-    assert [item["label"] for item in menu] == ["Greet", "Plain greeting"]
-    assert all(item["command"] == "test.cookbook.greet" for item in menu)
-    assert menu[0]["args"] == ["Ann"]
-    run(fake, "_eventcb_greeting_modified")
-    assert fake.calls[-1] == (
-        "plugins.core.web:web.provider.changed.raise",
-        (PLUGIN_ID, "menu"),
-        {},
-    )
+
+    def api(name: str) -> Any:
+        return to_spans if name == "plugins.core.colors:colorcode.to.spans" else recorded(name)
+
+    fake.api = api  # type: ignore[method-assign]
+    return fake
 
 
 def test_view_snapshot_is_a_valid_view(tmp_path: Path) -> None:
@@ -262,27 +254,48 @@ def test_view_snapshot_is_a_valid_view(tmp_path: Path) -> None:
         return [{"text": text, "fg": None, "bg": None, "bold": False}]
 
     fake = Fake(tmp_path)
-    fake.api = lambda name: to_spans  # type: ignore[method-assign]
+    fake.api = lambda name: (  # type: ignore[method-assign]
+        (lambda *args: "Hello") if name == "plugins.core.settings:setting.get" else to_spans
+    )
     validate_view(run(fake, "_view_snapshot"))
 
 
+def test_view_body_shows_the_greeting_and_the_visit_count(tmp_path: Path) -> None:
+    fake = _view_fake(tmp_path, "Hi")
+    run(fake, "_count_visit")
+    text = run(fake, "_view_snapshot")["body"][0]["lines"][0]["spans"][0]["text"]
+    assert "greeting Hi" in text
+    assert "1 visits" in text
+
+
+def test_view_snapshot_does_not_count_a_visit(tmp_path: Path) -> None:
+    fake = _view_fake(tmp_path)
+    run(fake, "_view_snapshot")
+    run(fake, "_view_snapshot")
+    assert "visits" not in fake.notes
+
+
 @pytest.mark.parametrize(("greeting", "checked"), [("Hello", True), ("Hi", False)])
-def test_menu_view_snapshot_is_valid_and_checked_follows_the_setting(
+def test_view_menu_items_run_greet_and_checked_follows_the_setting(
     tmp_path: Path, greeting: str, checked: bool
 ) -> None:
-    def to_spans(text: str) -> list[dict[str, Any]]:
-        return [{"text": text, "fg": None, "bg": None, "bold": False}]
-
-    fake = Fake(tmp_path, {"plugins.core.settings:setting.get": greeting})
-    recorded = fake.api
-
-    def api(name: str) -> Any:
-        return to_spans if name == "plugins.core.colors:colorcode.to.spans" else recorded(name)
-
-    fake.api = api  # type: ignore[method-assign]
-    result = run(fake, "_menu_view_snapshot")
+    result = run(_view_fake(tmp_path, greeting), "_view_snapshot")
     validate_view(result)
-    assert result["menu"][1]["checked"] is checked
+    menu = result["menu"]
+    assert [item["label"] for item in menu] == ["Greet", "Plain greeting"]
+    assert all(item["command"] == "test.cookbook.greet" for item in menu)
+    assert menu[0]["args"] == ["Ann"]
+    assert menu[1]["checked"] is checked
+
+
+def test_setting_change_refreshes_the_status_provider(tmp_path: Path) -> None:
+    fake = _view_fake(tmp_path)
+    run(fake, "_eventcb_greeting_modified")
+    assert fake.calls[-1] == (
+        "plugins.core.web:web.provider.changed.raise",
+        (PLUGIN_ID, "status"),
+        {},
+    )
 
 
 def test_command_links_returns_one_linked_line(tmp_path: Path) -> None:

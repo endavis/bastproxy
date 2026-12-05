@@ -231,8 +231,8 @@ from bastproxy.plugins.core.events import RegisterToEvent
         """Remember the new value of the setting."""
         record = self.api("plugins.core.events:event.current.record.get")()
         self.last_greeted = record["newvalue"]
-        # the menu view shows the setting, so tell the web clients it changed
-        self.api("plugins.core.web:web.provider.changed.raise")(self.plugin_id, "menu")
+        # the status view shows the setting, so tell the web clients it changed
+        self.api("plugins.core.web:web.provider.changed.raise")(self.plugin_id, "status")
 ```
 
 Details: [Events](plugin-developer-guide.md#events) and the [settings system](claude/settings_system.md#setting-events).
@@ -307,28 +307,25 @@ from bastproxy.libs.webview import ViewBuilder
         self.api("plugins.core.web:web.provider.add")(
             self.plugin_id, "status", self._view_snapshot, kind="view", title="Cookbook status"
         )
-        self.api("plugins.core.web:web.provider.add")(
-            self.plugin_id, "menu", self._menu_view_snapshot, kind="view", title="Cookbook menu"
-        )
 
     def _view_snapshot(self) -> dict[str, Any]:
-        """Build the view each time it is asked for."""
-        builder = ViewBuilder(self.api("plugins.core.colors:colorcode.to.spans"))
-        return builder.view(builder.text("@GHello@w from the cookbook"), title="Cookbook")
-```
-
-A view can add items to its window's menu. A click runs `command` and `args` as a socket call, as a link does, and `checked` shows an item as a toggle. The menu travels with the view, so a new view changes the items and their `checked` state. The cookbook publishes this view as a second provider, "Cookbook menu", and raises `web.provider.changed.raise` from the `greeting` setting's event so the checkmark follows the setting.
-
-```python
-    def _menu_view_snapshot(self) -> dict[str, Any]:
-        """Add items to the window menu; a click runs the command like a link does."""
+        """Build the view each time it is asked for; a menu click runs the command like a link."""
         builder = ViewBuilder(self.api("plugins.core.colors:colorcode.to.spans"))
         greeting = self.api("plugins.core.settings:setting.get")(self.plugin_id, "greeting")
+        visits = int(self.notes.get("visits", 0))
         menu = [
             builder.menu_item("Greet", "test.cookbook.greet", ["Ann"]),
             builder.menu_item("Plain greeting", "test.cookbook.greet", checked=greeting == "Hello"),
         ]
-        return builder.view(builder.text("Use the window menu"), title="Cookbook", menu=menu)
+        return builder.view(
+            builder.text(f"@GHello@w from the cookbook: greeting {greeting}, {visits} visits"),
+            title="Cookbook",
+            menu=menu,
+        )
 ```
+
+The body shows the `greeting` setting and the visit count. The snapshot only reads the count; `_count_visit` is what increases it.
+
+To add items to the window's menu, pass `menu=` to `builder.view`, as the snippet above does. A click runs `command` and `args` as a socket call, as a link does, and `checked` shows an item as a toggle. The menu travels with the view, so a new view changes the items and their `checked` state. To make the checkmark follow the setting, the handler of the `greeting` setting's event (see "I want to add a setting and react when it changes") raises `web.provider.changed.raise` for the `status` provider, and web clients ask for the view again.
 
 Details: [Serving web pages](plugin-developer-guide.md#serving-web-pages) and the [web system](claude/web_system.md#views).
