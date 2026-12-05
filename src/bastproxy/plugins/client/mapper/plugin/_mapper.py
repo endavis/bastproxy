@@ -10,6 +10,7 @@
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Callable, Mapping
 from functools import partial
 from typing import Any
@@ -18,6 +19,7 @@ from urllib.parse import quote
 # Project
 from bastproxy.libs.api import AddAPI
 from bastproxy.libs.logger import log_to
+from bastproxy.libs.outputlink import OutputLink, link_line
 from bastproxy.libs.records import NetworkData, SendDataDirectlyToClient, SendDataDirectlyToMud
 from bastproxy.libs.validators import int_range
 from bastproxy.plugins._baseplugin import BasePlugin, RegisterPluginHook
@@ -122,6 +124,62 @@ EVENTS: dict[str, tuple[str, dict[str, str]]] = {
         {"target": "the target room uid", "reason": "why", "uid": "the room the character is in"},
     ),
 }
+
+
+GO_TEXT = "(w) (g)"
+_WALK_TEXT = "(w)"
+_GOTO_TEXT = "(g)"
+# a colour code (``@x123`` or ``@G``) in a raw table line
+_COLOR_CODE = re.compile(r"@(?:x\d{1,3}|.)")
+
+
+def _link_go_line(line: str, uid: str) -> str | None:
+    """Return ``line`` with its last cell linked, or None when that cell is not the Go text."""
+    for text in (GO_TEXT, _WALK_TEXT, _GOTO_TEXT):
+        start = line.rfind(text)
+        if start < 0:
+            continue
+        end = start + len(text)
+        # only padding, colour codes and the table's right edge (if any) may follow the last cell
+        if _COLOR_CODE.sub("", line[end:]).strip(" ") not in ("", "|"):
+            continue
+        walk = OutputLink(_WALK_TEXT, "client.mapper.walkto", [uid])
+        goto = OutputLink(_GOTO_TEXT, "client.mapper.goto", [uid])
+        parts: dict[str, list[str | OutputLink]] = {
+            GO_TEXT: [walk, " ", goto],
+            _WALK_TEXT: [walk],
+            _GOTO_TEXT: [goto],
+        }
+        return link_line(line[:start], *parts[text], line[end:])
+    return None
+
+
+def _link_go_lines(lines: list[str], uids: list[str]) -> list[str]:
+    """Link the Go cell of each data row of a laid-out table; ``uids`` are the rows' rooms.
+
+    A row's Go cell is the last cell, so a line ending with its text belongs to that row; a
+    narrow table may wrap the cell into two lines. Rows and lines are matched in order. If they
+    do not match, the lines are returned unchanged, with no links.
+    """
+    out: list[str] = []
+    index = 0
+    walked = False
+    for line in lines:
+        linked = _link_go_line(line, uids[index]) if index < len(uids) else None
+        if linked is None:
+            out.append(line)
+            continue
+        out.append(linked)
+        if GO_TEXT in line or (walked and _GOTO_TEXT in line):
+            walked = False
+            index += 1
+        elif _WALK_TEXT in line:
+            walked = True
+        else:
+            return lines
+    if index != len(uids) or walked:
+        return lines
+    return out
 
 
 class MapperPlugin(BasePlugin):
@@ -1659,7 +1717,11 @@ class MapperPlugin(BasePlugin):
     def _find_lines(
         self, rooms: list[dict[str, Any]], total: int, steps: list[str], limit: int
     ) -> list[str]:
-        """Format the find table, numbering the rows for ``next``."""
+        """Format the find table, numbering the rows for ``next``.
+
+        The last column, Go, holds ``(w) (g)``, links that run ``walkto`` and ``goto`` for the
+        row's room. The lines are ``LinkedText`` (a ``str``), so a Telnet client sees plain text.
+        """
         escape = self.api("plugins.core.colors:colorcode.escape")
         columns = [
             {"name": "#", "key": "num"},
@@ -1667,6 +1729,7 @@ class MapperPlugin(BasePlugin):
             {"name": "name", "key": "name"},
             {"name": "area", "key": "area"},
             {"name": "steps", "key": "steps"},
+            {"name": "Go", "key": "go"},
         ]
         data = [
             {
@@ -1675,12 +1738,14 @@ class MapperPlugin(BasePlugin):
                 "name": escape(room["name"]),
                 "area": escape(room["area"]),
                 "steps": n,
+                "go": GO_TEXT,
             }
             for i, (room, n) in enumerate(zip(rooms, steps, strict=True), start=1)
         ]
         lines: list[str] = list(
             self.api("plugins.core.utils:table.format")("Rooms found", data, columns)
         )
+        lines = _link_go_lines(lines, [str(room["uid"]) for room in rooms])
         if limit and total > limit:
             lines.append(f"{total} rooms found, showing {limit}")
         return lines

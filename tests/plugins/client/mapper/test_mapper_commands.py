@@ -1,15 +1,21 @@
 """Tests for the mapper commands."""
 
 import argparse
+from functools import partial
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
+from bastproxy.libs.textwidth import display_width
 from bastproxy.plugins._baseplugin import BasePlugin
 from bastproxy.plugins.client.mapper.libs._walk import GotoTarget
-from bastproxy.plugins.client.mapper.plugin._mapper import FIND_LIMIT, MapperPlugin
+from bastproxy.plugins.client.mapper.plugin._mapper import FIND_LIMIT, MapperPlugin, _link_go_lines
+from bastproxy.plugins.core.colors.plugin._colors import ColorsPlugin
 from bastproxy.plugins.core.commands import CommandResult
+from bastproxy.plugins.core.utils.plugin._utils import UtilsPlugin
 
+from ...core.utils.test_utils_output_table import make_utils_stub
 from .conftest import Harness, build_grid, grid_factory
 
 
@@ -67,8 +73,8 @@ def test_find(test_map: Harness) -> None:
     """find by name, area, flag, unexplored, and with no match."""
     test_map.plugin.current_room = "A"
     text = _find_text(test_map, text=["room", "c"])
-    assert ["1", "C", "Room C", "test", "2"] in _rows(text)
-    assert _rows(text)[0] == ["#", "uid", "name", "area", "steps"]
+    assert ["1", "C", "Room C", "test", "2", "(w) (g)"] in _rows(text)
+    assert _rows(text)[0] == ["#", "uid", "name", "area", "steps", "Go"]
     assert text.splitlines()[0] == "Rooms found"  # built by table.format (#815)
     assert "F" not in _uids(text)
     assert "B" in _uids(_find_text(test_map, flag="noportal"))
@@ -736,3 +742,86 @@ def test_resume_goto_without_a_path_keeps_the_target(test_map: Harness) -> None:
     assert "no path to C" in _sent(test_map)
     assert p.goto_target is not None
     assert test_map.mud == []
+
+
+def _anchors(lines: list[Any]) -> list[tuple[str, str, Any]]:
+    """Return (text, command, args) of every link anchor in the lines, in order."""
+    return [(a.text, a.command, a.args) for line in lines for a in getattr(line, "links", ())]
+
+
+def test_find_go_links_threaded(test_map: Harness) -> None:
+    """The threaded reply keeps one walkto and one goto link per row, with that row's uid."""
+    test_map.plugin.current_room = "A"
+    test_map.client.clear()
+    _run(test_map, "find", text=["room"])
+    lines = [line for msg in test_map.client for line in msg]
+    uids = _uids(_sent(test_map))
+    assert len(uids) > 1
+    expected = []
+    for uid in uids:
+        expected += [("(w)", "client.mapper.walkto", (uid,)), ("(g)", "client.mapper.goto", (uid,))]
+    assert _anchors(lines) == expected
+    # the telnet text is the plain table with the Go text
+    assert all(
+        "(w) (g)" in str(line) for line in lines if str(line).count("|") and "Go" not in line
+    )
+
+
+def test_find_go_links_immediate(harness: Harness) -> None:
+    """With no current room the reply message holds the links, steps pending, and a plain footer."""
+    for i in range(FIND_LIMIT + 3):
+        harness.plugin._api_room_add({"uid": str(i), "name": "same"})
+    result = _run(harness, "find", text=["same"])
+    assert isinstance(result.message, list)
+    anchors = _anchors(result.message)
+    assert len(anchors) == 2 * FIND_LIMIT
+    uids = _uids("\n".join(result.message))
+    assert anchors[0] == ("(w)", "client.mapper.walkto", (uids[0],))
+    assert anchors[-1] == ("(g)", "client.mapper.goto", (uids[-1],))
+    footer = result.message[-1]
+    assert footer == f"{FIND_LIMIT + 3} rooms found, showing {FIND_LIMIT}"
+    assert not getattr(footer, "links", ())
+    assert all(" - " in line for line in result.message if " | same " in line)
+
+
+def test_find_go_alignment(test_map: Harness) -> None:
+    """With the real table, links keep the plain table text and its alignment."""
+    plugin = test_map.plugin
+    stub = make_utils_stub()
+    test_map.plugin.api.table["plugins.core.utils:table.format"] = partial(
+        UtilsPlugin._api_table_format, stub
+    )
+    rooms = plugin.store.list_rooms("room", None, None, exact=False)
+    colors = ColorsPlugin._api_colorcode_strip
+    for steps in (["-"] * len(rooms), [str(i * 11) for i in range(len(rooms))]):
+        lines = plugin._find_lines(rooms, len(rooms), steps, 50)
+        plain = [str(line) for line in lines]
+        # the lines with links are exactly the data rows, and their text is the plain table
+        linked = [line for line in lines if getattr(line, "links", ())]
+        assert len(linked) == len(rooms)
+        assert all(line.count("(w) (g)") == 1 for line in plain if line in map(str, linked))
+        shown = [display_width(colors(MagicMock(), text)) for text in plain]
+        assert len(set(shown[2:])) == 1  # every table line has the same width
+        for line, room in zip(linked, rooms, strict=True):
+            walk, goto = line.links
+            assert (walk.text, walk.command, walk.args) == (
+                "(w)",
+                "client.mapper.walkto",
+                (room["uid"],),
+            )
+            assert (goto.text, goto.command, goto.args) == (
+                "(g)",
+                "client.mapper.goto",
+                (room["uid"],),
+            )
+            # the walk link is followed by " (g)" and the table edge; the goto link by the edge
+            assert walk.tail == " (g)" + goto.tail
+            assert "|" in colors(MagicMock(), goto.tail)
+        assert [line for line in plain if "Go" in line]  # the header names the column
+
+
+def test_find_go_mismatch_is_plain(test_map: Harness) -> None:
+    """Rows that do not match the table lines give back the lines with no links."""
+    lines = ["Rooms found", "a | b", "no go cell | x"]
+    assert _link_go_lines(lines, ["A"]) == lines
+    assert not _anchors(_link_go_lines(lines, ["A"]))
