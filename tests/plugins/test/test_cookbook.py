@@ -221,6 +221,42 @@ def test_provider_is_added_as_a_view(tmp_path: Path) -> None:
     assert kwargs["kind"] == "view"
 
 
+def test_menu_provider_is_added_as_a_view(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    run(fake, "_phook_cookbook_add_view")
+    name, args, kwargs = fake.calls[1]
+    assert name == "plugins.core.web:web.provider.add"
+    assert args[:2] == (PLUGIN_ID, "menu")
+    assert kwargs == {"kind": "view", "title": "Cookbook menu"}
+
+
+def test_menu_items_run_greet_and_the_setting_change_refreshes_the_provider(
+    tmp_path: Path,
+) -> None:
+    def to_spans(text: str) -> list[dict[str, Any]]:
+        return [{"text": text, "fg": None, "bg": None, "bold": False}]
+
+    fake = Fake(
+        tmp_path,
+        {
+            "plugins.core.settings:setting.get": "Hello",
+            "plugins.core.events:event.current.record.get": {"newvalue": "Hi"},
+        },
+    )
+    recorded = fake.api
+    fake.api = lambda name: to_spans if name.endswith("colorcode.to.spans") else recorded(name)  # type: ignore[method-assign]
+    menu = run(fake, "_menu_view_snapshot")["menu"]
+    assert [item["label"] for item in menu] == ["Greet", "Plain greeting"]
+    assert all(item["command"] == "test.cookbook.greet" for item in menu)
+    assert menu[0]["args"] == ["Ann"]
+    run(fake, "_eventcb_greeting_modified")
+    assert fake.calls[-1] == (
+        "plugins.core.web:web.provider.changed.raise",
+        (PLUGIN_ID, "menu"),
+        {},
+    )
+
+
 def test_view_snapshot_is_a_valid_view(tmp_path: Path) -> None:
     def to_spans(text: str) -> list[dict[str, Any]]:
         return [{"text": text, "fg": None, "bg": None, "bold": False}]

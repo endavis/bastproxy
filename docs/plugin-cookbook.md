@@ -231,6 +231,8 @@ from bastproxy.plugins.core.events import RegisterToEvent
         """Remember the new value of the setting."""
         record = self.api("plugins.core.events:event.current.record.get")()
         self.last_greeted = record["newvalue"]
+        # the menu view shows the setting, so tell the web clients it changed
+        self.api("plugins.core.web:web.provider.changed.raise")(self.plugin_id, "menu")
 ```
 
 Details: [Events](plugin-developer-guide.md#events) and the [settings system](claude/settings_system.md#setting-events).
@@ -305,6 +307,9 @@ from bastproxy.libs.webview import ViewBuilder
         self.api("plugins.core.web:web.provider.add")(
             self.plugin_id, "status", self._view_snapshot, kind="view", title="Cookbook status"
         )
+        self.api("plugins.core.web:web.provider.add")(
+            self.plugin_id, "menu", self._menu_view_snapshot, kind="view", title="Cookbook menu"
+        )
 
     def _view_snapshot(self) -> dict[str, Any]:
         """Build the view each time it is asked for."""
@@ -312,7 +317,7 @@ from bastproxy.libs.webview import ViewBuilder
         return builder.view(builder.text("@GHello@w from the cookbook"), title="Cookbook")
 ```
 
-A view can add items to its window's menu. A click runs `command` and `args` as a socket call, as a link does, and `checked` shows an item as a toggle. The menu travels with the view, so a new view changes the items and their `checked` state.
+A view can add items to its window's menu. A click runs `command` and `args` as a socket call, as a link does, and `checked` shows an item as a toggle. The menu travels with the view, so a new view changes the items and their `checked` state. The cookbook publishes this view as a second provider, "Cookbook menu", and raises `web.provider.changed.raise` from the `greeting` setting's event so the checkmark follows the setting.
 
 ```python
     def _menu_view_snapshot(self) -> dict[str, Any]:

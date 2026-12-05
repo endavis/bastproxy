@@ -146,6 +146,8 @@ class CookbookPlugin(BasePlugin):
         """Remember the new value of the setting."""
         record = self.api("plugins.core.events:event.current.record.get")()
         self.last_greeted = record["newvalue"]
+        # the menu view shows the setting, so tell the web clients it changed
+        self.api("plugins.core.web:web.provider.changed.raise")(self.plugin_id, "menu")
 
     # I want to keep data between restarts
     def _count_visit(self) -> int:
@@ -187,6 +189,9 @@ class CookbookPlugin(BasePlugin):
         """Publish the view as a data provider."""
         self.api("plugins.core.web:web.provider.add")(
             self.plugin_id, "status", self._view_snapshot, kind="view", title="Cookbook status"
+        )
+        self.api("plugins.core.web:web.provider.add")(
+            self.plugin_id, "menu", self._menu_view_snapshot, kind="view", title="Cookbook menu"
         )
 
     def _view_snapshot(self) -> dict[str, Any]:
