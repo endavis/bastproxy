@@ -100,3 +100,25 @@ def test_details_header_brackets_ipv6_and_type_row_stays_raw() -> None:
     lines = ClientPlugin._api_client_list_details(_stub(client))
     assert lines[0] == "== Client [2001:db8::7]:4242 =="
     assert any(line.startswith("Type") and line.endswith(": websocket") for line in lines)
+
+
+@pytest.mark.parametrize(("flag", "expected"), [(True, True), (False, False), (None, False)])
+def test_remove_passes_logged_out_in_the_event(flag: bool | None, expected: bool) -> None:
+    extra = {} if flag is None else {"logged_out": flag}
+    client = _client("10.0.0.5", "websocket", **extra)
+    stub = _stub(client)
+    raised: list[tuple[str, dict[str, Any]]] = []
+    base = stub.api
+
+    def api(name: str) -> Any:
+        if name == "plugins.core.events:event.raise":
+            return lambda event, event_args: raised.append((event, event_args))
+        return base(name)
+
+    stub.api = api
+    with patch(f"{MODULE}.get_logger"):
+        ClientPlugin._api_client_remove(stub, client)
+
+    assert raised == [
+        (f"ev_{PID}_client_disconnected", {"client_uuid": "abc123", "logged_out": expected})
+    ]

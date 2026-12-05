@@ -130,7 +130,10 @@ class ClientPlugin(BasePlugin):
             f"ev_{self.plugin_id}_client_disconnected",
             self.plugin_id,
             description=["An event that is raised when a client disconnects"],
-            arg_descriptions={"client_uuid": "the uuid of the client"},
+            arg_descriptions={
+                "client_uuid": "the uuid of the client",
+                "logged_out": "True when the client's session ended (a web logout)",
+            },
         )
 
         # This will only occur if the plugin is reloaded
@@ -332,7 +335,10 @@ class ClientPlugin(BasePlugin):
             del self.clients[client_connection.uuid]
             self.api("plugins.core.events:event.raise")(
                 f"ev_{self.plugin_id}_client_disconnected",
-                event_args={"client_uuid": client_connection.uuid},
+                event_args={
+                    "client_uuid": client_connection.uuid,
+                    "logged_out": bool(getattr(client_connection, "logged_out", False)),
+                },
             )
             get_logger(self.plugin_id).warning(
                 "Client %s (%s) disconnected %s",

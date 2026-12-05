@@ -33,6 +33,7 @@ from ._tls import LOGGER_NAME
 from ._ws import (
     CLOSE_INTERNAL,
     CLOSE_POLICY,
+    CLOSE_SESSION_ENDED,
     MAX_MESSAGE,
     SocketConnection,
     SocketHub,
@@ -181,6 +182,9 @@ class SocketClient:
         self.port = port
         self.api = API(owner_id=f"plugins.core.web:socket:{self.uuid}")
         self.conn_type = CONN_TYPE
+        self.listener_port: int | None = getattr(socket, "listener_port", None)
+        # True when the session ended (close code 4001), set before the client is removed
+        self.logged_out = False
         self.connected = True
         self.state: dict[str, bool] = {"logged in": False}
         self.view_only = socket.view_only
@@ -415,6 +419,7 @@ class SocketClients:
         if client is None:
             return
         client.connected = False
+        client.logged_out = getattr(conn, "close_code", None) == CLOSE_SESSION_ENDED
         if client.task is not None:
             client.task.cancel()
         try:

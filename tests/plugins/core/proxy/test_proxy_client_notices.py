@@ -36,7 +36,7 @@ def _make(
     stub.client_labels = {}
     states = clients or {}
     conns = {
-        uuid: SimpleNamespace(conn_type="websocket", addr="::1", port=5000 + i)
+        uuid: SimpleNamespace(conn_type="websocket", addr="::1", port=5000 + i, listener_port=9998)
         for i, uuid in enumerate(states)
     }
 
@@ -58,6 +58,10 @@ def _make(
     stub.api = api
     stub.api.shutdown = shutdown
     stub._client_label = lambda uuid: ProxyPlugin._client_label(stub, uuid)
+    stub._actor_text = lambda uuid, action: ProxyPlugin._actor_text(stub, uuid, action)
+    stub._remember_and_announce_login = lambda mode: ProxyPlugin._remember_and_announce_login(
+        stub, mode
+    )
     stub._notify_clients = lambda text, actor=None: ProxyPlugin._notify_clients(stub, text, actor)
     stub._notify_actor = lambda action: ProxyPlugin._notify_actor(stub, action)
     return stub
@@ -124,13 +128,13 @@ def test_login_announces_ipv6_web_client_and_stores_label(sent: _Sent) -> None:
 
     ProxyPlugin._eventcb_notice_client_logged_in(stub)
 
-    assert stub.client_labels == {"a": "web [::1]:5000"}
-    assert sent.calls == [(["Client web [::1]:5000 logged in"], ["b"])]
+    assert stub.client_labels == {"a": "Client - [::1]:5000 | Web:9998 | Full"}
+    assert sent.calls == [(["Client - [::1]:5000 | Web:9998 | Full | logged in"], ["b"])]
 
 
 def test_login_labels_an_ipv4_telnet_client(sent: _Sent) -> None:
     stub = _make(clients={"a": "full", "b": "full"}, record={"client_uuid": "a"})
-    conn = SimpleNamespace(conn_type="telnet", addr="10.0.0.1", port=23)
+    conn = SimpleNamespace(conn_type="telnet", addr="10.0.0.1", port=23, listener_port=9999)
     original = stub.api
 
     def api(name: str) -> Any:
@@ -143,23 +147,32 @@ def test_login_labels_an_ipv4_telnet_client(sent: _Sent) -> None:
 
     ProxyPlugin._eventcb_notice_client_logged_in(stub)
 
-    assert sent.calls == [(["Client telnet 10.0.0.1:23 logged in"], ["b"])]
+    assert sent.calls == [(["Client - 10.0.0.1:23 | Telnet:9999 | Full | logged in"], ["b"])]
 
 
-def test_view_only_login_is_silent(sent: _Sent) -> None:
-    # a view client logs in through the view-only event, which the proxy does not listen to
-    registrations = ProxyPlugin._eventcb_notice_client_logged_in.event_registration
-    assert [r["event_name"] for r in registrations] == ["ev_plugins.core.clients_client_logged_in"]
-    assert sent.calls == []
+def test_view_only_login_is_announced_to_full_clients_only(sent: _Sent) -> None:
+    stub = _make(clients={"v": "view", "b": "full", "w": "view"}, record={"client_uuid": "v"})
+
+    ProxyPlugin._eventcb_notice_client_logged_in_view_only(stub)
+
+    assert stub.client_labels == {"v": "Client - [::1]:5000 | Web:9998 | View"}
+    assert sent.calls == [(["Client - [::1]:5000 | Web:9998 | View | logged in"], ["b"])]
+
+
+def test_view_login_is_registered_to_the_view_only_event() -> None:
+    registrations = ProxyPlugin._eventcb_notice_client_logged_in_view_only.event_registration
+    assert [r["event_name"] for r in registrations] == [
+        "ev_plugins.core.clients_client_logged_in_view_only"
+    ]
 
 
 def test_disconnect_announces_stored_label(sent: _Sent) -> None:
     stub = _make(clients={"b": "full"}, record={"client_uuid": "a"})
-    stub.client_labels = {"a": "web 1.2.3.4:5"}
+    stub.client_labels = {"a": "Client - 1.2.3.4:5 | Web:9998 | Full"}
 
     ProxyPlugin._eventcb_notice_client_disconnected(stub)
 
-    assert sent.calls == [(["Client web 1.2.3.4:5 disconnected"], ["b"])]
+    assert sent.calls == [(["Client - 1.2.3.4:5 | Web:9998 | Full | disconnected"], ["b"])]
     assert stub.client_labels == {}
 
 
@@ -180,12 +193,18 @@ def test_setting_change_notice_names_actor_and_values(sent: _Sent) -> None:
         "new": "100",
     }
     stub = _make(clients={"a": "full", "b": "full"}, record=record)
-    stub.client_labels = {"a": "telnet 1.2.3.4:5"}
+    stub.client_labels = {"a": "Client - 1.2.3.4:5 | Telnet:9999 | Full"}
 
     ProxyPlugin._eventcb_notice_setting_changed(stub)
 
     assert sent.calls == [
-        (["Client telnet 1.2.3.4:5 changed plugins.core.proxy linelen from 80 to 100"], ["b"])
+        (
+            [
+                "Client - 1.2.3.4:5 | Telnet:9999 | Full | "
+                "changed plugins.core.proxy linelen from 80 to 100"
+            ],
+            ["b"],
+        )
     ]
 
 
@@ -219,7 +238,7 @@ def _command_stub(
 
 def test_disconnect_command_notifies_others(sent: _Sent) -> None:
     stub = _make(clients={"a": "full", "b": "full"})
-    stub.client_labels = {"a": "telnet 1.2.3.4:5"}
+    stub.client_labels = {"a": "Client - 1.2.3.4:5 | Telnet:9999 | Full"}
     connection = MagicMock(connected=True)
     _command_stub(stub, connection)
 
@@ -227,7 +246,12 @@ def test_disconnect_command_notifies_others(sent: _Sent) -> None:
         result = ProxyPlugin._command_disconnect(stub)
 
     assert result.success
-    assert sent.calls == [(["Client telnet 1.2.3.4:5 disconnected the proxy from the mud"], ["b"])]
+    assert sent.calls == [
+        (
+            ["Client - 1.2.3.4:5 | Telnet:9999 | Full | disconnected the proxy from the mud"],
+            ["b"],
+        )
+    ]
 
 
 def test_disconnect_command_refusal_sends_nothing(sent: _Sent) -> None:
@@ -242,7 +266,7 @@ def test_disconnect_command_refusal_sends_nothing(sent: _Sent) -> None:
 
 def test_connect_command_notifies_others(sent: _Sent) -> None:
     stub = _make(clients={"a": "full", "b": "full"})
-    stub.client_labels = {"a": "telnet 1.2.3.4:5"}
+    stub.client_labels = {"a": "Client - 1.2.3.4:5 | Telnet:9999 | Full"}
     _command_stub(stub, None)
 
     with (
@@ -252,7 +276,12 @@ def test_connect_command_notifies_others(sent: _Sent) -> None:
         result = ProxyPlugin._command_connect(stub)
 
     assert result.success
-    assert sent.calls == [(["Client telnet 1.2.3.4:5 is connecting the proxy to the mud"], ["b"])]
+    assert sent.calls == [
+        (
+            ["Client - 1.2.3.4:5 | Telnet:9999 | Full | is connecting the proxy to the mud"],
+            ["b"],
+        )
+    ]
 
 
 @pytest.mark.parametrize("case", ["already_connected", "connecting", "missing_settings"])
@@ -313,7 +342,11 @@ def _resuming(stub: MagicMock, uuid: str) -> None:
     def api(name: str) -> Any:
         if name == "plugins.core.clients:client.get":
             return lambda _uuid: SimpleNamespace(
-                conn_type="websocket", addr="::1", port=5000, resuming=_uuid == uuid
+                conn_type="websocket",
+                addr="::1",
+                port=5000,
+                listener_port=9998,
+                resuming=_uuid == uuid,
             )
         return original(name)
 
@@ -338,9 +371,9 @@ def test_resuming_client_is_not_announced_but_its_disconnect_is(sent: _Sent) -> 
     ProxyPlugin._eventcb_notice_client_logged_in(stub)
 
     assert sent.calls == []
-    assert stub.client_labels == {"a": "web [::1]:5000"}
+    assert stub.client_labels == {"a": "Client - [::1]:5000 | Web:9998 | Full"}
     ProxyPlugin._eventcb_notice_client_disconnected(stub)
-    assert sent.calls == [(["Client web [::1]:5000 disconnected"], ["b"])]
+    assert sent.calls == [(["Client - [::1]:5000 | Web:9998 | Full | disconnected"], ["b"])]
 
 
 def test_unknown_resume_id_client_gets_the_setup_block(sent: _Sent) -> None:
@@ -372,4 +405,67 @@ def test_unknown_resume_id_client_is_announced_to_the_others(sent: _Sent) -> Non
 
     ProxyPlugin._eventcb_notice_client_logged_in(stub)
 
-    assert sent.calls == [(["Client web [::1]:5000 logged in"], ["b"])]
+    assert sent.calls == [(["Client - [::1]:5000 | Web:9998 | Full | logged in"], ["b"])]
+
+
+def test_disconnect_with_logged_out_flag_says_logged_out(sent: _Sent) -> None:
+    stub = _make(clients={"b": "full"}, record={"client_uuid": "a", "logged_out": True})
+    stub.client_labels = {"a": "Client - 1.2.3.4:5 | Web:9998 | Full"}
+
+    ProxyPlugin._eventcb_notice_client_disconnected(stub)
+
+    assert sent.calls == [(["Client - 1.2.3.4:5 | Web:9998 | Full | logged out"], ["b"])]
+
+
+def test_view_client_disconnect_is_announced_to_full_clients_only(sent: _Sent) -> None:
+    stub = _make(clients={"b": "full", "w": "view"}, record={"client_uuid": "v"})
+    stub.client_labels = {"v": "Client - 1.2.3.4:5 | Telnet:9999 | View"}
+
+    ProxyPlugin._eventcb_notice_client_disconnected(stub)
+
+    assert sent.calls == [(["Client - 1.2.3.4:5 | Telnet:9999 | View | disconnected"], ["b"])]
+
+
+def test_login_without_a_listener_port_shows_only_the_protocol(sent: _Sent) -> None:
+    stub = _make(clients={"a": "full", "b": "full"}, record={"client_uuid": "a"})
+    conn = SimpleNamespace(conn_type="telnet", addr="10.0.0.1", port=23)
+    original = stub.api
+
+    def api(name: str) -> Any:
+        if name == "plugins.core.clients:client.get":
+            return lambda _uuid: conn
+        return original(name)
+
+    api.shutdown = False  # type: ignore[attr-defined]
+    stub.api = api
+
+    ProxyPlugin._eventcb_notice_client_logged_in(stub)
+
+    assert sent.calls == [(["Client - 10.0.0.1:23 | Telnet | Full | logged in"], ["b"])]
+
+
+def test_login_notice_is_off_with_the_setting(sent: _Sent) -> None:
+    stub = _make(notices=False, clients={"a": "full", "b": "full"}, record={"client_uuid": "a"})
+
+    ProxyPlugin._eventcb_notice_client_logged_in(stub)
+
+    assert sent.calls == []
+    assert "a" in stub.client_labels
+
+
+def test_view_client_gets_no_notices(sent: _Sent) -> None:
+    stub = _make(clients={"v": "view", "a": "full"}, record={"client_uuid": "a"})
+
+    ProxyPlugin._eventcb_notice_client_logged_in(stub)
+
+    assert all("v" not in targets for _lines, targets in sent.calls)
+
+
+def test_resumed_view_login_is_not_announced(sent: _Sent) -> None:
+    stub = _make(clients={"a": "view", "b": "full"}, record={"client_uuid": "a"})
+    _resuming(stub, "a")
+
+    ProxyPlugin._eventcb_notice_client_logged_in_view_only(stub)
+
+    assert sent.calls == []
+    assert stub.client_labels == {"a": "Client - [::1]:5000 | Web:9998 | View"}

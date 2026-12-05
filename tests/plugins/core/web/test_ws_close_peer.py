@@ -2,9 +2,11 @@
 
 import asyncio
 import logging
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from websockets.protocol import State
 from websockets.server import ServerProtocol
 
 from bastproxy.plugins.core.web.libs import _ws
@@ -26,6 +28,15 @@ class GoneWriter:
 
     def is_closing(self) -> bool:
         return True
+
+
+class OpenWriter(GoneWriter):
+    """A writer that accepts a close handshake."""
+
+    transport = SimpleNamespace(abort=lambda: None)
+
+    def write(self, _data: bytes) -> None:
+        pass
 
 
 class RecordingHub(_ws.SocketHub):
@@ -95,3 +106,13 @@ async def test_failing_log_close_never_skips_cleanup(
     assert hub.closed_calls == [connection]
     assert abort.cancelled()
     assert any("could not log the close" in r.getMessage() for r in caplog.records)
+
+
+async def test_close_code_records_the_first_close_only() -> None:
+    connection = _connection(OpenWriter(), RecordingHub())
+    connection.protocol.state = State.OPEN
+    assert connection.close_code is None
+    connection.close(_ws.CLOSE_SESSION_ENDED, "session ended")
+    connection.close(_ws.CLOSE_INTERNAL, "later")
+    assert connection.close_code == _ws.CLOSE_SESSION_ENDED
+    assert connection.listener_port is None

@@ -24,7 +24,7 @@ from websockets.protocol import State
 from websockets.server import ServerProtocol
 
 from bastproxy.libs.logger import get_logger
-from bastproxy.libs.net.address import format_address
+from bastproxy.libs.net.address import format_address, local_port
 
 from . import _http
 from ._http import Request
@@ -194,6 +194,9 @@ class SocketConnection:
         self._close_idle: float | None = None
         # read once: a TLS transport that is already gone makes get_extra_info raise later
         self.peer: tuple[Any, ...] | None = _peer_of(writer)
+        self.listener_port: int | None = local_port(writer)
+        # the code of the close this side started first, None until one starts (#977)
+        self.close_code: int | None = None
 
     @property
     def is_open(self) -> bool:
@@ -222,6 +225,8 @@ class SocketConnection:
         """Start the close handshake; the connection is aborted if the peer does not answer."""
         if not self.is_open:
             return
+        if self.close_code is None:
+            self.close_code = code
         self.protocol.send_close(code, reason)
         self._drained.set()
         self._flush()
