@@ -12,6 +12,7 @@ from bastproxy.libs.outputlink import (
     OutputLink,
     apply_links,
     link_line,
+    place_links,
 )
 from bastproxy.libs.webview import ViewError, validate_link
 from tests.plugins.core.web.schema_check import errors, load_schema
@@ -158,3 +159,37 @@ def test_apply_links_does_not_change_its_input() -> None:
     before = copy.deepcopy(spans)
     apply_links(spans, anchors, _visible)
     assert spans == before
+
+
+def test_place_links_gives_sorted_ranges_and_skips_what_does_not_fit() -> None:
+    first = LinkAnchor("a", " b c x", "x.a")
+    second = LinkAnchor("b", " c x", "x.b")
+    overlap = LinkAnchor("a b", " c x", "x.o")
+    missing = LinkAnchor("zz", "", "x.z")
+    placed = place_links("a b c x", [second, first, overlap, missing], _visible)
+    assert [(start, end, anchor.command) for start, end, anchor in placed] == [
+        (0, 1, "x.a"),
+        (2, 3, "x.b"),
+    ]
+
+
+def test_place_links_counts_from_the_end_of_the_text() -> None:
+    placed = place_links("12 and 12", [LinkAnchor("12", "", "x.goto")], _visible)
+    assert [(start, end) for start, end, _ in placed] == [(7, 9)]
+
+
+@pytest.mark.parametrize(
+    ("command", "args", "line"),
+    [
+        ("x.goto", None, "#bp.x.goto"),
+        ("#bp.x.goto", None, "#bp.x.goto"),
+        ("#BP.x.goto", None, "#bp.x.goto"),
+        ("plugins.x.goto", None, "#bp.x.goto"),
+        ("x.goto", "12 13", "#bp.x.goto 12 13"),
+        ("x.goto", "", "#bp.x.goto"),
+        ("x.goto", ("a b", "c"), "#bp.x.goto 'a b' c"),
+        ("x.goto", (), "#bp.x.goto"),
+    ],
+)
+def test_command_line_forms(command: str, args: Any, line: str) -> None:
+    assert LinkAnchor("t", "", command, args).command_line("#bp") == line

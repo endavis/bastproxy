@@ -42,6 +42,7 @@ def env(base_env: Env) -> Iterator[Env]:  # noqa: F811 # redefines the imported 
             ColorsPlugin._api_colorcode_to_ansicode(colors, text)
         ),
         "libs.plugins.loader:plugin.id.is.valid": lambda _plugin_id: False,
+        "plugins.core.commands:command.prefix.get": lambda: "#bp",
         "plugins.core.proxy:preamble.get": lambda: "#BP",
         "plugins.core.proxy:preamble.color.get": lambda error=False: "@C",
     }
@@ -114,12 +115,18 @@ def test_the_link_stays_on_its_text_whatever_the_preamble_adds() -> None:
     assert "".join(s["text"] for s in spans).startswith("#BP: Go to room 12")
 
 
-def test_a_linked_line_is_literal_for_mxp_like_an_unlinked_one() -> None:
+def test_a_linked_line_gets_send_tags_for_mxp_only() -> None:
     linked = _formatted(NetworkDataLine(_linked(), preamble=False))
     plain = _formatted(NetworkDataLine(str(_linked()), preamble=False))
     plain.line = linked.line
-    assert mxp.render_for_client(linked, True) == mxp.render_for_client(plain, True)
-    assert "x.goto" not in str(mxp.render_for_client(linked, True))
+    sent = str(mxp.render_for_client(linked, True))
+    assert '<send href="#bp.x.goto 12" hint="#bp.x.goto 12">room 12</send>' in sent
+    assert sent != mxp.render_for_client(plain, True)
+    assert mxp.render_for_client(linked, False) == mxp.render_for_client(plain, False)
+    assert "x.goto" not in str(mxp.render_for_client(linked, False))
+    spans = output_payload(API("test960"), linked)["spans"]
+    assert _linked_texts(spans) == ["room 12"]
+    assert "<send" not in "".join(span["text"] for span in spans)
 
 
 @pytest.mark.parametrize(

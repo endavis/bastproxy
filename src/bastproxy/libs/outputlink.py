@@ -8,30 +8,33 @@
 
 A plugin builds a line with ``link_line``. It returns a ``LinkedText``: a ``str`` with the line's
 text, plus ``links``, the anchors of the links in it. The links travel beside the text, never in
-it, so a Telnet or MXP client, a log and the MUD see the same text as for any line. Only the web
-socket renderer reads the anchors, and only for a line the proxy made.
+it, so a Telnet client, a log and the MUD see the same text as for any line. Only the web socket
+renderer and the MXP renderer (#961, which turns them into ``<send>`` elements) read the anchors,
+and only for a line the proxy made.
 
 A Python object cannot be forged from bytes: what the MUD sends is decoded to a plain ``str``,
 so it can never be a ``LinkedText``. That is why the carrier is not colour-code or ANSI markup,
 which MUD text could imitate.
 
-An anchor holds the raw text of its link and the raw text after it (its tail), so ``apply_links``
+An anchor holds the raw text of its link and the raw text after it (its tail), so ``place_links``
 finds the link counted from the end of the rendered line, whatever a preamble or an indent added
 in front. If the rendered text is not at that spot, the link is dropped and the text stays.
 
 ``+`` with a ``str`` keeps the anchors (``"  " + line``, ``line + "!"``). Every other ``str``
 operation (f-strings, ``join``, slicing, ``format``) returns a plain ``str`` and drops the links.
 
-This module knows nothing about colour codes: ``apply_links`` takes a function that gives the
-visible text of a raw string.
+This module knows nothing about colour codes: ``place_links`` and ``apply_links`` take a function
+that gives the visible text of a raw string.
 """
 
 # Standard Library
 import itertools
+import shlex
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from bastproxy.libs.commandprefix import starts_with_command_prefix
 from bastproxy.libs.webview import validate_link
 
 
@@ -94,6 +97,25 @@ class LinkAnchor:
         """The link as plain data: ``command`` and, when set, ``args`` (text or a list)."""
         return _link_data(self.command, self.args)
 
+    def command_line(self, prefix: str) -> str:
+        """The line a client types to run this link: ``<prefix>.<command> <args>``.
+
+        ``command`` may be bare (``x.goto``), start with the prefix (``#bp.x.goto``) or start with
+        ``plugins.``; each gives ``<prefix>.<name>``. Text args are appended as they are, list
+        args are quoted with ``shlex.join`` as a socket call does.
+        """
+        name = self.command.strip()
+        if starts_with_command_prefix(name, prefix + "."):
+            name = name[len(prefix) + 1 :]
+        elif name.startswith("plugins."):
+            name = name[len("plugins.") :]
+        line = f"{prefix}.{name}"
+        if isinstance(self.args, str):
+            return f"{line} {self.args}" if self.args else line
+        if self.args:
+            return f"{line} {shlex.join(self.args)}"
+        return line
+
 
 class LinkedText(str):
     """A ``str`` that also holds the ``links`` in it. See the module docstring for the rules."""
@@ -154,19 +176,18 @@ def link_line(*parts: str | OutputLink) -> LinkedText:
     return LinkedText("".join(raw), anchors)
 
 
-def apply_links(
-    spans: list[dict[str, Any]],
+def place_links(
+    full: str,
     anchors: Sequence[LinkAnchor],
     visible: Callable[[str], str],
-) -> list[dict[str, Any]]:
-    """Return new spans where each anchor's link text carries its ``link``.
+) -> list[tuple[int, int, LinkAnchor]]:
+    """Find where each anchor's link text sits in ``full``, the visible text of the line.
 
     ``visible`` gives the text a client sees for a raw string. An anchor is placed counted from
-    the end of the joined span text; it is skipped when the text at that spot is not its link
-    text, or when it overlaps one already placed. The input spans are not changed.
+    the end of ``full``; it is skipped when the text at that spot is not its link text, or when
+    it overlaps one already placed. Returns ``(start, end, anchor)`` sorted by start.
     """
-    full = "".join(str(span["text"]) for span in spans)
-    placed: list[tuple[int, int, dict[str, Any]]] = []
+    placed: list[tuple[int, int, LinkAnchor]] = []
     for anchor in anchors:
         shown = visible(anchor.text)
         if not shown:
@@ -177,8 +198,25 @@ def apply_links(
             continue
         if any(start < p_end and p_start < end for p_start, p_end, _ in placed):
             continue
-        placed.append((start, end, anchor.link()))
+        placed.append((start, end, anchor))
     placed.sort(key=lambda item: item[0])
+    return placed
+
+
+def apply_links(
+    spans: list[dict[str, Any]],
+    anchors: Sequence[LinkAnchor],
+    visible: Callable[[str], str],
+) -> list[dict[str, Any]]:
+    """Return new spans where each anchor's link text carries its ``link``.
+
+    The anchors are placed with ``place_links`` on the joined span text. The input spans are not
+    changed.
+    """
+    full = "".join(str(span["text"]) for span in spans)
+    placed = [
+        (start, end, anchor.link()) for start, end, anchor in place_links(full, anchors, visible)
+    ]
     result: list[dict[str, Any]] = []
     offset = 0
     for span in spans:

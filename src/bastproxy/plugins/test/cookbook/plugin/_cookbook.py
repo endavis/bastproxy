@@ -125,7 +125,7 @@ class CookbookPlugin(BasePlugin):
         return CommandResult(True, [f"Hello, {args['name']}!"])
 
     # I want to make output a web client can click
-    @AddParser(description="show a line a web client can click")
+    @AddParser(description="show a line a web or MXP client can click")
     def _command_links(self) -> CommandResult:
         """Show a line with a link that runs the greet command."""
         return CommandResult(

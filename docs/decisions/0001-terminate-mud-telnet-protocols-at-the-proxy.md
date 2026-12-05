@@ -80,6 +80,7 @@ Evennia offered WILL for SGA, MCCP2, MSSP, MSDP, GMCP and MXP and never WILL EOR
 - Issue #60: Cache MUD MSSP data and answer client MSSP requests
 - Issue #61: Pass MXP to clients that negotiate it and strip it for others
 - Issue #333: Replay MXP element and entity definitions to late-joining clients
+- Issue #961: Send plugin output links to MXP clients as clickable send elements
 - Issue #547: Answer the MUD's TTYPE with the MTTS cycle and send MNES variables
 - Issue #271: Decide whether the proxy accepts SGA from the MUD
 - Issue #272: Send a prompt signal (EOR, else GA) to clients
