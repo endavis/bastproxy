@@ -21,3 +21,18 @@ def test_python_m_bastproxy_help(tmp_path: Path) -> None:
     assert "usage:" in result.stdout
     assert "--port" in result.stdout
     assert "--no-gc-freeze" in result.stdout
+
+
+def test_python_m_bastproxy_plugin_list(tmp_path: Path) -> None:
+    """``python -m bastproxy plugin list`` runs the install command, not the proxy (#972)."""
+    env = {**os.environ, "BASTPROXY_HOME": str(tmp_path)}
+    result = subprocess.run(  # noqa: S603  # fixed argv: this interpreter running the package
+        [sys.executable, "-m", "bastproxy", "plugin", "list"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "No plugin packages installed from source." in result.stdout

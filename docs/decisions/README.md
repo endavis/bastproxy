@@ -180,3 +180,4 @@ The Issue contains the full discussion; the ADR summarizes the outcome.
 | [0028](0028-data-providers-send-structured-views-that-core-checks-with-a-hand-written-validator.md) | Data providers send structured views that core checks with a hand-written validator | Accepted |
 | [0029](0029-plugins-add-named-socket-requests-through-webrequestadd.md) | Plugins add named socket requests through web.request.add | Accepted |
 | [0030](0030-output-links-travel-beside-the-text-never-in-it.md) | Output links travel beside the text, never in it | Accepted |
+| [0031](0031-plugin-packages-install-from-source-through-a-bastproxy-plugin-cli-command.md) | Plugin packages install from source through a bastproxy plugin CLI command | Accepted |
