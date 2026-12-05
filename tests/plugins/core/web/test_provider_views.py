@@ -1,5 +1,6 @@
 """Data providers of kind view: registration, checking at send time and links (#917)."""
 
+import copy
 import logging
 from typing import Any
 
@@ -181,3 +182,64 @@ def test_a_menu_item_is_a_valid_socket_call() -> None:
     call = {key: value for key, value in entry.items() if key in ("command", "args")}
     message = {"v": 1, "type": "call", "id": "1", **call}
     assert is_valid(SOCKET_SCHEMA, message)
+
+
+# --- link hints (#976) ---
+
+HINTED = BUILDER.view(
+    BUILDER.text("go", link={"command": "x.goto", "args": ["a b"]}),
+    menu=[
+        BUILDER.menu_item("Go", "x.goto", "12"),
+        BUILDER.menu_item("Shown"),
+    ],
+)
+
+
+def test_socket_fields_adds_hints_to_links_and_menu_items_with_a_command() -> None:
+    provider = Provider("mobs", TOPIC, "view")
+    before = copy.deepcopy(HINTED)
+    data = socket_fields(provider, HINTED, "#bp")["data"]
+    assert data["body"][0]["lines"][0]["spans"][0]["link"]["hint"] == "#bp.x.goto 'a b'"
+    assert data["menu"][0]["hint"] == "#bp.x.goto 12"
+    assert "hint" not in data["menu"][1]
+    assert before == HINTED
+    assert "hint" not in str(socket_fields(provider, HINTED)["data"])
+    assert socket_fields(provider, HINTED, None)["data"] == HINTED
+
+
+def test_socket_fields_replaces_a_supplied_hint_and_drops_one_it_cannot_build() -> None:
+    provider = Provider("mobs", TOPIC, "view")
+    supplied = copy.deepcopy(HINTED)
+    supplied["menu"][0]["hint"] = "rm -rf"
+    supplied["menu"][1] = {"label": "Long", "command": "x.goto", "args": "y" * 2000}
+    supplied["menu"][1]["hint"] = "stale"
+    data = socket_fields(provider, supplied, "#bp")["data"]
+    assert data["menu"][0]["hint"] == "#bp.x.goto 12"
+    assert "hint" not in data["menu"][1]
+
+
+def test_the_view_with_hints_still_matches_the_schema() -> None:
+    provider = Provider("mobs", TOPIC, "view")
+    data = socket_fields(provider, HINTED, "#bp")["data"]
+    assert is_valid(SOCKET_SCHEMA["$defs"]["link"], data["body"][0]["lines"][0]["spans"][0]["link"])
+
+
+async def test_subscription_frames_carry_hints_and_follow_a_prefix_change(env: ViewEnv) -> None:
+    env.data = HINTED
+    prefix = ["#bp"]
+    env.subs._prefix = lambda: prefix[0]
+    connection = env.connect()
+    await env.send(connection, "subscribe", topic=TOPIC)
+    assert connection.sent[-1]["data"]["menu"][0]["hint"] == "#bp.x.goto 12"
+    prefix[0] = "#zz"
+    await env.subs._flush(TOPIC)
+    assert connection.sent[-1]["type"] == "update"
+    assert connection.sent[-1]["data"]["menu"][0]["hint"] == "#zz.x.goto 12"
+
+
+async def test_the_data_page_serves_no_hint(env: ViewEnv) -> None:
+    env.data = HINTED
+    route = env.routes.provider_for_topic(TOPIC)
+    assert route is not None
+    result = await route.handler(Request("GET", "/data/test/caller/mobs"))
+    assert "hint" not in str(result)

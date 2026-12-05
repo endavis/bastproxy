@@ -90,7 +90,9 @@ def test_a_command_link_reaches_the_web_payload(
     assert linked.links
     linked.format()
     spans = output_payload(API("test963"), linked)["spans"]
-    assert [s["link"] for s in spans if "link" in s] == [GREET]
+    assert [s["link"] for s in spans if "link" in s] == [
+        {**GREET, "hint": "#bp.test.made.greet Ann"}
+    ]
     assert [s["text"] for s in spans if "link" in s] == ["Ann"]
     (plain,) = [line for line in lines if str(line.line).strip() == "plain"]
     assert not plain.links

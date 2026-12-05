@@ -38,11 +38,13 @@ class Subscriptions:
         routes: Callable[[], RouteTable],
         listeners: ProviderListeners,
         debounce: float = DEBOUNCE,
+        prefix: Callable[[], str | None] = lambda: None,
     ) -> None:
         self._hub = hub
         self._routes = routes
         self._listeners = listeners
         self._debounce = debounce
+        self._prefix = prefix
         self._timers: dict[str, asyncio.TimerHandle] = {}
         self._tasks: set[asyncio.Task[None]] = set()
         hub.register("subscribe", self._subscribe)
@@ -114,7 +116,7 @@ class Subscriptions:
         try:
             async with asyncio.timeout(_http.HANDLER_TIMEOUT):
                 data = await run_snapshot(route.provider.snapshot)
-                fields = socket_fields(route.provider, data)
+                fields = socket_fields(route.provider, data, self._prefix())
         except Exception as err:
             self._log_failure(topic, route.owner, err)
             message = error_message(
@@ -142,7 +144,7 @@ class Subscriptions:
             return
         try:
             data = await run_snapshot(route.provider.snapshot)
-            fields = socket_fields(route.provider, data)
+            fields = socket_fields(route.provider, data, self._prefix())
         except TimeoutError:
             raise  # the generic handler timeout answers
         except Exception as err:

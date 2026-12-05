@@ -27,7 +27,11 @@ from bastproxy.plugins.core.commands import AddCommand, AddParser, CommandResult
 from bastproxy.plugins.core.events import RegisterToEvent
 from bastproxy.plugins.core.web.libs._auth import FormTokens, LoginLimiter
 from bastproxy.plugins.core.web.libs._call import Calls
-from bastproxy.plugins.core.web.libs._proxyclient import OutputBuffer, SocketClients
+from bastproxy.plugins.core.web.libs._proxyclient import (
+    OutputBuffer,
+    SocketClients,
+    link_prefix,
+)
 from bastproxy.plugins.core.web.libs._render import render_page
 from bastproxy.plugins.core.web.libs._request import Requests, RequestTable
 from bastproxy.plugins.core.web.libs._server import WebApp, WebServer
@@ -77,7 +81,10 @@ class WebPlugin(BasePlugin):
         self.server = WebServer()
         # a lazy lookup: self.routes is replaced when the plugin reloads
         self.subscriptions = Subscriptions(
-            self.server.sockets, lambda: self.routes, self.provider_listeners
+            self.server.sockets,
+            lambda: self.routes,
+            self.provider_listeners,
+            prefix=lambda: link_prefix(self.api),
         )
         self.output_buffer = OutputBuffer()
         # a lazy lookup: self.output_buffer is replaced when the plugin reloads

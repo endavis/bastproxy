@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from bastproxy.libs.logger import get_logger
+from bastproxy.libs.outputlink import link_hint
 from bastproxy.libs.webview import ViewError, validate_view
 
 from ._http import Request
@@ -433,13 +434,53 @@ def read_table_snapshot(data: Any) -> TableSnapshot:
     return TableSnapshot(rows, lines, unavailable)
 
 
-def socket_fields(provider: Provider, data: Any) -> dict[str, Any]:
+def _set_hint(item: dict[str, Any], prefix: str) -> None:
+    """Set ``hint`` on an item that has a ``command``, replacing any given; else remove it."""
+    item.pop("hint", None)
+    command = item.get("command")
+    if isinstance(command, str):
+        hint = link_hint(prefix, command, item.get("args"))
+        if hint is not None:
+            item["hint"] = hint
+
+
+def _hint_node(node: Any, prefix: str) -> None:
+    """Walk a copied view: hint every span ``link``; the menu is handled by the caller."""
+    if isinstance(node, dict):
+        link = node.get("link")
+        if isinstance(link, dict):
+            _set_hint(link, prefix)
+        for key, value in node.items():
+            if key != "link":
+                _hint_node(value, prefix)
+    elif isinstance(node, list):
+        for value in node:
+            _hint_node(value, prefix)
+
+
+def view_with_hints(view: Any, prefix: str) -> Any:
+    """A copy of a valid view where every link and menu item with a command has a ``hint``.
+
+    The hint is the command line (``link_hint``). One a plugin put there is replaced, or removed
+    when none can be built. The view given is not changed.
+    """
+    result = copy.deepcopy(view)
+    _hint_node(result, prefix)
+    if isinstance(result, dict) and isinstance(result.get("menu"), list):
+        for item in result["menu"]:
+            if isinstance(item, dict):
+                _set_hint(item, prefix)
+    return result
+
+
+def socket_fields(provider: Provider, data: Any, prefix: str | None = None) -> dict[str, Any]:
     """The payload fields of a socket ``snapshot`` or ``update`` for a provider's data.
 
     A table snapshot that is unavailable gives ``data`` null and the ``unavailable`` message.
 
     A view is checked first: an invalid one is never sent. A view provider's ``None``
-    means no data: it is not checked and goes out as ``data`` null.
+    means no data: it is not checked and goes out as ``data`` null. With a ``prefix`` a view's
+    links and menu items get a ``hint`` (``view_with_hints``).
 
     Raises:
         ValueError: A table snapshot mapping is malformed.
@@ -448,6 +489,8 @@ def socket_fields(provider: Provider, data: Any) -> dict[str, Any]:
     """
     if provider.kind == "view" and data is not None:
         validate_view(data)
+        if prefix is not None:
+            data = view_with_hints(data, prefix)
     if provider.kind == "table" and isinstance(data, Mapping):
         snapshot = read_table_snapshot(data)
         if snapshot.unavailable is not None:

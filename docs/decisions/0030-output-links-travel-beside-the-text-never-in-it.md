@@ -43,12 +43,14 @@ A Python object cannot be forged from bytes, so an out-of-band carrier is safe a
 - The replay buffer keeps only MUD lines (#931, ADR-0025), which never have links, so a replay holds none today. A payload with a `link` survives replay and the schema accepts it.
 - An MXP client user sees a link as a `<send>` element only on a proxy-made line; a click types the command line, so it runs with the permissions of that client.
 - Links in a socket `call` `result` are not covered.
+- A web client also gets `hint` inside each link, the full command line (`outputlink.link_hint`, the code MXP uses), added when the message is sent (#976). It never sits in a plugin's data.
 
 ## Related Issues
 
 - Issue #960: let plugin output carry links that a web client can click
 - Issue #963: keep output links when a command's output is formatted. An end-to-end test (`tests/plugins/core/web/test_output_links_command_end_to_end.py`) runs a command that returns a `link_line` the way a client runs it, in the default and `simple_output` formats, and checks the web `output` payload. It fails without `LinkedText.__radd__`, which keeps the anchors through the output indent.
 - Issue #961: send plugin output links to MXP clients as clickable send elements
+- Issue #976: send each link's full command line to web clients as a hint
 - Issue #931: replay of buffered output lines
 
 ## Related Documentation

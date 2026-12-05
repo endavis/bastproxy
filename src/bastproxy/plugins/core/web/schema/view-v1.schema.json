@@ -129,6 +129,15 @@
               }
             }
           ]
+        },
+        "hint": {
+          "description": "The full command line this link runs, for a client to show; the web plugin adds it when a message is sent.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
         }
       },
       "required": [
@@ -154,6 +163,9 @@
         "args": {
           "$ref": "#/$defs/link/properties/args"
         },
+        "hint": {
+          "$ref": "#/$defs/link/properties/hint"
+        },
         "checked": {
           "type": "boolean"
         }
@@ -164,6 +176,9 @@
       "additionalProperties": false,
       "dependentRequired": {
         "args": [
+          "command"
+        ],
+        "hint": [
           "command"
         ]
       }

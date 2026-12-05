@@ -30,6 +30,7 @@ MAX_VIEW_DEPTH = 24
 MAX_VIEW_NODES = 20_000
 MAX_VIEW_BYTES = 262_144
 MAX_LINK_COMMAND = 256
+MAX_LINK_HINT = 1024
 MAX_MENU_ITEMS = 32
 MAX_MENU_LABEL = 64
 MAX_COLUMN_WIDTH = 1000
@@ -134,9 +135,25 @@ class _Walk:
         ):
             raise _fail(_join(path, "args"), "must be text or a list of text")
 
+    @staticmethod
+    def hint(item: dict[str, Any], path: str) -> None:
+        """Check the optional ``hint`` of a link or a menu item: one line of text."""
+        if "hint" not in item:
+            return
+        here = _join(path, "hint")
+        value = item["hint"]
+        if (
+            not isinstance(value, str)
+            or not 0 < len(value) <= MAX_LINK_HINT
+            or "\n" in value
+            or "\r" in value
+        ):
+            raise _fail(here, f"must be one line of text of 1 to {MAX_LINK_HINT} characters")
+
     def link(self, value: object, path: str) -> None:
-        link = self.obj(value, path, ("command",), ("args",))
+        link = self.obj(value, path, ("command",), ("args", "hint"))
         self.call_target(link, path)
+        self.hint(link, path)
 
     def menu(self, value: object, path: str) -> None:
         """Check a window menu: a list of at most ``MAX_MENU_ITEMS`` closed items."""
@@ -145,14 +162,17 @@ class _Walk:
             raise _fail(path, f"more than {MAX_MENU_ITEMS} items")
         for index, entry in enumerate(entries):
             here = f"{path}[{index}]"
-            item = self.obj(entry, here, ("label",), ("command", "args", "checked"))
+            item = self.obj(entry, here, ("label",), ("command", "args", "hint", "checked"))
             label = self.text(item["label"], _join(here, "label"), single_line=True)
             if not 0 < len(label) <= MAX_MENU_LABEL:
                 raise _fail(
                     _join(here, "label"), f"must be text of 1 to {MAX_MENU_LABEL} characters"
                 )
-            if "command" in item or "args" in item:
+            if "command" in item or "args" in item or "hint" in item:
+                if "command" not in item:
+                    raise _fail(_join(here, "args" if "args" in item else "hint"), "needs command")
                 self.call_target(item, here)
+                self.hint(item, here)
             if "checked" in item:
                 self.flag(item["checked"], _join(here, "checked"))
 
