@@ -96,7 +96,9 @@ async def test_a_linked_line_reaches_a_socket_client_with_links_and_a_telnet_cli
     await _settle()
     (message,) = sock.waited
     assert _linked_texts(message["spans"]) == ["room 12"]
-    assert [s["link"] for s in message["spans"] if "link" in s] == [GOTO]
+    assert [s["link"] for s in message["spans"] if "link" in s] == [
+        {**GOTO, "hint": "#bp.x.goto 12"}
+    ]
     assert errors(DEFS["output"], message, ROOT) == []
     assert "".join(s["text"] for s in message["spans"]).endswith("Go to room 12 now")
     (telnet_line,) = other.lines
@@ -207,3 +209,46 @@ def test_result_and_reply_spans_still_refuse_a_link() -> None:
     assert errors(DEFS["span"], _span(link=GOTO), ROOT) != []
     reply = {"lines": [[_span(link=GOTO)]], "data": None}
     assert errors(DEFS["reply"], reply, ROOT) != []
+
+
+# --- link hints (#976) ---
+
+
+def _hint_of(line: Any) -> str:
+    spans = output_payload(API("test960"), _formatted(NetworkDataLine(line, preamble=False)))[
+        "spans"
+    ]
+    (hint,) = [s["link"]["hint"] for s in spans if "link" in s]
+    return str(hint)
+
+
+@pytest.mark.parametrize("args", [["12"], ["a b", "it's"], "12 now", None])
+def test_the_web_hint_equals_the_mxp_href_for_the_same_line(
+    args: list[str] | str | None,
+) -> None:
+    line = link_line("Go ", OutputLink("@Groom@w", "x.goto", args), " now")
+    formatted = _formatted(NetworkDataLine(line, preamble=False))
+    sent = str(mxp.render_for_client(formatted, True))
+    assert f'<send href="{_hint_of(line)}"' in sent.replace("&apos;", "'").replace("&quot;", '"')
+
+
+def test_a_prefix_change_changes_the_hint() -> None:
+    API("test960").add(
+        "plugins.core.commands", "command.prefix.get", lambda: "#zz", force=True, description="x"
+    )
+    assert _hint_of(_linked()) == "#zz.x.goto 12"
+
+
+def test_without_the_prefix_api_there_is_no_hint() -> None:
+    API._class_api.pop("plugins.core.commands:command.prefix.get", None)
+    line = _formatted(NetworkDataLine(_linked(), preamble=False))
+    spans = output_payload(API("test960"), line)["spans"]
+    assert [s["link"] for s in spans if "link" in s] == [GOTO]
+
+
+def test_the_schema_accepts_a_hint_and_refuses_a_bad_one() -> None:
+    good = {**GOTO, "hint": "#bp.x.goto 12"}
+    assert errors(DEFS["output"], _output([_span(link=good)]), ROOT) == []
+    for bad in ("", "x" * 1025, 5):
+        link = {**GOTO, "hint": bad}
+        assert errors(DEFS["output"], _output([_span(link=link)]), ROOT) != []

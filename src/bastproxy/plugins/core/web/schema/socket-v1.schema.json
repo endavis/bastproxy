@@ -127,6 +127,12 @@
               }
             }
           ]
+        },
+        "hint": {
+          "description": "The full command line this link runs, for a client to show, on one line; the web plugin adds it when a message is sent.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
         }
       },
       "required": [

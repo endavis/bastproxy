@@ -561,3 +561,38 @@ def test_a_display_only_menu_item_has_no_command(builder: ViewBuilder) -> None:
 def test_the_menu_item_builder_refuses_args_without_a_command(builder: ViewBuilder) -> None:
     with pytest.raises(ViewError, match=re.escape("args")):
         builder.menu_item("Go", args=["-x"])
+
+
+# --- link hints (#976) ---
+
+
+def test_a_link_and_a_menu_item_accept_a_hint() -> None:
+    link = {"command": "x.goto", "hint": "#bp.x.goto 1"}
+    validate_view(view({"type": "text", "lines": [{"spans": [span(link=link)]}]}))
+    validate_view(view(menu=[item(hint="#bp.core.web.status")]))
+    validate_view(view(menu=[item(hint="x" * webview.MAX_LINK_HINT)]))
+
+
+@pytest.mark.parametrize(
+    "hint", [5, "", "a\nb", "a\rb", "x" * (webview.MAX_LINK_HINT + 1)], ids=repr
+)
+def test_a_bad_hint_is_refused(hint: Any) -> None:
+    link = {"command": "x.goto", "hint": hint}
+    with pytest.raises(ViewError, match="hint"):
+        validate_view(view({"type": "text", "lines": [{"spans": [span(link=link)]}]}))
+    with pytest.raises(ViewError, match="hint"):
+        validate_view(view(menu=[item(hint=hint)]))
+
+
+def test_a_menu_hint_needs_a_command() -> None:
+    with pytest.raises(ViewError, match="needs command"):
+        validate_view(view(menu=[{"label": "a", "hint": "#bp.x"}]))
+
+
+def test_the_builder_never_sets_a_hint() -> None:
+    builder = ViewBuilder(lambda text: [span(text)])
+    built = builder.view(
+        builder.text("x", link={"command": "a.b", "args": "1"}),
+        menu=[builder.menu_item("Go", "a.b", ["1"])],
+    )
+    assert "hint" not in json.dumps(built)

@@ -11,6 +11,7 @@ from bastproxy.libs.outputlink import (
     LinkedText,
     OutputLink,
     apply_links,
+    link_hint,
     link_line,
     place_links,
 )
@@ -193,3 +194,58 @@ def test_place_links_counts_from_the_end_of_the_text() -> None:
 )
 def test_command_line_forms(command: str, args: Any, line: str) -> None:
     assert LinkAnchor("t", "", command, args).command_line("#bp") == line
+
+
+# --- link hints (#976) ---
+
+HINT_CASES: list[tuple[str, str | tuple[str, ...] | None]] = [
+    ("x.goto", None),
+    ("x.goto", ""),
+    ("#bp.x.goto", "12"),
+    ("plugins.x.goto", "12 now"),
+    ("x.goto", ("a b", "it's", "-x")),
+]
+
+
+@pytest.mark.parametrize(("command", "args"), HINT_CASES)
+def test_link_hint_equals_the_anchor_command_line(
+    command: str, args: str | tuple[str, ...] | None
+) -> None:
+    anchor = LinkAnchor("t", "", command, args)
+    assert link_hint("#bp", command, args) == anchor.command_line("#bp")
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [(("a b", "c"), "#bp.x.goto 'a b' c"), ("12", "#bp.x.goto 12"), (None, "#bp.x.goto")],
+)
+def test_link_hint_text(args: str | tuple[str, ...] | None, expected: str) -> None:
+    assert link_hint("#bp", "x.goto", args) == expected
+
+
+@pytest.mark.parametrize("args", ["a\nb", "a\rb", "x" * 2000, ("a\nb",)])
+def test_link_hint_is_none_for_a_line_that_cannot_be_a_hint(
+    args: str | tuple[str, ...],
+) -> None:
+    assert link_hint("#bp", "x.goto", args) is None
+
+
+def test_apply_links_puts_the_hint_inside_each_link_only_with_a_prefix() -> None:
+    spans = [_span("go room now")]
+    anchors = [LinkAnchor("room", " now", "x.goto", ("a b",))]
+    plain = apply_links(spans, anchors, _visible)
+    assert [s["link"] for s in plain if "link" in s] == [{"command": "x.goto", "args": ["a b"]}]
+    hinted = apply_links(spans, anchors, _visible, "#bp")
+    assert [s["link"] for s in hinted if "link" in s] == [
+        {"command": "x.goto", "args": ["a b"], "hint": "#bp.x.goto 'a b'"}
+    ]
+    other = apply_links(spans, anchors, _visible, "#zz")
+    assert [s["link"]["hint"] for s in other if "link" in s] == ["#zz.x.goto 'a b'"]
+    assert all("hint" not in s for s in hinted)
+
+
+def test_apply_links_leaves_out_a_hint_that_cannot_be_built() -> None:
+    spans = [_span("go room")]
+    anchors = [LinkAnchor("room", "", "x.goto", "x" * 2000)]
+    result = apply_links(spans, anchors, _visible, "#bp")
+    assert [s["link"] for s in result if "link" in s] == [{"command": "x.goto", "args": "x" * 2000}]

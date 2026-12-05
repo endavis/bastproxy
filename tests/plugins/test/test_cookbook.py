@@ -12,6 +12,7 @@ import pytest
 from bastproxy.libs.outputlink import LinkedText
 from bastproxy.libs.persistentdict import PersistentDict
 from bastproxy.libs.webview import validate_view
+from bastproxy.plugins.core.web.libs._store import view_with_hints
 from bastproxy.plugins.test.cookbook.plugin._cookbook import CookbookPlugin
 
 PLUGIN_ID = "plugins.test.cookbook"
@@ -321,3 +322,11 @@ def test_command_links_returns_one_linked_line(tmp_path: Path) -> None:
     assert str(line) == "Click to greet @GAnn@w"
     (anchor,) = line.links
     assert anchor.link() == {"command": "test.cookbook.greet", "args": ["Ann"]}
+
+
+def test_view_menu_hints_are_the_command_lines(tmp_path: Path) -> None:
+    result = view_with_hints(run(_view_fake(tmp_path), "_view_snapshot"), "#bp")
+    menu = result["menu"]
+    assert menu[0]["hint"] == "#bp.test.cookbook.greet Ann"
+    assert menu[1]["hint"].startswith("#bp.test.cookbook.greet")
+    assert "hint" not in menu[2]

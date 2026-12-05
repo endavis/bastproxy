@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from bastproxy.libs.commandprefix import starts_with_command_prefix
-from bastproxy.libs.webview import validate_link
+from bastproxy.libs.webview import MAX_LINK_HINT, validate_link
 
 
 def _check_text(text: str, what: str) -> None:
@@ -51,6 +51,37 @@ def _link_data(command: str, args: object) -> dict[str, Any]:
     if args is not None:
         result["args"] = list(args) if isinstance(args, tuple) else args
     return result
+
+
+def command_line(prefix: str, command: str, args: str | Sequence[str] | None) -> str:
+    """The line a client types to run a link: ``<prefix>.<command> <args>``.
+
+    ``command`` may be bare (``x.goto``), start with the prefix (``#bp.x.goto``) or start with
+    ``plugins.``; each gives ``<prefix>.<name>``. Text args are appended as they are, list
+    args are quoted with ``shlex.join`` as a socket call does.
+    """
+    name = command.strip()
+    if starts_with_command_prefix(name, prefix + "."):
+        name = name[len(prefix) + 1 :]
+    elif name.startswith("plugins."):
+        name = name[len("plugins.") :]
+    line = f"{prefix}.{name}"
+    if isinstance(args, str):
+        return f"{line} {args}" if args else line
+    if args:
+        return f"{line} {shlex.join(args)}"
+    return line
+
+
+def link_hint(prefix: str, command: str, args: str | Sequence[str] | None) -> str | None:
+    """The ``hint`` a web client shows for a link: its command line, or None.
+
+    None when the line is empty, has a line break or is longer than ``MAX_LINK_HINT``.
+    """
+    line = command_line(prefix, command, args)
+    if not line or "\r" in line or "\n" in line or len(line) > MAX_LINK_HINT:
+        return None
+    return line
 
 
 @dataclass(frozen=True)
@@ -98,23 +129,8 @@ class LinkAnchor:
         return _link_data(self.command, self.args)
 
     def command_line(self, prefix: str) -> str:
-        """The line a client types to run this link: ``<prefix>.<command> <args>``.
-
-        ``command`` may be bare (``x.goto``), start with the prefix (``#bp.x.goto``) or start with
-        ``plugins.``; each gives ``<prefix>.<name>``. Text args are appended as they are, list
-        args are quoted with ``shlex.join`` as a socket call does.
-        """
-        name = self.command.strip()
-        if starts_with_command_prefix(name, prefix + "."):
-            name = name[len(prefix) + 1 :]
-        elif name.startswith("plugins."):
-            name = name[len("plugins.") :]
-        line = f"{prefix}.{name}"
-        if isinstance(self.args, str):
-            return f"{line} {self.args}" if self.args else line
-        if self.args:
-            return f"{line} {shlex.join(self.args)}"
-        return line
+        """The line a client types to run this link: ``<prefix>.<command> <args>``."""
+        return command_line(prefix, self.command, self.args)
 
 
 class LinkedText(str):
@@ -207,16 +223,23 @@ def apply_links(
     spans: list[dict[str, Any]],
     anchors: Sequence[LinkAnchor],
     visible: Callable[[str], str],
+    prefix: str | None = None,
 ) -> list[dict[str, Any]]:
     """Return new spans where each anchor's link text carries its ``link``.
+
+    With a ``prefix`` each link also carries a ``hint``, its command line (see ``link_hint``).
 
     The anchors are placed with ``place_links`` on the joined span text. The input spans are not
     changed.
     """
     full = "".join(str(span["text"]) for span in spans)
-    placed = [
-        (start, end, anchor.link()) for start, end, anchor in place_links(full, anchors, visible)
-    ]
+    placed: list[tuple[int, int, dict[str, Any]]] = []
+    for start, end, anchor in place_links(full, anchors, visible):
+        link = anchor.link()
+        hint = None if prefix is None else link_hint(prefix, anchor.command, anchor.args)
+        if hint is not None:
+            link["hint"] = hint
+        placed.append((start, end, link))
     result: list[dict[str, Any]] = []
     offset = 0
     for span in spans:

@@ -56,16 +56,26 @@ def _visible(api: Any, raw: str) -> str:
     return "".join(str(span["text"]) for span in spans)
 
 
+def link_prefix(api: Any) -> str | None:
+    """The command prefix links are run with, or None when the commands plugin has none."""
+    prefix_api = "plugins.core.commands:command.prefix.get"
+    if not api("libs.api:api.exists")(prefix_api):
+        return None
+    prefix = api(prefix_api)()
+    return prefix if isinstance(prefix, str) and prefix else None
+
+
 def output_payload(api: Any, line: NetworkDataLine) -> dict[str, Any]:
     """The ``output`` message for a line: its text as colour spans.
 
     A line the proxy made may carry links (#960); they become the ``link`` of the spans. A line
-    from the MUD never gets one, whatever its ``links`` hold.
+    from the MUD never gets one, whatever its ``links`` hold. Each link also carries a ``hint``,
+    the command line MXP would send for it, when the command prefix is known (#976).
     """
     text = cast(str, mxp.render_for_client(line, False)).rstrip("\r\n")
     spans = api("plugins.core.colors:ansicode.to.spans")(text)
     if line.internal and line.links:
-        spans = apply_links(spans, line.links, lambda raw: _visible(api, raw))
+        spans = apply_links(spans, line.links, lambda raw: _visible(api, raw), link_prefix(api))
     return envelope("output", spans=spans, prompt=bool(line.is_prompt), record=line.uuid)
 
 
