@@ -71,7 +71,7 @@ the output to the client that ran it (see [Commands](#commands)).
 
 ### Linking text to a command
 
-A line of output can hold text a web client user clicks to run a command. Build the line with `link_line` and return it from a command, or send it in a `NetworkData`:
+A line of output can hold text a web client or MXP client user clicks to run a command. Build the line with `link_line` and return it from a command, or send it in a `NetworkData`:
 
 ```python
 from bastproxy.libs.outputlink import OutputLink, link_line
@@ -82,7 +82,7 @@ from bastproxy.libs.outputlink import OutputLink, link_line
         )
 ```
 
-- Telnet and MXP clients, the logs and the MUD get the text only, with no markup. Only a web client shows a link, and only on a line the proxy made: MUD output never becomes a link.
+- Other Telnet clients, the logs and the MUD get the text only, with no markup. A web client shows a link, and an MXP client gets it as a `<send>` element that types `#bp.<command> <args>` when clicked (see [Output links](claude/web_system.md#output-links-960)). Only a line the proxy made has links: MUD output never becomes a link.
 - Only `+` with a `str` keeps the links, so build the line with `link_line` last or add to it with `+`. Every other operation gives a plain `str`: the text stays and the links are lost.
 
   | Keeps the links | Loses the links |
@@ -92,7 +92,7 @@ from bastproxy.libs.outputlink import OutputLink, link_line
   | | `colorcode.to.ansicode` on text with colour codes, `string.center.colored` (they build a new `str`) |
 
   Convert colour codes and pad a line before you pass it to `link_line`, which takes raw text. A link's text may hold colour codes; the proxy matches it from the end of the line.
-- `command` and `args` follow the rules of a link in a view (`command` 1 to 256 characters; `args` text or a list of text). The `args` are values passed to the command, never run as a command. Never build `command` from text the MUD sent.
+- `command` and `args` follow the rules of a link in a view (`command` 1 to 256 characters; `args` text or a list of text). For an MXP client a link is left as plain text when what it would type holds a control character, `|`, the command separator, `&` or `%{`. The `args` are values passed to the command, never run as a command. Never build `command` from text the MUD sent.
 - The text of a link is shown to the user. When it comes from the MUD (a mob or room name), escape it with `plugins.core.colors:colorcode.escape` first.
 
 Details: [Output links](claude/web_system.md#output-links-960) and the [cookbook](plugin-cookbook.md#i-want-to-make-output-a-web-client-can-click).

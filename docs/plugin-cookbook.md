@@ -142,12 +142,12 @@ Details: [To the client](plugin-developer-guide.md#to-the-client) and the [data 
 
 ### I want to make output a web client can click
 
-`link_line` builds a line with text that runs a command when a web client user clicks it. Every other client gets the text alone. Run it as `#bp.test.cookbook.links`.
+`link_line` builds a line with text that runs a command when a web client user or an MXP client user clicks it. Every other client gets the text alone. Run it as `#bp.test.cookbook.links`.
 
 ```python
 from bastproxy.libs.outputlink import OutputLink, link_line
 
-    @AddParser(description="show a line a web client can click")
+    @AddParser(description="show a line a web or MXP client can click")
     def _command_links(self) -> CommandResult:
         """Show a line with a link that runs the greet command."""
         return CommandResult(

@@ -43,13 +43,27 @@ forward pass over the tag. The stored count and size are limited by ``MXP_MAX_DE
 Text the proxy sends to an MXP client as literal text (``render_for_client`` with no
 ``mxp_mode``) has its own mode escapes removed and every line in it locked, so nothing in it
 can turn MXP back on.
+
+A line the proxy made can carry output links (``libs.outputlink``, #961). An MXP client gets
+each link as a ``<send>`` element: one secure line (``ESC[1z``) holding the text with its
+visible characters entity-escaped (``escape_text``) and the proxy's own ``<send>`` tags, then
+``ESC[2z`` right after the last ``</send>`` so the rest of the line is locked. The href is the
+command line the link runs, and a click arrives as typed input, so ``href_allowed`` refuses
+one that holds a control character, ``|``, the command separator, ``&`` or ``%{``; that link
+stays plain text. If no link can be placed (the text changed, an inner line break, the colours
+API is missing, every href refused) the line gets the locked rendering above. The builders
+(``escape_text``, ``href_allowed``, ``send_line``) are pure; only ``render_for_client`` reads
+``line.api``. A line from the MUD is never rewritten.
 """
 
 # Standard Library
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
+
+from bastproxy.libs.outputlink import place_links
 
 if TYPE_CHECKING:
     from bastproxy.libs.records.rtypes.networkdata import NetworkDataLine
@@ -61,15 +75,19 @@ __all__ = [
     "MXP_MAX_ENTITY_LENGTH",
     "MXP_MAX_TAG_LENGTH",
     "MXP_SCAN_FACTOR",
+    "SECURE_LINE",
     "DefinitionScan",
     "MxpMode",
     "MxpModes",
     "apply_escape",
     "definition_key",
+    "escape_text",
     "find_definitions",
+    "href_allowed",
     "render_for_client",
     "scan_definitions",
     "scan_modes",
+    "send_line",
     "strip",
     "sync_escape",
 ]
@@ -82,6 +100,7 @@ MXP_MAX_DEFINITION_CHARS = 65536
 _MAX_ESCAPE_DIGITS = 6
 
 LOCKED_LINE = "\x1b[2z"
+SECURE_LINE = "\x1b[1z"
 
 _SPECIAL_RE = re.compile(r"[<&\x1b]")
 _ANY_MODE_ESCAPE_RE = re.compile(r"\x1b\[[0-9]*z")
@@ -89,6 +108,11 @@ _ANY_MODE_ESCAPE_RE = re.compile(r"\x1b\[[0-9]*z")
 _OTHER_ESC_RE = re.compile(r"\x1b(?!\[[0-9;?]*[A-Za-y])")
 # A line end that is not the last character: ``\n``, or ``\r`` not followed by ``\n``.
 _LINE_END_RE = re.compile(r"(\n|\r(?!\n))(?!\Z)")
+# An ANSI CSI sequence. After ``_literal_text`` every ESC left in a text starts one.
+_CSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-y]")
+_TRAILING_END_RE = re.compile(r"(?:\r\n|\r|\n)\Z")
+_ESCAPES = {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}
+_ESCAPE_TABLE = str.maketrans(_ESCAPES)
 _DEFINITION_SPECIAL_RE = re.compile(r"[<\x1b]")
 _DEFINITION_KINDS = {
     "ELEMENT": "ELEMENT",
@@ -449,6 +473,102 @@ def _literal_text(text: str) -> str:
     return _OTHER_ESC_RE.sub("", _ANY_MODE_ESCAPE_RE.sub("", text))
 
 
+def escape_text(text: str) -> str:
+    """``text`` with ``&``, ``<``, ``>`` and ``"`` as entities, safe inside a secure line.
+
+    ANSI CSI codes are not touched: they hold none of those characters.
+    """
+    return text.translate(_ESCAPE_TABLE)
+
+
+def href_allowed(href: str, separator: str) -> bool:
+    """Whether ``href`` may go into a ``<send>`` element: a click types it as a command line.
+
+    Refused: empty text, a control character (including ``ESC``, line breaks and ``NUL``), ``|``,
+    the command ``separator``, ``&`` and ``%{``.
+    """
+    if not href or any(ord(ch) < 32 or 127 <= ord(ch) < 160 for ch in href):
+        return False
+    if "|" in href or "&" in href or "%{" in href:
+        return False
+    return not (separator and separator in href)
+
+
+def send_line(body: str, links: Sequence[tuple[int, int, str]]) -> str:
+    """One secure line for ``body`` with each link as a ``<send>`` element.
+
+    ``body`` is one line of text with its own ANSI CSI codes (no line ending, no other ESC).
+    ``links`` are ``(start, end, href)`` over the visible characters (the CSI codes do not
+    count), sorted and not overlapping; the caller has already checked each href with
+    ``href_allowed``. The result is ``ESC[1z``, the text with every visible character escaped
+    and ``<send href=".." hint="..">`` before the first character of a link and ``</send>`` after
+    its last, then ``ESC[2z`` right after the last ``</send>`` and the rest of ``body`` as it is.
+    With no usable link the result is ``body`` behind ``ESC[1z``, escaped, and never locked, so
+    the caller should not call it without one.
+    """
+    starts = {start: href for start, _, href in links}
+    ends = {end for _, end, _ in links}
+    last_end = max(ends, default=-1)
+    out: list[str] = [SECURE_LINE]
+    visible = 0
+    pos = 0
+    closed = False
+    for csi in [*_CSI_RE.finditer(body), None]:
+        stop = csi.start() if csi else len(body)
+        for ch in body[pos:stop]:
+            if closed:
+                out.append(ch)
+                continue
+            if visible in starts:
+                value = escape_text(starts[visible])
+                out.append(f'<send href="{value}" hint="{value}">')
+            out.append(escape_text(ch))
+            visible += 1
+            if visible in ends:
+                out.append("</send>")
+                if visible == last_end:
+                    out.append(LOCKED_LINE)
+                    closed = True
+        if csi:
+            out.append(csi.group())
+            pos = csi.end()
+    return "".join(out)
+
+
+def _linked_render(line: "NetworkDataLine", text: str) -> str | None:
+    """``text`` of a proxy-made line with its links as ``<send>`` elements, or None.
+
+    None means the line gets the plain locked rendering: the line has an inner line break, the
+    colours or commands API is missing, or no link could be placed or allowed.
+    """
+    api = line.api
+    exists = api("libs.api:api.exists")
+    colors = "plugins.core.colors:colorcode.to.ansicode"
+    prefix_api = "plugins.core.commands:command.prefix.get"
+    if not exists(colors) or not exists(prefix_api):
+        return None
+    ending_match = _TRAILING_END_RE.search(text)
+    ending = ending_match.group() if ending_match else ""
+    body = _literal_text(text[: len(text) - len(ending)])
+    if "\r" in body or "\n" in body:
+        return None
+    to_ansi = api(colors)
+
+    def visible(raw: str) -> str:
+        return _CSI_RE.sub("", _literal_text(to_ansi(raw)))
+
+    prefix = api(prefix_api)()
+    separator = api.command_separator or "|"
+    links = [
+        (start, end, href)
+        for start, end, anchor in place_links(_CSI_RE.sub("", body), line.links, visible)
+        if href_allowed(href := anchor.command_line(prefix), separator)
+    ]
+    if not links:
+        return None
+    return send_line(body, links) + ending
+
+
 def render_for_client(line: "NetworkDataLine", client_mxp: bool) -> str | bytes:
     """The text to write to one client for ``line``.
 
@@ -459,6 +579,10 @@ def render_for_client(line: "NetworkDataLine", client_mxp: bool) -> str | bytes:
     other client gets it as it is. For an MXP client its own mode escapes are removed
     (``_literal_text``) and every line in it is locked, including a line after a lone ``\r``,
     so nothing in it can turn MXP back on.
+
+    A proxy-made line with output links goes to an MXP client with each link as a ``<send>``
+    element (``_linked_render``), and falls back to the locked rendering when that is not
+    possible.
     """
     text = line.line
     if line.is_command_telnet or not line.is_io or not isinstance(text, str):
@@ -466,5 +590,9 @@ def render_for_client(line: "NetworkDataLine", client_mxp: bool) -> str | bytes:
     if line.mxp_mode is None:
         if not client_mxp:
             return text
+        if line.internal and line.links:
+            linked = _linked_render(line, text)
+            if linked is not None:
+                return linked
         return LOCKED_LINE + _LINE_END_RE.sub(r"\1" + LOCKED_LINE, _literal_text(text))
     return text if client_mxp else strip(text, line.mxp_mode)
