@@ -316,16 +316,20 @@ from bastproxy.libs.webview import ViewBuilder
         menu = [
             builder.menu_item("Greet", "test.cookbook.greet", ["Ann"]),
             builder.menu_item("Plain greeting", "test.cookbook.greet", checked=greeting == "Hello"),
+            builder.menu_item(f"Greeting is {greeting}", checked=greeting == "Hello"),
         ]
         return builder.view(
             builder.text(f"@GHello@w from the cookbook: greeting {greeting}, {visits} visits"),
             title="Cookbook",
             menu=menu,
+            badge=None if greeting == "Hello" else "@RCUSTOM",
         )
 ```
 
 The body shows the `greeting` setting and the visit count. The snapshot only reads the count; `_count_visit` is what increases it.
 
-To add items to the window's menu, pass `menu=` to `builder.view`, as the snippet above does. A click runs `command` and `args` as a socket call, as a link does, and `checked` shows an item as a toggle. The menu travels with the view, so a new view changes the items and their `checked` state. To make the checkmark follow the setting, the handler of the `greeting` setting's event (see "I want to add a setting and react when it changes") raises `web.provider.changed.raise` for the `status` provider, and web clients ask for the view again.
+To add items to the window's menu, pass `menu=` to `builder.view`, as the snippet above does. A click runs `command` and `args` as a socket call, as a link does, and `checked` shows an item as a toggle. An item without a `command` is display-only: it shows its label and mark, and a click runs nothing (`args` needs a `command`). The menu travels with the view, so a new view changes the items and their `checked` state. To make the checkmark follow the setting, the handler of the `greeting` setting's event (see "I want to add a setting and react when it changes") raises `web.provider.changed.raise` for the `status` provider, and web clients ask for the view again.
+
+To show a short coloured indicator in the title bar, pass `badge=` text with `@` codes, as the snippet does (`"@RCUSTOM"` while the greeting is not the default). Only colour and bold are kept, and `None` or an empty string sends no badge, so a client removes one it showed earlier.
 
 Details: [Serving web pages](plugin-developer-guide.md#serving-web-pages) and the [web system](claude/web_system.md#views).

@@ -282,10 +282,25 @@ def test_view_menu_items_run_greet_and_checked_follows_the_setting(
     result = run(_view_fake(tmp_path, greeting), "_view_snapshot")
     validate_view(result)
     menu = result["menu"]
-    assert [item["label"] for item in menu] == ["Greet", "Plain greeting"]
-    assert all(item["command"] == "test.cookbook.greet" for item in menu)
+    assert [item["label"] for item in menu] == [
+        "Greet",
+        "Plain greeting",
+        f"Greeting is {greeting}",
+    ]
+    assert all(item["command"] == "test.cookbook.greet" for item in menu[:2])
+    assert "command" not in menu[2]
     assert menu[0]["args"] == ["Ann"]
     assert menu[1]["checked"] is checked
+    assert menu[2]["checked"] is checked
+
+
+@pytest.mark.parametrize(("greeting", "shown"), [("Hello", False), ("Hi", True)])
+def test_view_badge_shows_only_for_a_custom_greeting(
+    tmp_path: Path, greeting: str, shown: bool
+) -> None:
+    result = run(_view_fake(tmp_path, greeting), "_view_snapshot")
+    validate_view(result)
+    assert ("badge" in result) is shown
 
 
 def test_setting_change_refreshes_the_status_provider(tmp_path: Path) -> None:

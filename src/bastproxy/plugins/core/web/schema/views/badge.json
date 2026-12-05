@@ -1,0 +1,31 @@
+{
+  "v": 1,
+  "type": "view",
+  "body": [
+    {
+      "type": "text",
+      "lines": [
+        {
+          "spans": [
+            {
+              "text": "The title bar shows a badge.",
+              "fg": null,
+              "bg": null,
+              "bold": false
+            }
+          ],
+          "align": "left"
+        }
+      ]
+    }
+  ],
+  "title": "Badge",
+  "badge": [
+    {
+      "text": "NOEXP",
+      "fg": 9,
+      "bg": null,
+      "bold": true
+    }
+  ]
+}

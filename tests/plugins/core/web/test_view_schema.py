@@ -223,3 +223,42 @@ def test_an_invalid_menu_fails_the_schema_and_the_validator(
     assert not CHECKER.is_valid(json.loads(json.dumps(data)))
     with pytest.raises(ViewError):
         validate_view(data)
+
+
+def test_the_badge_example_ships_and_has_a_badge() -> None:
+    found = examples()
+    assert "badge.json" in found
+    assert found["badge.json"]["badge"]
+
+
+def test_the_menu_example_has_a_display_only_item() -> None:
+    assert any("command" not in item for item in examples()["menu.json"]["menu"])
+
+
+@pytest.mark.parametrize(
+    ("label", "badge"), test_webview.BADGE_OK, ids=[b[0] for b in test_webview.BADGE_OK]
+)
+def test_a_valid_badge_passes_the_schema(label: str, badge: Any) -> None:
+    assert CHECKER.is_valid(test_webview.view(badge=badge))
+
+
+@pytest.mark.parametrize(
+    ("label", "badge", "_where"),
+    test_webview.BADGE_BAD,
+    ids=[b[0] for b in test_webview.BADGE_BAD],
+)
+def test_an_invalid_badge_fails_the_schema_and_the_validator(
+    label: str, badge: Any, _where: str
+) -> None:
+    data = test_webview.view(badge=badge)
+    assert not CHECKER.is_valid(json.loads(json.dumps(data)))
+    with pytest.raises(ViewError):
+        validate_view(data)
+
+
+def test_a_built_badge_and_display_only_item_pass_the_schema() -> None:
+    builder = ViewBuilder(colour_spans)
+    result = builder.view(
+        builder.text("hi"), badge="@RNOEXP", menu=[builder.menu_item("On", checked=True)]
+    )
+    assert list(CHECKER.iter_errors(result)) == []
