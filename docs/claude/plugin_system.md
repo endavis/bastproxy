@@ -275,6 +275,9 @@ aardwolf = "bastproxy_aardwolf"
 The entry name (`aardwolf`) must be a valid Python identifier. The value names an importable
 regular package whose subfolders are the plugins, one level below it.
 
+To install such a package from its git repository without an environment install, use
+`bastproxy plugin install` (see [Installing a plugin package from source](../plugin-developer-guide.md#installing-a-plugin-package-from-source)).
+
 - **Import location vs ID:** the plugin in `bastproxy_aardwolf/connect` imports as
   `bastproxy_aardwolf.connect`, but its plugin ID is `plugins.aardwolf.connect`. The entry
   name, not the module name, sets the package part of the ID. The same plugin placed in the

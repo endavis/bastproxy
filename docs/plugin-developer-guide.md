@@ -262,6 +262,50 @@ module is called. The name must be a valid identifier.
 
 See [Installed Plugin Packages](claude/plugin_system.md#installed-plugin-packages).
 
+### Installing a plugin package from source
+
+`bastproxy plugin` is run from a shell, outside the proxy, and installs a package from its git
+repository without an environment install ([ADR-0031](decisions/0031-plugin-packages-install-from-source-through-a-bastproxy-plugin-cli-command.md)).
+It clones the repository to `$BASTPROXY_HOME/plugins/.sources/<repo>/`, links the package folder
+as `$BASTPROXY_HOME/plugins/<name>/` and records it in `$BASTPROXY_HOME/plugins/.sources/installs.json`.
+A bare `bastproxy` still starts the proxy.
+
+```text
+bastproxy plugin install <source> [--ref <branch|tag|commit>] [--copy] [--force]
+bastproxy plugin update [<name>]   # no name updates every package
+bastproxy plugin list
+bastproxy plugin remove <name>
+```
+
+- **Source:** an `https://` or `ssh://` URL, an scp-style `user@host:path`, or an existing local
+  folder. A source or ref that starts with `-` is refused.
+- **Package folder:** found from the repository's `pyproject.toml`, which needs exactly one
+  `[project.entry-points."bastproxy.plugins"]` entry; its name is the folder name under `plugins/`.
+- **Link or copy:** a relative symlink by default, so `update` is a git operation. `--copy`
+  copies the folder, and so does a failing symlink call (Windows); `update` refreshes a copy.
+- **Existing folders:** `install` refuses a `plugins/<name>` it does not manage. `--force` moves it
+  to `$BASTPROXY_HOME/plugins/.sources/replaced/<name>-<timestamp>`. `update` and `remove` only
+  touch recorded packages, and `update` refuses a clone with local changes.
+- **Dependencies:** never installed. Each missing or too-old requirement of the package is printed
+  as a `uv pip install "<requirement>"` line to run in the environment that runs bastproxy.
+- **Version file:** when the package's `pyproject.toml` sets a hatch-vcs `version-file` (or
+  setuptools-scm `version_file`), `install` writes that gitignored module (for example
+  `_version.py`) from git before linking or copying, so the package imports; an existing file is
+  kept, `update` regenerates it, and a path outside the clone is refused.
+- **Failure:** a failed install leaves nothing behind. Errors print as `error: ...` on stderr with
+  exit code 1.
+
+#### I want to install the Aardwolf plugins
+
+```text
+bastproxy plugin install https://github.com/endavis/bastproxy-aardwolf.git
+bastproxy plugin list
+bastproxy plugin update aardwolf
+```
+
+Run any `uv pip install` lines the install printed, then restart bastproxy. `--ref v1.4.0` pins a
+tag. `bastproxy plugin remove aardwolf` undoes the install.
+
 ### I want my plugin package's version on the About page
 
 Define `__version__` in the package's top-level module, and web clients list the package next

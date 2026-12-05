@@ -271,6 +271,11 @@ def main() -> None:
         SystemExit: If the argument parsing fails or if the application exits.
 
     """
+    if len(sys.argv) > 1 and sys.argv[1] == "plugin":
+        from bastproxy.libs import plugininstall
+
+        sys.exit(plugininstall.run_cli(sys.argv[2:], home=BASTPROXY_HOME))
+
     print("last updated 12:19:00 PM")
     # create an ArgumentParser to parse the command line
     parser = argp.ArgumentParser(description="A python mud proxy")
