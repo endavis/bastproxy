@@ -272,7 +272,7 @@ A bare `bastproxy` still starts the proxy.
 
 ```text
 bastproxy plugin install <source> [--ref <branch|tag|commit>] [--copy] [--force]
-bastproxy plugin update <name> | --all
+bastproxy plugin update [<name>]   # no name updates every package
 bastproxy plugin list
 bastproxy plugin remove <name>
 ```
@@ -288,6 +288,10 @@ bastproxy plugin remove <name>
   touch recorded packages, and `update` refuses a clone with local changes.
 - **Dependencies:** never installed. Each missing or too-old requirement of the package is printed
   as a `uv pip install "<requirement>"` line to run in the environment that runs bastproxy.
+- **Version file:** when the package's `pyproject.toml` sets a hatch-vcs `version-file` (or
+  setuptools-scm `version_file`), `install` writes that gitignored module (for example
+  `_version.py`) from git before linking or copying, so the package imports; an existing file is
+  kept, `update` regenerates it, and a path outside the clone is refused.
 - **Failure:** a failed install leaves nothing behind. Errors print as `error: ...` on stderr with
   exit code 1.
 

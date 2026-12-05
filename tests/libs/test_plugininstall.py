@@ -533,6 +533,7 @@ def test_run_cli_exit_codes(home: Path, repo: Path, capsys: pytest.CaptureFixtur
     assert plugininstall.run_cli(["list"], home) == 0
     assert "zzplug" in capsys.readouterr().out
     assert plugininstall.run_cli(["update", "--all"], home) == 0
+    assert plugininstall.run_cli(["update"], home) == 0
     assert plugininstall.run_cli(["remove", "zzplug"], home) == 0
     assert plugininstall.run_cli(["remove", "zzplug"], home) == 1
     assert capsys.readouterr().err.startswith("error: ")
@@ -544,5 +545,123 @@ def test_run_cli_usage_errors(home: Path) -> None:
         plugininstall.run_cli([], home)
     assert exc.value.code == 2
     with pytest.raises(SystemExit) as exc2:
-        plugininstall.run_cli(["update"], home)
+        plugininstall.run_cli(["update", "zzplug", "--all"], home)
     assert exc2.value.code == 2
+
+
+# --- generated version file (hatch-vcs / setuptools-scm) -------------------
+
+VERSION_PYPROJECT = (
+    PYPROJECT
+    + """
+[tool.hatch.build.hooks.vcs]
+version-file = "src/zz_pkg/_version.py"
+"""
+)
+
+
+def _load_version_module(path: Path) -> dict[str, object]:
+    namespace: dict[str, object] = {}
+    exec(compile(path.read_text("utf-8"), str(path), "exec"), namespace)
+    return namespace
+
+
+@needs_git
+def test_version_file_written_and_importable(home: Path, tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "remote", pyproject=VERSION_PYPROJECT)
+    _git(repo, "tag", "v1.2.3")
+    plugininstall.install(home, str(repo))
+    version_file = home / "plugins" / "zzplug" / "_version.py"
+    assert version_file.is_file()
+    namespace = _load_version_module(version_file)
+    assert namespace["__version__"] == "1.2.3"
+    assert namespace["version"] == "1.2.3"
+    assert namespace["__version_tuple__"] == (1, 2, 3)
+    assert namespace["version_tuple"] == (1, 2, 3)
+
+
+@needs_git
+def test_version_file_no_tags_fallback(home: Path, tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "remote", pyproject=VERSION_PYPROJECT)
+    plugininstall.install(home, str(repo))
+    namespace = _load_version_module(home / "plugins" / "zzplug" / "_version.py")
+    sha = _git(repo, "rev-parse", "--short=9", "HEAD")
+    assert namespace["__version__"] == f"0.0.0+g{sha}"
+    assert namespace["__version_tuple__"] == (0, 0, 0, f"g{sha}")
+
+
+@needs_git
+def test_no_version_config_writes_nothing(home: Path, repo: Path) -> None:
+    plugininstall.install(home, str(repo))
+    assert not (home / "plugins" / "zzplug" / "_version.py").exists()
+
+
+@needs_git
+def test_setuptools_scm_setting_is_read(home: Path, tmp_path: Path) -> None:
+    pyproject = PYPROJECT + '\n[tool.setuptools_scm]\nversion_file = "src/zz_pkg/_v.py"\n'
+    repo = make_repo(tmp_path / "remote", pyproject=pyproject)
+    plugininstall.install(home, str(repo))
+    assert (home / "plugins" / "zzplug" / "_v.py").is_file()
+
+
+@needs_git
+@pytest.mark.parametrize("setting", ["../x.py", "src/../../x.py", "/abs/x.py", "src/zz_pkg/.."])
+def test_version_file_bad_path_rejected(home: Path, tmp_path: Path, setting: str) -> None:
+    pyproject = PYPROJECT + f'\n[tool.hatch.build.hooks.vcs]\nversion-file = "{setting}"\n'
+    repo = make_repo(tmp_path / "remote", pyproject=pyproject)
+    with pytest.raises(PluginInstallError, match="version file"):
+        plugininstall.install(home, str(repo))
+    assert not (home / "plugins" / "zzplug").exists()
+    assert not (home / "plugins" / ".sources" / "zzrepo").exists()
+    assert not (tmp_path / "x.py").exists()
+
+
+@needs_git
+@posix_only
+def test_version_file_symlink_escape_rejected(home: Path, tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    repo = make_repo(tmp_path / "remote", pyproject=VERSION_PYPROJECT)
+    (repo / "src" / "zz_pkg" / "_version.py").symlink_to(outside / "v.py")
+    _commit(repo, "link")
+    with pytest.raises(PluginInstallError, match="outside the repository"):
+        plugininstall.install(home, str(repo))
+    assert not (outside / "v.py").exists()
+
+
+@needs_git
+def test_existing_version_file_not_overwritten_on_install(home: Path, tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "remote", pyproject=VERSION_PYPROJECT)
+    (repo / "src" / "zz_pkg" / "_version.py").write_text("__version__ = 'kept'\n", encoding="utf-8")
+    _commit(repo, "versioned")
+    plugininstall.install(home, str(repo))
+    text = (home / "plugins" / "zzplug" / "_version.py").read_text("utf-8")
+    assert text == "__version__ = 'kept'\n"
+
+
+@needs_git
+def test_version_file_refreshed_on_update(home: Path, tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "remote", pyproject=VERSION_PYPROJECT)
+    _git(repo, "tag", "v1.0.0")
+    plugininstall.install(home, str(repo))
+    (repo / "two.txt").write_text("2", encoding="utf-8")
+    _commit(repo, "two")
+    _git(repo, "tag", "v2.0.0")
+    plugininstall.update(home, "zzplug")
+    namespace = _load_version_module(home / "plugins" / "zzplug" / "_version.py")
+    assert namespace["__version__"] == "2.0.0"
+
+
+@needs_git
+def test_copy_mode_includes_version_file(home: Path, tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "remote", pyproject=VERSION_PYPROJECT)
+    _git(repo, "tag", "v1.0.0")
+    plugininstall.install(home, str(repo), copy=True)
+    target = home / "plugins" / "zzplug"
+    assert not target.is_symlink()
+    assert _load_version_module(target / "_version.py")["__version__"] == "1.0.0"
+    (repo / "two.txt").write_text("2", encoding="utf-8")
+    _commit(repo, "two")
+    _git(repo, "tag", "v1.1.0")
+    plugininstall.update(home, "zzplug")
+    assert _load_version_module(target / "_version.py")["__version__"] == "1.1.0"
