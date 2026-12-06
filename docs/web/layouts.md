@@ -98,6 +98,7 @@ A handler error is a `response` with `ok` false:
 | Code | Meaning |
 |------|---------|
 | `layout_too_large` | the layout is over 32768 bytes of compact UTF-8 JSON |
+| `layout_too_deep` | the layout is nested deeper than 100 levels |
 | `not_json` | the layout is not strict JSON (for example it holds NaN or Infinity) |
 | `bad_layout` | the layout is not a JSON object |
 | `bad_name` | a name is not 1 to 64 printable characters with no space at either end |
@@ -113,6 +114,7 @@ A request that core refuses before it reaches the plugin is an `error` message c
 ## Limits
 
 - A layout is at most 32768 bytes as compact UTF-8 JSON (the socket message limit is 64 KiB).
+- A layout is nested at most 100 levels deep: the top-level object is level 1 and each object or array inside another adds one. The limit is the same on every OS. A stored layout deeper than that is treated like a corrupt file (see Storage).
 - At most 50 layouts are stored.
 - A name is at most 64 characters.
 
@@ -122,7 +124,7 @@ A client learns it is view-only from `view_only` in the `hello` message, so it c
 
 ## Storage
 
-The layouts are in `layouts.json` in the plugin's data directory, one file for all names, so a name never becomes a path. The file has the form `{"version":1,"default":<name or null>,"layouts":{"<name>":{"layout":{...},"updated":<seconds>}}}`. Every change is written to a temporary file with owner-only permissions, flushed to disk and moved over the old file, so a crash leaves either the old file or the new one. When a write fails the change is undone and the request fails with `save_failed`. A file that cannot be read as a layout file is renamed to `layouts.json.corrupt` and the plugin starts empty. Layouts survive a restart.
+The layouts are in `layouts.json` in the plugin's data directory, one file for all names, so a name never becomes a path. The file has the form `{"version":1,"default":<name or null>,"layouts":{"<name>":{"layout":{...},"updated":<seconds>}}}`. Every change is written to a temporary file with owner-only permissions, flushed to disk and moved over the old file, so a crash leaves either the old file or the new one. When a write fails the change is undone and the request fails with `save_failed`. A file that cannot be read as a layout file, or that holds a layout nested deeper than 100 levels, is renamed to `layouts.json.corrupt` and the plugin starts empty. Layouts survive a restart.
 
 ## Related
 

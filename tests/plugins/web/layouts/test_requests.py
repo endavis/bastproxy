@@ -14,7 +14,7 @@ from bastproxy.plugins.web.layouts.libs._requests import (
     LayoutRequests,
     check_layout,
 )
-from bastproxy.plugins.web.layouts.libs._store import LayoutError, LayoutStore
+from bastproxy.plugins.web.layouts.libs._store import MAX_LAYOUT_DEPTH, LayoutError, LayoutStore
 
 OWNER = "plugins.web.layouts"
 LAYOUT = {"windows": [{"id": "a"}]}
@@ -203,17 +203,49 @@ async def test_a_layout_that_is_not_strict_json_is_not_json(env: Env, value: flo
     assert not env.path.exists()
 
 
-async def test_a_deeply_nested_layout_within_the_size_limit_saves_and_loads_again(
-    env: Env,
-) -> None:
-    nested: dict[str, Any] = {}
-    node = nested
-    for _ in range(3000):
+def nested_layout(depth: int) -> dict[str, Any]:
+    """A layout of exactly ``depth`` levels, the top-level object being level 1."""
+    layout: dict[str, Any] = {}
+    node = layout
+    for _ in range(depth - 1):
         node["a"] = {}
         node = node["a"]
-    reply = await env.call("save", {"name": "a", "layout": nested})
-    assert reply["ok"] is True
-    assert Env(env.path).store.names()[0]["name"] == "a"
+    return layout
+
+
+async def test_a_layout_at_the_depth_limit_saves_and_loads_again(env: Env) -> None:
+    layout = nested_layout(MAX_LAYOUT_DEPTH)
+    assert (await env.call("save", {"name": "a", "layout": layout}))["ok"] is True
+    assert Env(env.path).store.get("a")["layout"] == layout
+    assert (await env.call("load", {"name": "a"}))["data"]["layout"] == layout
+
+
+async def test_a_layout_deeper_than_the_limit_is_refused_and_not_stored(env: Env) -> None:
+    reply = await env.call("save", {"name": "a", "layout": nested_layout(MAX_LAYOUT_DEPTH + 1)})
+    assert code(reply) == "layout_too_deep"
+    assert env.store.names() == []
+    assert not env.path.exists()
+
+
+def test_check_layout_counts_list_nesting() -> None:
+    check_layout({"k": _wrap(MAX_LAYOUT_DEPTH - 1)})
+    with pytest.raises(LayoutError) as err:
+        check_layout({"k": _wrap(MAX_LAYOUT_DEPTH)})
+    assert err.value.code == "layout_too_deep"
+
+
+def _wrap(depth: int) -> Any:
+    """``depth`` lists nested in each other."""
+    value: Any = []
+    for _ in range(depth - 1):
+        value = [value]
+    return value
+
+
+def test_check_layout_refuses_a_very_deep_layout_without_recursing() -> None:
+    with pytest.raises(LayoutError) as err:
+        check_layout(nested_layout(3000))
+    assert err.value.code == "layout_too_deep"
 
 
 async def test_the_layout_cap(env: Env) -> None:

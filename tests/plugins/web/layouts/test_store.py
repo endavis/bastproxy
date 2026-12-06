@@ -10,11 +10,13 @@ from typing import Any
 import pytest
 
 from bastproxy.plugins.web.layouts.libs._store import (
+    MAX_LAYOUT_DEPTH,
     MAX_LAYOUTS,
     MAX_NAME_LENGTH,
     LayoutError,
     LayoutStore,
     check_name,
+    layout_depth,
 )
 
 LAYOUT = {"windows": [{"id": "a", "x": 1}]}
@@ -254,3 +256,53 @@ def test_check_name_refuses_bad_names(name: Any) -> None:
     with pytest.raises(LayoutError) as err:
         check_name(name)
     assert err.value.code == "bad_name"
+
+
+@pytest.mark.parametrize(
+    ("value", "depth"),
+    [
+        ({}, 1),
+        ({"a": 1, "b": "x", "c": None}, 1),
+        ({"a": {"b": []}}, 3),
+        ({"a": [[1], 2]}, 3),
+        ([[[]]], 3),
+        (5, 0),
+    ],
+)
+def test_layout_depth(value: Any, depth: int) -> None:
+    assert layout_depth(value) == depth
+
+
+def test_layout_depth_does_not_recurse() -> None:
+    value: dict[str, Any] = {}
+    node = value
+    for _ in range(2999):
+        node["a"] = {}
+        node = node["a"]
+    assert layout_depth(value) == 3000
+
+
+def stored_layout_of_depth(depth: int) -> str:
+    layout: dict[str, Any] = {}
+    node = layout
+    for _ in range(depth - 1):
+        node["a"] = {}
+        node = node["a"]
+    return json.dumps({"version": 1, "layouts": {"a": {"layout": layout, "updated": 1}}})
+
+
+def test_a_stored_layout_at_the_depth_limit_loads(path: Path) -> None:
+    path.parent.mkdir(parents=True)
+    path.write_text(stored_layout_of_depth(MAX_LAYOUT_DEPTH), encoding="utf-8")
+    assert make(path).names()[0]["name"] == "a"
+    assert path.exists()
+
+
+def test_a_stored_layout_deeper_than_the_limit_is_set_aside(path: Path) -> None:
+    content = stored_layout_of_depth(MAX_LAYOUT_DEPTH + 1)
+    path.parent.mkdir(parents=True)
+    path.write_text(content, encoding="utf-8")
+    store = make(path)
+    assert store.names() == []
+    assert not path.exists()
+    assert path.with_name("layouts.json.corrupt").read_text(encoding="utf-8") == content

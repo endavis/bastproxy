@@ -21,6 +21,7 @@ LOGGER_NAME = "plugins.web.layouts"
 FILE_VERSION = 1
 MAX_LAYOUTS = 50
 MAX_NAME_LENGTH = 64
+MAX_LAYOUT_DEPTH = 100
 
 
 class LayoutError(Exception):
@@ -30,6 +31,27 @@ class LayoutError(Exception):
         super().__init__(message)
         self.code = code
         self.message = message
+
+
+def layout_depth(value: Any) -> int:
+    """The nesting depth of a layout, counted without recursion.
+
+    The top-level object is depth 1 and every dict or list inside another adds one, so
+    ``{"a": {"b": []}}`` is depth 3. Scalars add nothing, and an empty dict or list still counts.
+    """
+    deepest = 0
+    pending: list[tuple[Any, int]] = [(value, 1)]
+    while pending:
+        node, depth = pending.pop()
+        if isinstance(node, dict):
+            children = list(node.values())
+        elif isinstance(node, list):
+            children = node
+        else:
+            continue
+        deepest = max(deepest, depth)
+        pending.extend((child, depth + 1) for child in children)
+    return deepest
 
 
 def check_name(name: Any) -> str:
@@ -103,6 +125,9 @@ class LayoutStore:
                 or not isinstance(updated, int | float)
             ):
                 msg = f"bad layout entry {name!r}"
+                raise ValueError(msg)
+            if layout_depth(entry["layout"]) > MAX_LAYOUT_DEPTH:
+                msg = f"layout {name!r} is nested deeper than {MAX_LAYOUT_DEPTH}"
                 raise ValueError(msg)
             found[name] = {"layout": entry["layout"], "updated": updated}
         return found
