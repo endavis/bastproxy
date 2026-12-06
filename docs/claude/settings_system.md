@@ -77,9 +77,19 @@ settings file) is replaced by the default, with a warning in the log.
 Validated settings: `listenport` (port 1 to 65535), `mudport` (0 for unset, or a port), `ipv4address` and
 `ipv6address` (an IP literal of that version, or a hostname), `mudwindowsize` (`client`, `off` or `COLSxROWS`),
 `linelen` (1 or more), `mudlinewait`, `spamcount`, `historysize`, `command_indent`, `raised_history_size` and
-`tracking_max_changes` (0 or more), and `retained_trees` (1 or more). The shared validators `int_range`,
+`tracking_max_changes` (0 or more), `retained_trees` (1 or more), and `publicipurl` (empty, or an http or https URL). The shared validators `int_range`,
 `validate_port`, `validate_port_or_unset`, `validate_ipv4_host` and `validate_ipv6_host` live in
 `bastproxy.libs.validators` and are re-exported from `bastproxy.plugins.core.settings`.
+
+### Public IP lookup (#990)
+
+`#bp.core.proxy.publicip` shows the public IP address of the proxy host, the one a MUD or a remote web client sees, and when it was looked up. The first run asks an outside service; the answer is cached in memory, so a later run shows the cached value with no network call. `#bp.core.proxy.publicip -r` (`--refresh`) asks again. The lookup runs in a worker thread and the result is sent to the client that ran the command when it arrives; it waits at most 5 seconds. A timeout, an HTTP status other than 200, an unreachable service or a reply that is not an IP address is reported as an error and the cached value stays as it was.
+
+`#bp.core.proxy.info` has a "Public IP" line with the cached value and lookup time, or `not looked up (#bp.core.proxy.publicip)`. `info` never makes the lookup.
+
+The service is the `publicipurl` setting of `plugins.core.proxy`, default `https://api.ipify.org` (a plain-text reply, no key). Another plain-text service works, for example `https://api64.ipify.org` for IPv6. An empty value turns lookups off. Only `http` and `https` URLs are accepted.
+
+**Privacy:** a lookup contacts the chosen outside service, which learns the proxy's IP address (and sees the request). Nothing is sent until someone runs `#bp.core.proxy.publicip`. Set `publicipurl` empty to rule it out, or point it at a service you run.
 
 ### Setting Types
 

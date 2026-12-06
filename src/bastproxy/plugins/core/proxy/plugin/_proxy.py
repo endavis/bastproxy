@@ -45,6 +45,12 @@ from bastproxy.libs.net.mud import (
     MudConnection,
 )
 from bastproxy.libs.net.naws import WINDOW_SIZE, validate_window_size
+from bastproxy.libs.net.publicip import (
+    DEFAULT_PUBLIC_IP_URL,
+    PublicIPError,
+    fetch_public_ip,
+    validate_public_ip_url,
+)
 from bastproxy.libs.records import (
     NetworkData,
     NetworkDataLine,
@@ -104,6 +110,11 @@ class ProxyPlugin(BasePlugin):
         # client uuid -> "Client - addr:port | Protocol:Port | Full|View" for each logged-in
         # client, kept so a disconnect can be announced after the client is gone (#934, #977)
         self.client_labels: dict[str, str] = {}
+        # the last successful public IP lookup, (address, time), and the function that does
+        # the blocking lookup, replaceable by tests (#990)
+        self.public_ip: tuple[str, datetime.datetime] | None = None
+        self.public_ip_fetch = fetch_public_ip
+        self.public_ip_busy = False
         self.attributes_to_save_on_reload = ["mud_connection"]
 
     @RegisterPluginHook("after_load")
@@ -211,6 +222,15 @@ class ProxyPlugin(BasePlugin):
             bool,
             "tell the other logged-in clients when a client logs in, disconnects, "
             "changes a setting, or connects or disconnects the mud",
+        )
+        self.api("plugins.core.settings:setting.add")(
+            self.plugin_id,
+            "publicipurl",
+            DEFAULT_PUBLIC_IP_URL,
+            str,
+            "the service #bp.core.proxy.publicip asks for the proxy's public IP (it replies "
+            "with the address as plain text and learns the proxy's IP); empty turns lookups off",
+            validator=validate_public_ip_url,
         )
         self.api("plugins.core.settings:setting.add")(
             self.plugin_id,
@@ -360,6 +380,7 @@ class ProxyPlugin(BasePlugin):
                 *self.api("plugins.core.commands:output.header.format")("Proxy Info"),
                 template % ("Started", started),
                 template % ("Uptime", uptime),
+                template % ("Public IP", self._public_ip_text()),
                 "",
                 *self.api("plugins.core.commands:output.header.format")("Mud Info"),
             ),
@@ -397,6 +418,63 @@ class ProxyPlugin(BasePlugin):
 
         tmsg.extend(self.api("plugins.core.clients:client.list.formatted")())
         return CommandResult(True, tmsg)
+
+    def _public_ip_text(self) -> str:
+        """Return the cached public IP and its lookup time, or how to look it up (#990)."""
+        if self.public_ip is None:
+            command = self.api("plugins.core.commands:command.format")(self.plugin_id, "publicip")
+            return f"not looked up ({command})"
+        address, looked_up = self.public_ip
+        return f"{address} (looked up {looked_up.strftime(self.api.time_format)})"
+
+    @AddParser(description="show the proxy's public IP address, from the cache unless refreshed")
+    @AddArgument(
+        "-r",
+        "--refresh",
+        help="look the address up again instead of showing the cached one",
+        action="store_true",
+        default=False,
+    )
+    def _command_publicip(self) -> CommandResult:
+        """Show the public IP, asking the outside service only when needed (#990).
+
+        A command cannot wait, so a lookup runs as a task and tells the client that ran
+        the command when it finishes.
+        """
+        args = self.api("plugins.core.commands:command.current.args.get")()
+        if self.public_ip is not None and not args["refresh"]:
+            return CommandResult(True, [self._public_ip_text()])
+        url = self.api("plugins.core.settings:setting.get")(self.plugin_id, "publicipurl")
+        if not url:
+            return CommandResult(
+                False, ["Public IP lookups are off: the publicipurl setting is empty"]
+            )
+        if self.public_ip_busy:
+            return CommandResult(False, ["A public IP lookup is already running"])
+        self.public_ip_busy = True
+        client = get_output_client()
+        self.api("libs.asynch:task.add")(
+            self._public_ip_task(url, client), f"{self.plugin_id}:publicip"
+        )
+        return CommandResult(True, [f"Looking up the public IP at {url} ..."])
+
+    async def _public_ip_task(self, url: str, client: str | None) -> None:
+        """Do the lookup off the event loop, keep a good result, tell the client."""
+        try:
+            try:
+                address = await asyncio.to_thread(self.public_ip_fetch, url)
+            except PublicIPError as exc:
+                text = f"Public IP lookup failed: {exc}"
+            else:
+                self.public_ip = (address, datetime.datetime.now(datetime.UTC))
+                text = f"Public IP: {self._public_ip_text()}"
+        finally:
+            self.public_ip_busy = False
+        if client is None or self.api.shutdown:
+            return
+        SendDataDirectlyToClient(
+            NetworkData([text], owner_id=f"{self.plugin_id}:_public_ip_task"), clients=[client]
+        )()
 
     def _mud_details(self) -> list[str]:
         """Return the block of details for the mud connection."""
