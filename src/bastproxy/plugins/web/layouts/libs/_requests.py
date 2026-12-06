@@ -14,7 +14,14 @@ from typing import Any
 
 from bastproxy.libs.logger import get_logger
 
-from ._store import LOGGER_NAME, LayoutError, LayoutStore, check_name
+from ._store import (
+    LOGGER_NAME,
+    MAX_LAYOUT_DEPTH,
+    LayoutError,
+    LayoutStore,
+    check_name,
+    layout_depth,
+)
 
 MAX_LAYOUT_BYTES = 32768
 
@@ -37,20 +44,26 @@ def _name(data: dict[str, Any], key: str = "name") -> str:
 
 
 def check_layout(layout: Any) -> None:
-    """Raise ``LayoutError`` unless the layout is a JSON object of at most ``MAX_LAYOUT_BYTES``.
+    """Raise ``LayoutError`` unless the layout is a JSON object within the size and depth limits.
+
+    At most ``MAX_LAYOUT_BYTES`` bytes and ``MAX_LAYOUT_DEPTH`` levels (the top-level object is
+    level 1); the depth is checked first, without recursion, so the result is the same on every OS.
 
     The size is that of the compact UTF-8 text. A value that does not serialize as strict JSON,
     such as NaN, is ``not_json``.
     """
     if not isinstance(layout, dict):
         raise LayoutError("bad_layout", "layout must be a JSON object")
+    if layout_depth(layout) > MAX_LAYOUT_DEPTH:
+        raise LayoutError(
+            "layout_too_deep", f"layout is nested deeper than the limit of {MAX_LAYOUT_DEPTH}"
+        )
     try:
         text = json.dumps(layout, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
         size = len(text.encode("utf-8"))
-        # nested too deeply to read back: the file would not load again
         json.loads(text)
     except (ValueError, TypeError, RecursionError, UnicodeEncodeError):
-        raise LayoutError("not_json", "layout is not strict JSON or is nested too deeply") from None
+        raise LayoutError("not_json", "layout is not strict JSON") from None
     if size > MAX_LAYOUT_BYTES:
         raise LayoutError(
             "layout_too_large", f"layout is {size} bytes, the limit is {MAX_LAYOUT_BYTES}"
