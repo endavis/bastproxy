@@ -115,6 +115,8 @@ class ProxyPlugin(BasePlugin):
         self.public_ip: tuple[str, datetime.datetime] | None = None
         self.public_ip_fetch = fetch_public_ip
         self.public_ip_busy = False
+        # why the last lookup failed, None after a success or before any lookup (#992)
+        self.public_ip_error: str | None = None
         self.attributes_to_save_on_reload = ["mud_connection"]
 
     @RegisterPluginHook("after_load")
@@ -420,12 +422,27 @@ class ProxyPlugin(BasePlugin):
         return CommandResult(True, tmsg)
 
     def _public_ip_text(self) -> str:
-        """Return the cached public IP and its lookup time, or how to look it up (#990)."""
-        if self.public_ip is None:
-            command = self.api("plugins.core.commands:command.format")(self.plugin_id, "publicip")
-            return f"not looked up ({command})"
-        address, looked_up = self.public_ip
-        return f"{address} (looked up {looked_up.strftime(self.api.time_format)})"
+        """Return the public IP state for the info line, never making a lookup (#990, #992)."""
+        if self.public_ip is not None:
+            address, looked_up = self.public_ip
+            return f"{address} (looked up {looked_up.strftime(self.api.time_format)})"
+        if not self.api("plugins.core.settings:setting.get")(self.plugin_id, "publicipurl"):
+            return "disabled (publicipurl is empty)"
+        if self.public_ip_busy or self.public_ip_error is None:
+            return "looking up…"
+        command = self.api("plugins.core.commands:command.format")(self.plugin_id, "publicip -r")
+        return f"lookup failed: {self.public_ip_error} ({command} to retry)"
+
+    @RegisterToEvent(event_name="ev_bastproxy_proxy_ready")
+    def _eventcb_proxy_ready(self) -> None:
+        """Start the public IP lookup in the background when a service is set (#992)."""
+        url = self.api("plugins.core.settings:setting.get")(self.plugin_id, "publicipurl")
+        if not url or self.public_ip_busy:
+            return
+        self.public_ip_busy = True
+        self.api("libs.asynch:task.add")(
+            self._public_ip_task(url, None), f"{self.plugin_id}:publicip_startup"
+        )
 
     @AddParser(description="show the proxy's public IP address, from the cache unless refreshed")
     @AddArgument(
@@ -464,9 +481,12 @@ class ProxyPlugin(BasePlugin):
             try:
                 address = await asyncio.to_thread(self.public_ip_fetch, url)
             except PublicIPError as exc:
+                self.public_ip_error = str(exc)
+                get_logger(self.plugin_id).warning("Public IP lookup failed: %s", exc)
                 text = f"Public IP lookup failed: {exc}"
             else:
                 self.public_ip = (address, datetime.datetime.now(datetime.UTC))
+                self.public_ip_error = None
                 text = f"Public IP: {self._public_ip_text()}"
         finally:
             self.public_ip_busy = False
@@ -790,6 +810,14 @@ class ProxyPlugin(BasePlugin):
         record = self.api("plugins.core.events:event.current.record.get")()
         if not record:
             return
+        if (
+            record["plugin"] == self.plugin_id
+            and record["setting"] == "publicipurl"
+            and record["new"]
+        ):
+            # the cached address came from the old service (#992)
+            self.public_ip = None
+            self.public_ip_error = None
         actor = record["client_uuid"]
         self._notify_clients(
             self._actor_text(
