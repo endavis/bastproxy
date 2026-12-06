@@ -85,11 +85,13 @@ Validated settings: `listenport` (port 1 to 65535), `mudport` (0 for unset, or a
 
 `#bp.core.proxy.publicip` shows the public IP address of the proxy host, the one a MUD or a remote web client sees, and when it was looked up. The first run asks an outside service; the answer is cached in memory, so a later run shows the cached value with no network call. `#bp.core.proxy.publicip -r` (`--refresh`) asks again. The lookup runs in a worker thread and the result is sent to the client that ran the command when it arrives; it waits at most 5 seconds. A timeout, an HTTP status other than 200, an unreachable service or a reply that is not an IP address is reported as an error and the cached value stays as it was.
 
-`#bp.core.proxy.info` has a "Public IP" line with the cached value and lookup time, or `not looked up (#bp.core.proxy.publicip)`. `info` never makes the lookup.
+The proxy also starts one lookup in the background at every start (on `ev_bastproxy_proxy_ready`) when `publicipurl` is set; it never delays startup. A failure is logged once as a warning and kept as the reason.
+
+`#bp.core.proxy.info` has a "Public IP" line, one of: the cached value and lookup time; `looking up…` (a lookup is running, or none has finished yet); `lookup failed: <reason> (#bp.core.proxy.publicip -r to retry)`; `disabled (publicipurl is empty)`. `info` never makes the lookup. Changing `publicipurl` to a new non-empty value clears the cached address and failure reason.
 
 The service is the `publicipurl` setting of `plugins.core.proxy`, default `https://api.ipify.org` (a plain-text reply, no key). Another plain-text service works, for example `https://api64.ipify.org` for IPv6. An empty value turns lookups off. Only `http` and `https` URLs are accepted.
 
-**Privacy:** a lookup contacts the chosen outside service, which learns the proxy's IP address (and sees the request). Nothing is sent until someone runs `#bp.core.proxy.publicip`. Set `publicipurl` empty to rule it out, or point it at a service you run.
+**Privacy:** a lookup contacts the chosen outside service, which learns the proxy's IP address (and sees the request). The service is contacted at every proxy start, and again when someone runs `#bp.core.proxy.publicip`. Set `publicipurl` empty to rule it out, or point it at a service you run.
 
 ### Setting Types
 
