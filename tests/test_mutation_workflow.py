@@ -169,6 +169,13 @@ def test_results_are_shown_and_uploaded_after_a_failure() -> None:
     assert all("always()" in str(step.get("if", "")) for step in later)
 
 
+def test_the_mutmut_step_has_time_for_the_full_mutant_set() -> None:
+    """The step's limit fits the hours-long run and stays inside the 360-minute job limit."""
+    step = _steps()[_mutmut_run_index()]
+    assert step["timeout-minutes"] == 330
+    assert step["timeout-minutes"] <= 360
+
+
 def test_property_tests_run_without_a_deadline() -> None:
     """The ``ci`` profile in tests/conftest.py has no deadline, as ci.yml relies on."""
     assert _job().get("env", {}).get("HYPOTHESIS_PROFILE") == "ci"

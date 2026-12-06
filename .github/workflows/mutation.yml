@@ -55,7 +55,10 @@ jobs:
           sys.exit(0 if v == want else 1)'
 
       - name: Run mutmut
-        timeout-minutes: 120
+        # #987: mutmut generates ~35,235 mutants for src/; a 120-minute limit cut
+        # every run since 2026-11-08. 330 stays inside the 360-minute job limit
+        # (the job sets no timeout of its own, so the default 360 applies).
+        timeout-minutes: 330
         run: |
           mkdir -p tmp
           # Surviving mutants do not fail this step. mutmut exits non-zero only
