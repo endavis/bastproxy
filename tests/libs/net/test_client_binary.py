@@ -1,9 +1,11 @@
 """The proxy does not offer BINARY to clients (#573); utf8 comes from force_binary (#63)."""
 
 import asyncio
+import re
+import time
 from typing import Any
 
-from telnetlib3.telopt import BINARY, DO, IAC, NAWS, SB, SE, TTYPE, WILL
+from telnetlib3.telopt import BINARY, DO, DONT, IAC, NAWS, SB, SE, TTYPE, WILL, WONT
 
 from bastproxy.libs.net.server import create_server
 from tests.libs.net.test_client_negotiation import _parse
@@ -11,13 +13,20 @@ from tests.libs.net.test_client_negotiation import _parse
 TEXT = "na\u00efve r\u00e9sum\u00e9 \u2603"
 IS = b"\x00"
 SEND = b"\x01"
+#: Overall limit on one exchange; it ends at the server's EOF, so this only bounds a hang (#1003).
+DEADLINE = 15.0
+#: What the server asks of a client: ``IAC DO <opt>`` and ``IAC WILL <opt>``.
+_ASKS = re.compile(re.escape(IAC) + b"([" + re.escape(DO + WILL) + b"])(.)", re.DOTALL)
 
 
 async def _exchange(client_sends: bytes) -> bytes:
     """Connect a raw client, send ``client_sends`` and return what the server wrote back.
 
-    The client answers the TTYPE exchange: telnetlib3 calls ``begin_advanced_negotiation``
-    only once it has finished.
+    The client answers like a real one: it takes part in the TTYPE exchange and refuses every
+    other option the server asks for (BINARY follows the client's own request), so the
+    server's negotiation finishes by itself and the shell starts only then. It reads until
+    the server closes the link, under an overall deadline, so a loaded machine delays the
+    exchange without cutting it short (#1003).
     """
     done = asyncio.Event()
 
@@ -37,18 +46,20 @@ async def _exchange(client_sends: bytes) -> bytes:
         compression=False,
         force_binary=True,
         encoding_errors="replace",
-        connect_maxwait=0.3,
+        connect_maxwait=DEADLINE / 3,
     )
     port = srv.sockets[0].getsockname()[1]
     reader, writer = await asyncio.open_connection("127.0.0.1", port)
     raw = b""
+    answered: set[bytes] = set()
+    deadline = time.monotonic() + DEADLINE
     try:
         if client_sends:
             writer.write(client_sends)
             await writer.drain()
-        while True:
+        while (left := deadline - time.monotonic()) > 0:
             try:
-                chunk = await asyncio.wait_for(reader.read(4096), 1.0)
+                chunk = await asyncio.wait_for(reader.read(4096), left)
             except TimeoutError:
                 break
             if not chunk:
@@ -59,6 +70,17 @@ async def _exchange(client_sends: bytes) -> bytes:
                 reply += IAC + WILL + TTYPE
             if IAC + SB + TTYPE + SEND in chunk:
                 reply += IAC + SB + TTYPE + IS + b"xterm" + IAC + SE
+            for verb, opt in _ASKS.findall(raw):
+                ask = verb + opt
+                if ask in answered or opt == TTYPE:
+                    continue
+                answered.add(ask)
+                if opt == BINARY:
+                    # The client's own BINARY request is already its answer; any other is agreed to.
+                    answer = IAC + (WILL if verb == DO else DO) + opt
+                    reply += b"" if answer in client_sends else answer
+                else:
+                    reply += IAC + (WONT if verb == DO else DONT) + opt
             if reply:
                 writer.write(reply)
                 await writer.drain()
