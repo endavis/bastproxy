@@ -84,7 +84,7 @@ The new findings are about retention and about two places the tree is quietly wr
 - The code disagreed with the docs in 11 places; 9 are fixed in [Record System](record_system.md) and
   [Data Flow](data_flow.md), and 2 are code comments (RS-10) (Q5).
 - The existing benchmark is `tests/benchmarks/test_bench_networkdataline.py`; run it with
-  `doit benchmark`.
+  `doit benchmark_run`.
 
 ---
 
@@ -104,8 +104,8 @@ Verification used throwaway scripts, deleted afterwards and not part of the repo
   a census after every batch, and times the tree query (Q3), plus small scripts for the retention
   mechanisms and for the API stats keys.
 
-The saved outputs are listed beside each table. Coverage comes from `doit coverage` and from a narrow
-`pytest --cov` run of `tests/libs/records`. The existing benchmark was run with `doit benchmark`.
+The saved outputs are listed beside each table. Coverage comes from `doit code_coverage` and from a narrow
+`pytest --cov` run of `tests/libs/records`. The existing benchmark was run with `doit benchmark_run`.
 
 **Scale of the memory run.** The plan was 500-round batches until `NetworkDataLine` reached the cap,
 then 1,000 more rounds. The run used 250-round batches and 1,500 rounds in total (267.9 s of fill, under
@@ -344,10 +344,10 @@ for the part that was measured; the extrapolation is **unverified**.
 | Copies of the data held by a `LogRecord` after 20 `replace` calls of 50 lines | 21 updates, 21 copies, 1,050 list items | `out-q3.txt` |
 | Top allocation sites (traced, final) | `UpdateRecord.fix_stack` (`update.py` lines 108 and 109) 497 MiB and 39.6 MiB; `BaseRecord.fix_stack` (`base.py` line 182) 70.7 MiB; `API(...)` in `UpdateRecord.__init__` (`update.py` line 48) 55.0 MiB; API stats dicts (`src/bastproxy/libs/api/_apistats.py` line 97) 65.0 MiB | `out-q3.txt` |
 | Tree query (`get_all_children_list`) on a root with 9 descendants | 10.89 ms with 3,547 stored records; 98.11 ms with 22,912 | `out-q3.txt` |
-| Create 15 `NetworkDataLine` records | median 2.28 ms (about 152 microseconds each) | `doit benchmark`, `out-benchmark.txt` |
-| Build a `NetworkData` of 15 lines | median 2.39 ms | `doit benchmark` |
-| Change one monitored attribute | median 74.8 microseconds | `doit benchmark` |
-| `NetworkData.get_formatted_details` of 15 lines | median 0.978 ms | `doit benchmark` |
+| Create 15 `NetworkDataLine` records | median 2.28 ms (about 152 microseconds each) | `doit benchmark_run`, `out-benchmark.txt` |
+| Build a `NetworkData` of 15 lines | median 2.39 ms | `doit benchmark_run` |
+| Change one monitored attribute | median 74.8 microseconds | `doit benchmark_run` |
+| `NetworkData.get_formatted_details` of 15 lines | median 0.978 ms | `doit benchmark_run` |
 
 The stacks are the cost. A record pays for a creation stack and one more per update, and the stack
 strings are the largest allocation site in the run (497 MiB at `update.py` line 108). That the 74.8
@@ -386,7 +386,7 @@ None of these keys repeats, so the dict only grows. It is not bounded by `max_re
 `libs/tracking/` is out of scope. `update.py` and `updates.py` are shown for completeness
 and left out of the recommendations (#43 deletes them).
 
-**Whole suite.** Command: `uv run doit coverage`; the suite: 4,349 passed, 13 skipped, 0 failed (`coverage.txt`).
+**Whole suite.** Command: `uv run doit code_coverage`; the suite: 4,349 passed, 13 skipped, 0 failed (`coverage.txt`).
 
 ```text
 Name                                                 Stmts   Miss Branch BrPart   Cover   Missing

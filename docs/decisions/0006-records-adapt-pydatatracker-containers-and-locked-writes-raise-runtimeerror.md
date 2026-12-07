@@ -36,7 +36,7 @@ This is slice 1 of #43. The repo admin approved the split and the breaking chang
 7. **One conversion hook.** `NetworkData._tracking_convert_item` turns str, bytes and bytearray into `NetworkDataLine`, rejects other types with `TypeError`, and makes the list the line's parent. Every way of storing an item goes through it.
 8. **Actor from a context variable.** The events plugin runs each callback, and the commands plugin runs each command, inside `tracking_actor("<owner>:<name>")`. Plugins import `tracking_actor` from `bastproxy.libs.records.tracking`, not from pydatatracker. Stack capture is off.
 9. **Retention.** `MAX_CHANGES = 1000` per record, the cap `UpdateManager` has. #249 and #233 make retention configurable.
-10. **Benchmark gate.** `tests/benchmarks/test_bench_networkdataline.py` runs create and change under `tracking_actor("bench")` and, when benchmarks are enabled, asserts at most 75 us per line created and 20 us per change. Creation is above the ADR-0005 target of 50 us for CI runner speed (#412); the change gate is the ADR-0005 target. `doit benchmark` and pushes to main enforce the fixed limits. On pull requests the workflow sets `BENCH_ABSOLUTE_GATE=report`, so the fixed limits are report-only, and `.github/scripts/benchmark_vs_base.sh` benchmarks the base and the PR on the same runner, failing when the median of creation or change is more than 25% slower (#439). A disabled run (`doit check`) skips the assertion. The gate is not loosened to pass a slower change; it moved once, for runner speed (#412).
+10. **Benchmark gate.** `tests/benchmarks/test_bench_networkdataline.py` runs create and change under `tracking_actor("bench")` and, when benchmarks are enabled, asserts at most 75 us per line created and 20 us per change. Creation is above the ADR-0005 target of 50 us for CI runner speed (#412); the change gate is the ADR-0005 target. `doit benchmark_run` and pushes to main enforce the fixed limits. On pull requests the workflow sets `BENCH_ABSOLUTE_GATE=report`, so the fixed limits are report-only, and `.github/scripts/benchmark_vs_base.sh` benchmarks the base and the PR on the same runner, failing when the median of creation or change is more than 25% slower (#439). A disabled run (`doit code_check`) skips the assertion. The gate is not loosened to pass a slower change; it moved once, for runner speed (#412).
 
 ## Rationale
 
@@ -70,7 +70,7 @@ ADR-0005 measured the old `NetworkDataLine` at 95.9 us to create and 42.2 us per
 - `#bp.debug.records.detail` shows no creation stacks and no "original input" update for these two types, the update actions are pydatatracker's (`update`, `add`, `lock`), and the actor is the context name, "Unknown" on the raw network read path.
 - Records still on `AttributeMonitor` or `UserList` kept their old behaviour until slices 2 to 4. After #248 none remain, and the processing records show their updates as `TrackedUpdate` too.
 - The locking of a line costs one change entry per field. It is not part of the ADR-0005 targets.
-- `bastproxy.libs.records.*` is under a mypy `ignore_errors` override, so the new adapter is annotated but not checked by `doit type_check`. #481 removed that override; the package is now type-checked.
+- `bastproxy.libs.records.*` is under a mypy `ignore_errors` override, so the new adapter is annotated but not checked by `doit code_type_check`. #481 removed that override; the package is now type-checked.
 
 ## Related Issues
 

@@ -17,7 +17,7 @@ issue #424:
    dispatch the full-matrix run via ``uses: ./.github/workflows/ci.yml``.
 
 A fourth was added for issue #952: the ``lint`` job runs every check
-``doit check`` runs (``test`` aside), and each runs even when one before it
+``doit code_check`` runs (``test`` aside), and each runs even when one before it
 failed, so a PR shows every failing check at once.
 """
 
@@ -193,14 +193,14 @@ class TestLintJob:
     """The lint job runs each check and reports every failing one (#952)."""
 
     def test_lint_runs_every_check_but_test(self) -> None:
-        """Every ``doit check`` task runs in CI; ``test`` and ``docs_build`` have own jobs.
+        """Every ``doit code_check`` task runs in CI; ``code_test``, ``docs_build`` have own jobs.
 
-        ``deadcode`` was in ``task_check`` but in no CI job, so a PR could add
+        ``code_deadcode`` was in ``task_code_check`` but in no CI job, so a PR could add
         dead code that only the daily check caught.
         """
-        from tools.doit.quality import task_check
+        from tools.doit.quality import task_code_check
 
-        expected = set(task_check()["task_dep"]) - {"test", "docs_build"}
+        expected = set(task_code_check()["task_dep"]) - {"code_test", "docs_build"}
         run = {step["run"].split("doit ", 1)[1].split()[0] for step in _lint_check_steps()}
         assert run == expected
 
@@ -313,7 +313,7 @@ def _test_job_steps() -> list[dict[str, Any]]:
 
 # The doit tasks the test job runs for Windows only. A project's own doit steps
 # (e.g. an install step for its tools) are not in this set and are not checked.
-_WINDOWS_TASKS = {"format_check", "security", "cleanup"}
+_WINDOWS_TASKS = {"code_format_check", "code_security", "code_cleanup"}
 
 
 def _doit_task(step: dict[str, Any]) -> str | None:
@@ -350,7 +350,7 @@ class TestWindowsDoitTasks:
             assert "autocrlf" not in step.get("run", ""), step.get("name")
 
     def test_windows_job_runs_each_doit_task(self) -> None:
-        """format_check (#1288), security (cmd.exe guard, #1291) and cleanup (Rich panel, #1287)."""
+        """code_format_check (#1288), code_security (#1291) and code_cleanup (#1287) all run."""
         run = {_doit_task(step) for step in _test_job_steps()}
         assert run >= _WINDOWS_TASKS
 
@@ -374,12 +374,12 @@ class TestWindowsDoitTasks:
         _assert_runs_after_failure(steps)
 
     def test_windows_task_missing_cancelled_guard_fails(self) -> None:
-        broken = {"name": "x", "if": "runner.os == 'Windows'", "run": "uv run doit security"}
+        broken = {"name": "x", "if": "runner.os == 'Windows'", "run": "uv run doit code_security"}
         with pytest.raises(AssertionError):
             _assert_runs_after_failure([broken])
 
     def test_windows_task_missing_windows_guard_fails(self) -> None:
-        broken = {"name": "x", "if": "!cancelled()", "run": "uv run doit security"}
+        broken = {"name": "x", "if": "!cancelled()", "run": "uv run doit code_security"}
         with pytest.raises(AssertionError):
             _assert_windows_only([broken])
 

@@ -20,8 +20,8 @@ match the default ``max_lines_to_process`` of 15.
 
 Both records are built on pydatatracker (ADR-0006). The create and change benchmarks run
 under ``tracking_actor("bench")``, as the proxy does, and assert the ADR-0006 gates when
-benchmarks are enabled (``doit benchmark``): at most 75 us per line created (the ADR-0005
-design target is 50 us; #412) and 20 us per change. A disabled run (``doit check``, CI
+benchmarks are enabled (``doit benchmark_run``): at most 75 us per line created (the ADR-0005
+design target is 50 us; #412) and 20 us per change. A disabled run (``doit code_check``, CI
 tests) skips the assertion. The lock benchmark is informational.
 
 The fixed limits depend on runner speed, so on pull requests the benchmark workflow sets
@@ -182,7 +182,7 @@ def test_bench_networkdataline_lock(benchmark: Any) -> None:
             pending.pop().lock()
 
     benchmark.pedantic(lock, rounds=ROUNDS, iterations=1)
-    # A disabled benchmark (doit check) runs lock() once, an enabled one ROUNDS times.
+    # A disabled benchmark (doit code_check) runs lock() once, an enabled one ROUNDS times.
     done = built[len(pending) :]
     assert done
     assert all(data.locked for data in done)

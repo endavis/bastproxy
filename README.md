@@ -128,10 +128,10 @@ uv run doit pre_commit_install
 
 ```bash
 # Run all tests
-uv run doit test
+uv run doit code_test
 
 # Run with coverage
-uv run doit coverage
+uv run doit code_coverage
 
 # Run a specific test file
 uv run pytest tests/libs/test_persistentdict.py
@@ -141,19 +141,19 @@ uv run pytest tests/libs/test_persistentdict.py
 
 ```bash
 # Format code
-uv run doit format
+uv run doit code_format
 
 # Lint code
-uv run doit lint
+uv run doit code_lint
 
 # Type checking
-uv run doit type_check
+uv run doit code_type_check
 
 # Run all checks
-uv run doit check
+uv run doit code_check
 ```
 
-If `~/bastproxy` does not exist, point `BASTPROXY_HOME` at a directory that does, for example `BASTPROXY_HOME=$PWD uv run doit check`.
+If `~/bastproxy` does not exist, point `BASTPROXY_HOME` at a directory that does, for example `BASTPROXY_HOME=$PWD uv run doit code_check`.
 
 ## Project Structure
 
@@ -190,7 +190,7 @@ Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for de
 2. Create a feature branch (`git checkout -b feature/amazing-feature`)
 3. Make your changes following our [coding standards](CONTRIBUTING.md#coding-standards)
 4. Write tests for your changes
-5. Ensure all checks pass (`uv run doit check`)
+5. Ensure all checks pass (`uv run doit code_check`)
 6. Commit your changes (`git commit -m 'Add amazing feature'`)
 7. Push to the branch (`git push origin feature/amazing-feature`)
 8. Open a Pull Request

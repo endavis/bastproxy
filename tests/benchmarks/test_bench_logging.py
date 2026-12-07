@@ -7,8 +7,8 @@
 """Performance benchmarks for ``get_logger`` and ``log_to`` (#247).
 
 The debug-off single-source call is the cost every disabled debug message pays, so it
-asserts a target when benchmarks are enabled (``doit benchmark``): at most 5 us median.
-A disabled run (``doit check``, CI tests) skips the assertion. The other benchmarks
+asserts a target when benchmarks are enabled (``doit benchmark_run``): at most 5 us median.
+A disabled run (``doit code_check``, CI tests) skips the assertion. The other benchmarks
 are informational: ``log_to`` with two sources and debug off, debug on with only a
 ``NullHandler``, and debug on through the real console and file handlers.
 """

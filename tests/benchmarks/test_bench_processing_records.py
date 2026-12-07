@@ -15,8 +15,8 @@ between runs. The ``NetworkData`` each record wraps is built in ``setup``, outsi
 call. The 15-line message matches the default ``max_lines_to_process``.
 
 The benchmarks run under ``tracking_actor("bench")``, as the proxy does. With benchmarks
-enabled (``doit benchmark``) the ``addupdate`` benchmark asserts the ADR-0005 target of at
-most 20 us per update; a disabled run (``doit check``, CI tests) skips the assertion. The
+enabled (``doit benchmark_run``) the ``addupdate`` benchmark asserts the ADR-0005 target of at
+most 20 us per update; a disabled run (``doit code_check``, CI tests) skips the assertion. The
 create and call benchmarks are informational.
 """
 

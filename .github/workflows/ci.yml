@@ -135,7 +135,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - id: setup-uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           enable-cache: true
@@ -169,7 +169,7 @@ jobs:
       - name: Run tests
         run: uv run pytest -n auto -v --durations=0 --durations-min=0.05 --junitxml=tmp/junit.xml --ignore=tests/benchmarks/
 
-      # These two run before the Windows doit steps: `doit cleanup` empties tmp/ (#1329).
+      # These two run before the Windows doit steps: `doit code_cleanup` empties tmp/ (#1329).
       - name: Summarize the test results
         if: ${{ always() && steps.install.outcome == 'success' }}
         shell: bash
@@ -191,22 +191,22 @@ jobs:
       # does (#1293). Each guards a bug that reached main because pytest alone
       # does not run doit. The lint job covers the same tasks on Linux.
       #
-      # format_check: ruff on a checkout made with autocrlf=true (#1288).
+      # code_format_check: ruff on a checkout made with autocrlf=true (#1288).
       - name: Check code formatting (Windows)
         if: ${{ !cancelled() && runner.os == 'Windows' && steps.install.outcome == 'success' }}
-        run: uv run doit format_check
+        run: uv run doit code_format_check
 
-      # security: install_check_or_skip runs bandit through cmd.exe (#1291).
+      # code_security: install_check_or_skip runs bandit through cmd.exe (#1291).
       - name: Run security scan (Windows)
         if: ${{ !cancelled() && runner.os == 'Windows' && steps.install.outcome == 'success' }}
-        run: uv run doit security
+        run: uv run doit code_security
 
-      # cleanup: prints a Rich panel with a non-cp1252 character through doit's
+      # code_cleanup: prints a Rich panel with a non-cp1252 character through doit's
       # piped stdout, which defaults to cp1252 on a runner (#1287). Last, since
       # it deletes caches.
       - name: Run cleanup (Windows)
         if: ${{ !cancelled() && runner.os == 'Windows' && steps.install.outcome == 'success' }}
-        run: uv run doit cleanup
+        run: uv run doit code_cleanup
 
   # Coverage runs in its own job so the slower measured run does not make one
   # matrix entry the slowest Linux job (#1260). Skipped on full_matrix runs,
@@ -238,7 +238,7 @@ jobs:
           python-version: ${{ needs.setup.outputs.newest }}
 
       - id: setup-uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           enable-cache: true
@@ -324,7 +324,7 @@ jobs:
           python-version: ${{ needs.setup.outputs.newest }}
 
       - id: setup-uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           enable-cache: true
@@ -377,7 +377,7 @@ jobs:
           python-version: ${{ needs.setup.outputs.newest }}
 
       - id: setup-uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           enable-cache: true
@@ -411,39 +411,39 @@ jobs:
       # every failing check at once instead of one per push (#952).
       - name: Check environment drift
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit env_check
+        run: uv run doit deps_check
 
       - name: Check code formatting
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit format_check
+        run: uv run doit code_format_check
 
       - name: Run linting
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit lint
+        run: uv run doit code_lint
 
       - name: Run type checking
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit type_check
+        run: uv run doit code_type_check
 
       - name: Find dead code
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit deadcode
+        run: uv run doit code_deadcode
 
       - name: Run security scan
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit security
+        run: uv run doit code_security
 
       - name: Run spell check
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit spell_check
+        run: uv run doit code_spell_check
 
       - name: Run dependency audit
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit audit
+        run: uv run doit deps_audit
 
       - name: Check the built wheel
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit wheel_check
+        run: uv run doit package_wheel_check
 
   ci-complete:
     if: always()

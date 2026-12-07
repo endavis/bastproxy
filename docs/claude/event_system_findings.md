@@ -78,7 +78,7 @@ and a page that was behind the code in several places.
   advice section.
 - The code disagreed with the docs in 14 places; the page was corrected for all of them (Where the Docs
   Disagreed). Two code comments are wrong and are listed under Other Observations.
-- The new benchmark is `tests/benchmarks/test_bench_event_raise.py`; run it with `doit benchmark`.
+- The new benchmark is `tests/benchmarks/test_bench_event_raise.py`; run it with `doit benchmark_run`.
 - The old 1,949-line page is replaced by the Q1 table; read it with
   `git show da2ad82:docs/claude/event_system_findings.md`.
 
@@ -112,7 +112,7 @@ Verification used throwaway scripts, deleted afterwards and not part of the repo
   `uv run pytest tests/benchmarks/test_bench_event_raise.py --benchmark-enable --benchmark-only -v`
   (`out-bench-event-raise.txt`). Environment: Python 3.12.12, pytest-benchmark 5.3.1 (warmup on, GC
   disabled), Linux 6.17.13-2-pve, 12th Gen Intel Core i7-12650H.
-- Q5 (pass C): `uv run doit coverage` (`coverage.txt`: 4,805 passed, 13 skipped) and
+- Q5 (pass C): `uv run doit code_coverage` (`coverage.txt`: 4,805 passed, 13 skipped) and
   `uv run pytest tests/plugins/core/events --cov=bastproxy.plugins.core.events --cov-branch --cov-report=term-missing -q`
   (`coverage-narrow.txt`: 27 passed).
 
@@ -392,7 +392,7 @@ No performance defect found: nothing here is a candidate for an issue. The ADR-0
 
 ## Q5: What Is Untested?
 
-Two runs (**verified**): `uv run doit coverage` over the whole suite (`coverage.txt`) and
+Two runs (**verified**): `uv run doit code_coverage` over the whole suite (`coverage.txt`) and
 `uv run pytest tests/plugins/core/events --cov=bastproxy.plugins.core.events --cov-branch --cov-report=term-missing -q`
 (`coverage-narrow.txt`). Line coverage and branch coverage are combined in the percentages. The events package is
 467 statements; the whole suite adds almost nothing to it: the only difference between the two runs in this
