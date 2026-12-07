@@ -38,6 +38,7 @@ import keyword
 import os
 import re
 import shutil
+import stat
 import subprocess  # nosec B404  # git runs with list args, no shell
 import sys
 import tempfile
@@ -414,12 +415,29 @@ def _save(home: Path, records: dict[str, dict[str, Any]]) -> None:
     temp.replace(path)
 
 
+def _clear_readonly_and_retry(func: Any, path: str, exc: BaseException) -> None:
+    """``shutil.rmtree`` error handler: clear the read-only bit and retry once.
+
+    Git marks files under ``.git/objects`` read-only, and Windows refuses to
+    delete them. Anything that is not a permission failure is re-raised.
+    """
+    if not isinstance(exc, PermissionError):
+        raise exc
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
+
+
+def _rmtree(path: Path) -> None:
+    """Delete a folder tree, including read-only files such as git objects (#996)."""
+    shutil.rmtree(path, onexc=_clear_readonly_and_retry)
+
+
 def _remove_path(path: Path) -> None:
     """Remove a symlink, file or folder; a missing path is fine."""
     if path.is_symlink() or path.is_file():
         path.unlink()
     elif path.exists():
-        shutil.rmtree(path)
+        _rmtree(path)
 
 
 def _place(plugins: Path, name: str, package_dir: Path, mode: str) -> str:
@@ -669,13 +687,14 @@ def install(
                 _remove_path(target)
         if placed:
             with contextlib.suppress(OSError):
-                shutil.rmtree(dest)
+                _rmtree(dest)
         if replaced is not None and target is not None:
             with contextlib.suppress(OSError):
                 shutil.move(str(replaced), str(target))
         raise
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        with contextlib.suppress(OSError):
+            _rmtree(work)
 
     print(f"Installed {name} ({mode}) from {source}")
     _report_requirements(dest)
