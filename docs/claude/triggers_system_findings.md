@@ -108,7 +108,7 @@ Verification used throwaway scripts, deleted afterwards and not part of the repo
 - **TinTin++** (Q8): the installed client's own `#help action`, `#help gag`, `#help regex` and
   `#help substitute` (`out-tt_help.txt`, TinTin++ 2.02.20). Mudlet and MUSHclient are not installed; what is
   said about them is **unverified**.
-- **Coverage** (Q5): `uv run doit coverage` (`coverage.txt`: 5,289 passed, 13 skipped) and
+- **Coverage** (Q5): `uv run doit code_coverage` (`coverage.txt`: 5,289 passed, 13 skipped) and
   `uv run pytest tests/plugins/core/triggers --cov=bastproxy.plugins.core.triggers --cov-branch --cov-report=term-missing -q`
   (`coverage-narrow.txt`: 9 passed).
 - **Greps** (Q6, Q7): scoped to `src/bastproxy/plugins/core/triggers` (`out-q7-greps.txt`) and, for event and
@@ -441,7 +441,7 @@ each timed call runs 20 lines, so divide the reported mean by 20. The benchmark 
 
 **Verified** by the two coverage runs. The narrow run reports
 `src/bastproxy/plugins/core/triggers/plugin/_triggers.py` at 28.77% (353 statements, 234 missed) and the full
-`doit coverage` run at 30.18% (229 missed). The existing tests call two methods on stubs.
+`doit code_coverage` run at 30.18% (229 missed). The existing tests call two methods on stubs.
 
 **Covered:** `TriggerItem.__init__` and `raisetrigger` (hits); `_api_trigger_register` and
 `_api_trigger_unregister` for an id that exists; the main path of `_eventcb_check_trigger` and of
@@ -1007,7 +1007,7 @@ event; the fixes for TR-1 to TR-11 bring their own regression tests.
 > **Proposed Changes:** a `test_bench_trigger_match.py` next to the existing benchmarks: `_eventcb_check_trigger`
 > per line at 10, 100 and 1,000 triggers for a line that matches nothing and one that matches, and the time to
 > add 100 triggers.
-> **Success Criteria:** `doit benchmark` runs it; the figures in the findings page can be reproduced from it.
+> **Success Criteria:** `doit benchmark_run` runs it; the figures in the findings page can be reproduced from it.
 > **Additional Context:** Triggers System Findings, Q4 and Q8.
 
 ### TR-14: Replace the combined-regex matcher with per-trigger matching in priority order (needs an ADR)

@@ -85,7 +85,7 @@ BASH_CASES = [
         "heredoc with --admin",
     ),
     (
-        "doit pr --body=\"$(cat <<'EOF'\n## Blocked Patterns\n- `--admin` (bypasses branch protection)\n- `rm -rf ~` (destructive)\nEOF\n)\"",  # noqa: E501  # migrated test data, kept verbatim
+        "doit pr_create --body=\"$(cat <<'EOF'\n## Blocked Patterns\n- `--admin` (bypasses branch protection)\n- `rm -rf ~` (destructive)\nEOF\n)\"",  # noqa: E501  # migrated test data, kept verbatim
         "ALLOW",
         "heredoc with markdown",
     ),
@@ -280,14 +280,14 @@ BASH_CASES = [
         "uv remove",
     ),
     (
-        "doit release",
+        "doit release_create",
         "BLOCK",
-        "doit release",
+        "doit release_create",
     ),
     (
-        "doit release --dry-run",
+        "doit release_create --dry-run",
         "BLOCK",
-        "doit release dry-run",
+        "doit release_create dry-run",
     ),
     (
         "doit release_tag",
@@ -295,24 +295,24 @@ BASH_CASES = [
         "doit release_tag",
     ),
     (
-        "doit check",
+        "doit code_check",
         "ALLOW",
-        "doit check",
+        "doit code_check",
     ),
     (
-        "doit test",
+        "doit code_test",
         "ALLOW",
-        "doit test",
+        "doit code_test",
     ),
     (
-        "doit pr",
+        "doit pr_create",
         "ALLOW",
-        "doit pr",
+        "doit pr_create",
     ),
     (
-        "doit issue --type=fix",
+        "doit issue_create --type=fix",
         "ALLOW",
-        "doit issue",
+        "doit issue_create",
     ),
     (
         "gh pr edit 123 --add-label ready-to-merge",
@@ -340,9 +340,9 @@ BASH_CASES = [
         "add enhancement label",
     ),
     (
-        "cd /path && doit release",
+        "cd /path && doit release_create",
         "BLOCK",
-        "chained doit release",
+        "chained doit release_create",
     ),
     (
         "cd /path && gh pr create --fill",
@@ -375,9 +375,9 @@ BASH_CASES = [
         "semicolon branch -D main",
     ),
     (
-        "cd /path && doit check",
+        "cd /path && doit code_check",
         "ALLOW",
-        "chained doit check",
+        "chained doit code_check",
     ),
     (
         "cd /path && git status",
@@ -916,9 +916,9 @@ AGY_COMMAND_CASES = [
         "safe command",
     ),
     (
-        "doit check",
+        "doit code_check",
         "ALLOW",
-        "doit check",
+        "doit code_check",
     ),
     (
         'echo "--admin in quotes"',
@@ -1057,7 +1057,9 @@ AGY_EDIT_FILE_CASES: list[tuple[str, dict[str, object], str, str]] = [
 
 def _load_hook() -> types.ModuleType:
     """Load the hook script as a fresh module instance."""
-    return load_hook(HOOK_PATH, "block_dangerous_commands")
+    # Annotated local: where tests/ is a package, load_hook is Any (#1351).
+    module: types.ModuleType = load_hook(HOOK_PATH, "block_dangerous_commands")
+    return module
 
 
 @pytest.fixture(scope="module")
@@ -1500,7 +1502,7 @@ SECRET_EXPOSURE_CASES: list[tuple[str, str, str]] = [
     ("printenv PYPI_TOKEN", "BLOCK", "printenv of a secret-named var"),
     ("printenv MY_API_KEY", "BLOCK", "printenv matching the *_API_KEY pattern"),
     ("printenv PATH", "ALLOW", "printenv of a non-secret var"),
-    ("env -u FORCE_COLOR doit check", "ALLOW", "env -u is an invocation not a dump"),
+    ("env -u FORCE_COLOR doit code_check", "ALLOW", "env -u is an invocation not a dump"),
     ("env VAR=1 make", "ALLOW", "env with assignment is an invocation"),
     ("env -i PATH=/usr/bin sh -c true", "ALLOW", "env -i is an invocation"),
     ("git status && env", "BLOCK", "env dump after a shell separator"),
@@ -1685,7 +1687,7 @@ SECRET_EXPOSURE_CASES: list[tuple[str, str, str]] = [
     ("echo hi # $(printenv)", "ALLOW", "substitution text in a comment"),
     ("x=$(env VAR=1 make)", "ALLOW", "env invocation in a substitution"),
     ("if true; then env VAR=1 make; fi", "ALLOW", "env invocation after then"),
-    ("(env -u FOO doit check)", "ALLOW", "env invocation in a subshell"),
+    ("(env -u FOO doit code_check)", "ALLOW", "env invocation in a subshell"),
     ("x=$(printenv PATH)", "ALLOW", "non-secret printenv in a substitution"),
     (
         "git commit -m \"$(cat <<'EOF'\nnotes on printenv\nEOF\n)\"",

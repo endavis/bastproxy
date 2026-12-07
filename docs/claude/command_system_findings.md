@@ -117,7 +117,7 @@ single run and varies with load.
   `plugins.test.cmddec` were loaded too.
 - **Failure injection** (Q3): `find_command` and `CommandClass.format_return_message` were replaced with
   functions that raise, then put back.
-- **Coverage** (Q4): `uv run doit coverage` (`coverage.txt`: 5,606 passed, 13 skipped) and
+- **Coverage** (Q4): `uv run doit code_coverage` (`coverage.txt`: 5,606 passed, 13 skipped) and
   `uv run pytest tests/plugins/test_commands_plugin_unload.py tests/plugins/test_commands_plugin_stats.py
   tests/plugins/test_commands_plugin_whitespace.py tests/plugins/test_commands_actor.py
   tests/libs/test_argp.py --cov=bastproxy.plugins.core.commands --cov=bastproxy.libs.argp --cov-branch
@@ -832,7 +832,7 @@ creation and a test of an always-empty dictionary. `CANRELOAD` is **not** dead: 
 > **Proposed issue (refactor):** `refactor: remove unused state from the commands plugin`
 >
 > **Current State:** five attributes and functions, and one decorator argument, are never read or called.
-> **Desired State / Success Criteria:** they are removed, or wired in with a test; `doit check` passes.
+> **Desired State / Success Criteria:** they are removed, or wired in with a test; `doit code_check` passes.
 > **Additional Context:** Command System Findings, Q6 row 11.
 
 ### CM-14: Most of the commands plugin is untested

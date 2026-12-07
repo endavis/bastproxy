@@ -360,7 +360,7 @@ TOTAL                                   539    262    152     16  47.61%
 
 `uv run pytest tests -n auto --cov=bastproxy.libs.net ...` (the whole suite) reports the same
 47.61%: no test outside `tests/libs/net/` reaches the package (4,854 passed, 13 skipped; the 9 integration
-tests are skipped). `uv run doit coverage` was not run; the whole-suite run answers the question it would.
+tests are skipped). `uv run doit code_coverage` was not run; the whole-suite run answers the question it would.
 
 What the missing lines are (**read**, mapped from the line ranges to symbols):
 

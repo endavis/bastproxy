@@ -55,10 +55,10 @@ When developing for BastProxy:
 
 ```bash
 # Static security analysis (Bandit)
-uv run doit security
+uv run doit code_security
 
 # Dependency vulnerability audit (pip-audit)
-uv run doit audit
+uv run doit deps_audit
 ```
 
 ## Dependency Updates

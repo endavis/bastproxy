@@ -117,19 +117,19 @@ Run these commands before committing:
 
 ```bash
 # Format code
-uv run doit format
+uv run doit code_format
 
 # Lint code
-uv run doit lint
+uv run doit code_lint
 
 # Type checking
-uv run doit type_check
+uv run doit code_type_check
 
 # Run all checks (format, lint, type, tests and more)
-uv run doit check
+uv run doit code_check
 ```
 
-If `~/bastproxy` does not exist, use `BASTPROXY_HOME=$PWD uv run doit check`.
+If `~/bastproxy` does not exist, use `BASTPROXY_HOME=$PWD uv run doit code_check`.
 
 ## Testing
 
@@ -137,10 +137,10 @@ If `~/bastproxy` does not exist, use `BASTPROXY_HOME=$PWD uv run doit check`.
 
 ```bash
 # Run all tests
-uv run doit test
+uv run doit code_test
 
 # Run with coverage
-uv run doit coverage
+uv run doit code_coverage
 
 # Run specific test file
 uv run pytest tests/libs/test_persistentdict.py

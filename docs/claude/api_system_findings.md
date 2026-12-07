@@ -74,7 +74,7 @@ The gaps are in the paths the happy case does not cover, and in two costs nobody
 - 11 defects (AS-1 to AS-11), listed under [New Defects](#new-defects).
 - No security finding.
 - [API System](api_system.md) is corrected where it disagreed with the code (Q5).
-- Benchmarks are in `tests/benchmarks/test_bench_api.py`; run them with `doit benchmark`.
+- Benchmarks are in `tests/benchmarks/test_bench_api.py`; run them with `doit benchmark_run`.
 
 ---
 
@@ -88,8 +88,8 @@ Verification used throwaway scripts that boot the real plugin system in-process 
 then load, unload and reload a bundled test plugin and snapshot the registries before and after,
 plus small classes for the caller-detection cases. The scripts were deleted afterwards; they are
 not part of the repository. Counts come from `grep` and from the live registry at the base
-commit. Timings come from `tests/benchmarks/test_bench_api.py` run with `doit benchmark`. Coverage
-comes from `doit coverage`, run before the benchmark file was added so that the benchmark does not
+commit. Timings come from `tests/benchmarks/test_bench_api.py` run with `doit benchmark_run`. Coverage
+comes from `doit code_coverage`, run before the benchmark file was added so that the benchmark does not
 count as a test of the code it times.
 
 Environment: Python 3.12.12, pytest-benchmark 5.3.0, 12th Gen Intel Core i7-12650H, 2026-11-08.
@@ -177,7 +177,7 @@ One call, `api("<toplevel>:<name>")(args)`, is `API.get` (a dict lookup), then
 Results from `tests/benchmarks/test_bench_api.py` (**verified**), sorted by median:
 
 - Date: 2026-11-08; Python 3.12.12; pytest-benchmark 5.3.0; 12th Gen Intel(R) Core(TM) i7-12650H.
-- Command: `uv run doit --verbosity=2 benchmark` (the task is `uv run pytest tests/benchmarks/ --benchmark-enable --benchmark-only -v`, `tools/doit/benchmark.py`). The whole run: 17 passed, 1 skipped, 27.80 s.
+- Command: `uv run doit --verbosity=2 benchmark_run` (the task is `uv run pytest tests/benchmarks/ --benchmark-enable --benchmark-only -v`, `tools/doit/benchmark.py`). The whole run: 17 passed, 1 skipped, 27.80 s.
 - Ops/sec is the tool's `OPS` column (1 / mean).
 
 | Case | What it times | Median (ns) | Ops/sec | Rounds |
@@ -289,7 +289,7 @@ so the strip is not about plugins any more.
 
 ## Q4: What Is Untested?
 
-`doit coverage` (the whole suite: 4,210 passed, 13 skipped, 1 failed; the failure is
+`doit code_coverage` (the whole suite: 4,210 passed, 13 skipped, 1 failed; the failure is
 `test_markdown_links` on the new table-of-contents link, added before the page it points to, and
 unrelated to this code). Lines for `src/bastproxy/libs/api/`:
 
