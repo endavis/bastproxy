@@ -13,6 +13,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Aliases](client/aliases.md) - Define short names that expand to longer input, with %1 to %9 and %* arguments
 - [bastproxy Documentation](index.md) - Overview of bastproxy and an index of its architecture, development and process docs
 - [Doit Tasks Reference](development/doit-tasks-reference.md) - Complete reference for all doit automation tasks
+- [FAQ](faq.md) - Answers to common problems when using bastproxy, starting with text that does not line up in a client
 - [GitHub Repository Settings](development/github-repository-settings.md) - Complete reference for all GitHub repository settings the template expects
 - [Keeping Up to Date](template/updates.md) - Stay in sync with improvements to the pyproject-template
 - [Loop](client/loop.md) - Run a line a number of times, with the counter in the line, through aliases and variables
@@ -297,6 +298,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Doit Tasks Reference](development/doit-tasks-reference.md) - Complete reference for all doit automation tasks
 - [Event System](claude/event_system.md) - Priority-based event registration and dispatch between plugins
 - [Event System Analysis and Findings](claude/event_system_findings.md) - Audit of the event system - the status of the earlier findings, plugin unload, priority ordering and failing callbacks, cost, test coverage, docs accuracy and patterns, with defects and a patterns review
+- [FAQ](faq.md) - Answers to common problems when using bastproxy, starting with text that does not line up in a client
 - [First 5 Minutes with an AI Agent](development/ai/first-5-minutes.md) - Narrative walkthrough of the AI agent workflow from issue to merge
 - [GitHub Repository Settings](development/github-repository-settings.md) - Complete reference for all GitHub repository settings the template expects
 - [install_tools Framework](development/install-tools-framework.md) - Reusable framework for installing developer tools from GitHub releases or other URLs into ~/.local/bin

@@ -100,6 +100,7 @@ validation:
 
 nav:
   - Home: index.md
+  - FAQ: faq.md
   - Plugin Developer Guide: plugin-developer-guide.md
   - Plugin Cookbook: plugin-cookbook.md
   - Web Server: web-server.md
