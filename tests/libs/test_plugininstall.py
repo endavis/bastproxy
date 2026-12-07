@@ -764,3 +764,55 @@ def test_copy_mode_includes_version_file(home: Path, tmp_path: Path) -> None:
     _git(repo, "tag", "v1.1.0")
     plugininstall.update(home, "zzplug")
     assert _load_version_module(target / "_version.py")["__version__"] == "1.1.0"
+
+
+def _tree_with_readonly_file(root: Path) -> Path:
+    tree = root / "tree"
+    (tree / "sub").mkdir(parents=True)
+    (tree / "plain.txt").write_text("x", encoding="utf-8")
+    locked = tree / "sub" / "locked.txt"
+    locked.write_text("y", encoding="utf-8")
+    locked.chmod(0o444)
+    return tree
+
+
+def _fail_on_readonly_unlink(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make ``os.unlink`` refuse read-only files the way Windows does."""
+    real_unlink = plugininstall.os.unlink
+
+    def fake_unlink(path: str, *args: object, **kwargs: object) -> None:
+        mode = plugininstall.os.stat(path, dir_fd=kwargs.get("dir_fd")).st_mode  # type: ignore[arg-type]
+        if not mode & plugininstall.stat.S_IWUSR:
+            raise PermissionError(13, "Access is denied", path)
+        real_unlink(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(plugininstall.os, "unlink", fake_unlink)
+
+
+def test_rmtree_removes_tree_with_readonly_file(tmp_path: Path) -> None:
+    tree = _tree_with_readonly_file(tmp_path)
+    plugininstall._rmtree(tree)
+    assert not tree.exists()
+
+
+def test_rmtree_retries_after_permission_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree = _tree_with_readonly_file(tmp_path)
+    _fail_on_readonly_unlink(monkeypatch)
+    with pytest.raises(PermissionError):
+        plugininstall.shutil.rmtree(tree)
+    plugininstall._rmtree(tree)
+    assert not tree.exists()
+
+
+def test_rmtree_reraises_other_errors(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        plugininstall._rmtree(tmp_path / "missing")
+
+
+def test_remove_path_clears_readonly_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tree = _tree_with_readonly_file(tmp_path)
+    _fail_on_readonly_unlink(monkeypatch)
+    plugininstall._remove_path(tree)
+    assert not tree.exists()
