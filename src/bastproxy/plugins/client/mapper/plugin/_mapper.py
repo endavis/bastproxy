@@ -1846,11 +1846,29 @@ class MapperPlugin(BasePlugin):
     def _command_goto(self) -> CommandResult:
         """Go to a room, sending the whole path through the movement callback."""
         uid = self._args()["uid"]
-        self.goto_target = None
-        reply = self._goto_search(uid, portals=True, recalls=True)
-        if not reply:
+        if not self._api_goto_start(uid):
             return CommandResult(False, ["the current room is not known"])
-        return CommandResult(True, [reply])
+        return CommandResult(True, [f"finding a path to {uid}"])
+
+    @AddAPI("goto.start", description="send the whole path to a room at once")
+    def _api_goto_start(self, uid: str, portals: bool = True, recalls: bool = True) -> bool:
+        """Start a goto from the current room, the same path the goto command takes.
+
+        @Yuid@w     = the room uid to go to
+        @Yportals@w = use the exits from ``*``, default True
+        @Yrecalls@w = use the exits from ``**``, default True
+
+        This function returns True once the search has started, and False, sending
+        nothing, when the current room is not known. The search runs in a worker thread.
+        When it ends, the mapper sends the whole path to the MUD through the pre-step and
+        movement callbacks and tells the client ``going to <uid>: <commands>`` (or ``no
+        path to <uid>``, ``not going to <uid>: you moved during the search``, ``the path
+        search to <uid> failed``). It raises no event. A path with steps stores the goto
+        target for ``resume`` with these options, and the call first clears an earlier
+        goto target.
+        """
+        self.goto_target = None
+        return bool(self._goto_search(uid, portals=portals, recalls=recalls))
 
     def _goto_found(
         self,
