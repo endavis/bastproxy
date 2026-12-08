@@ -18,7 +18,7 @@ import regex as re
 
 # Project
 from bastproxy.libs.api import API, AddAPI
-from bastproxy.libs.conditions import Condition, check, parse_conditions
+from bastproxy.libs.conditions import Condition, check, parse_conditions, source_lookup
 from bastproxy.libs.logger import get_logger, log_to
 from bastproxy.libs.records import NetworkData, NetworkDataLine, SendDataDirectlyToMud
 from bastproxy.plugins._baseplugin import BasePlugin, RegisterPluginHook
@@ -449,8 +449,11 @@ class TriggersPlugin(BasePlugin):
                                   prompt line (GA/EOR) after the burst it matched in;
                                   the callback gets the prompt line as args["prompt"]
           @Ywhen@w     = (optional) a dict of dotted GMCP paths to comparison strings,
-                                  such as {"Char.Vitals.hp": ">50"}; the trigger
-                                  raises its event only when every one holds
+                                  such as {"Char.Vitals.hp": ">50"}; a path
+                                  may start with state: to read a published
+                                  value, {"state:client.mapper.room.current":
+                                  "=1234"}; the trigger raises its event only
+                                  when every one holds
 
         returns a TriggerAddResult: success=True with trigger set to the new
         TriggerItem, or success=False with trigger None on failure (and logs an
@@ -891,7 +894,11 @@ class TriggersPlugin(BasePlugin):
 
     def _conditions_hold(self, item: TriggerItem) -> bool:
         """Whether every GMCP condition of the trigger holds right now."""
-        if check(item.conditions, self.api("libs.net.protocols:gmcp.cache.get")):
+        lookup = source_lookup(
+            self.api("libs.net.protocols:gmcp.cache.get"),
+            lambda name: self.api("libs.state:state.value.get")(name),
+        )
+        if check(item.conditions, lookup):
             return True
         log_to(
             [self.plugin_id, item.owner_id],

@@ -41,6 +41,7 @@ class Harness:
         self.event_details: dict[str, list[str]] = {}
         self.gmcp: dict[str, Any] = {}
         self.gmcp_calls = 0
+        self.state: dict[str, Any] = {}
 
         def event_raise(event_name: str, event_args: dict[str, Any]) -> dict[str, Any]:
             self.raised.append((event_name, dict(event_args)))
@@ -79,6 +80,8 @@ class Harness:
             return lambda: self.command_args
         if name == "libs.net.protocols:gmcp.cache.get":
             return self._gmcp_get
+        if name == "libs.state:state.value.get":
+            return self.state.get
         if name == "plugins.core.proxy:line.length.get":
             return lambda: 80
         prefix = f"{PLUGIN}:"

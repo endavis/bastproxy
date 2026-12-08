@@ -329,3 +329,11 @@ def test_list_operators_on_published_list() -> None:
     assert check((parse_condition_text("state:a.tags~x"),), lookup) is True
     assert check((parse_condition_text("state:a.tags~z"),), lookup) is False
     assert check((parse_condition_text("state:a.tags!~z"),), lookup) is True
+
+
+def test_mapping_when_accepts_state_path_and_refuses_bad_ones() -> None:
+    (condition,) = parse_conditions({"state:client.mapper.room.current": "=1234"})
+    assert condition == Condition("state:client.mapper.room.current", "=", "1234", 1234.0)
+    for path in ("state:a:b", "state:", "state:state:a", "x:a"):
+        with pytest.raises(ValueError, match="when"):
+            parse_conditions({path: "=1"})

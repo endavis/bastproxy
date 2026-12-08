@@ -121,10 +121,7 @@ def _parse_one(path: Any, spec: Any) -> Condition:
     """Parse one path and comparison string, raising ValueError when invalid."""
     if not isinstance(path, str) or not isinstance(spec, str):
         raise ValueError(f"when: path and condition must be strings, got {path!r}: {spec!r}")
-    if not path or any(not segment for segment in path.split(".")):
-        raise ValueError(f"when: invalid GMCP path {path!r}")
-    if "~" in path:
-        raise ValueError(f"when: invalid GMCP path {path!r}: '~' is an operator")
+    _check_path(path)
     text = spec.strip()
     operator = next((op for op in _OPERATORS if text.startswith(op)), None)
     if operator is None:
