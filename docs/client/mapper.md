@@ -60,7 +60,7 @@ A game plugin can import a whole map in batches with `map.batch.add`, in slices 
 
 `find`, `goto`, `where`, `speedwalk`, `walkto`, `next` and `resume` search the path in the background. Each answers at once with a line such as "finding a path to X", and its result (the table, the path, or "no path") comes as a separate line after the search.
 
-A walk only starts when you run `walkto` or `next` (or a plugin calls `walk.start`); it never starts by itself. If the character ends up in a room the walk did not expect, the mapper finds a new path from there, up to 3 times, and then stops. A MUD disconnect stops a walk. `stop` keeps the target so `resume` can continue.
+A walk only starts when you run `walkto` or `next` (or a plugin calls `walk.start`); a plugin starts the whole-path `goto` with `goto.start`; it never starts by itself. If the character ends up in a room the walk did not expect, the mapper finds a new path from there, up to 3 times, and then stops. A MUD disconnect stops a walk. `stop` keeps the target so `resume` can continue.
 
 Doors: when the MUD refuses a step because a door is closed, a game plugin can have the walk open it and try again, once per step. A door that will not open is avoided for the rest of that walk and the mapper finds a way around it, within the same reroute limit; with no way left the walk stops. The avoided exits are not saved in the map. Without a game plugin that reports refusals, a refused step stalls the walk as before.
 

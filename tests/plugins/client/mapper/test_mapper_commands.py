@@ -825,3 +825,74 @@ def test_find_go_mismatch_is_plain(test_map: Harness) -> None:
     lines = ["Rooms found", "a | b", "no go cell | x"]
     assert _link_go_lines(lines, ["A"]) == lines
     assert not _anchors(_link_go_lines(lines, ["A"]))
+
+
+def test_goto_start_api_sends_the_whole_path(test_map: Harness) -> None:
+    """goto.start sends the path like the command, stores the resume target, and says so."""
+    p = test_map.plugin
+    _goto_setup(test_map)
+    assert p._api_goto_start("C") is True
+    assert test_map.mud == ["run nn"]
+    assert "going to C: run nn" in _sent(test_map)
+    assert p.goto_target is not None
+    assert (p.goto_target.target, p.goto_target.portals, p.goto_target.recalls) == (
+        "C",
+        True,
+        True,
+    )
+    p._api_room_current_set("B")
+    assert _run(test_map, "resume").success is True
+    assert test_map.mud == ["run nn", "run n"]
+
+
+def test_goto_start_api_without_a_current_room(test_map: Harness) -> None:
+    """goto.start returns False and sends nothing when the current room is unknown."""
+    assert test_map.plugin._api_goto_start("C") is False
+    assert test_map.mud == []
+
+
+def test_goto_start_api_no_path_stores_nothing(test_map: Harness) -> None:
+    """goto.start to an unknown room starts, reports no path and clears an old target."""
+    p = test_map.plugin
+    _goto_setup(test_map)
+    assert p._api_goto_start("C") is True
+    test_map.client.clear()
+    assert p._api_goto_start("nowhere") is True
+    assert "no path to nowhere" in _sent(test_map)
+    assert p.goto_target is None
+
+
+def test_goto_start_api_options_reach_the_search(test_map: Harness) -> None:
+    """goto.start passes portals and recalls to the search and keeps them for resume."""
+    p = test_map.plugin
+    _goto_setup(test_map)
+    assert p._api_goto_start("C", portals=False, recalls=False) is True
+    assert p.goto_target is not None
+    assert (p.goto_target.portals, p.goto_target.recalls) == (False, False)
+    seen: list[tuple[bool, bool]] = []
+    real = p._search
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        seen.append((kwargs["portals"], kwargs["recalls"]))
+        return real(*args, **kwargs)
+
+    p._search = spy
+    p._api_goto_start("C", portals=False, recalls=True)
+    assert seen == [(False, True)]
+
+
+def test_goto_command_calls_the_api(test_map: Harness) -> None:
+    """The goto command goes through goto.start with its default options."""
+    calls: list[tuple[str, bool, bool]] = []
+    p = test_map.plugin
+    p.current_room = "A"
+
+    def fake(uid: str, portals: bool = True, recalls: bool = True) -> bool:
+        calls.append((uid, portals, recalls))
+        return True
+
+    p._api_goto_start = fake
+    result = _run(test_map, "goto", uid="C")
+    assert result.success is True
+    assert "finding a path to C" in _text(result)
+    assert calls == [("C", True, True)]
