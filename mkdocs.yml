@@ -106,6 +106,7 @@ nav:
   - Web Server: web-server.md
   - Web Features:
       - Layouts: web/layouts.md
+      - Plugins: web/plugins.md
   - Client Features:
       - Actions: client/actions.md
       - Aliases: client/aliases.md
@@ -201,6 +202,7 @@ nav:
       - ADR-0031 Plugin packages install from source through a bastproxy plugin CLI command: decisions/0031-plugin-packages-install-from-source-through-a-bastproxy-plugin-cli-command.md
       - ADR-0032 User actions fire on edge-triggered GMCP conditions through per-package events: decisions/0032-user-actions-fire-on-edge-triggered-gmcp-conditions-through-per-package-events.md
       - "ADR-0033 Plugins publish named values that action conditions read with a state: prefix": decisions/0033-plugins-publish-named-values-that-action-conditions-read-with-a-state-prefix.md
+      - ADR-0034 The plugins plugin serves plugin data to the web client and a secret setting flag keeps values out of it: decisions/0034-the-plugins-plugin-serves-plugin-data-to-the-web-client-and-a-secret-setting-flag-keeps-values-out-of-it.md
       - ADR-9001 uv: decisions/9001-use-uv-for-package-management.md
       - ADR-9002 doit: decisions/9002-use-doit-for-task-automation.md
       - ADR-9003 ruff: decisions/9003-use-ruff-for-linting-and-formatting.md

@@ -35,10 +35,12 @@ Rejected alternative: move the web plugin to `plugins.web`. It changes the plugi
 
 - Issue #916: add a plugins.web package for optional web features
 - Issue #918: store named web client layouts on the proxy, the first `plugins.web` plugin
+- Issue #919: serve plugin settings, commands and help as data for the web client
 
 ## Related Documentation
 
 - [Web System](../claude/web_system.md#where-a-new-web-feature-goes)
 - [ADR-0022](0022-the-web-plugin-serves-token-links-and-session-gated-plugin-routes-over-a-get-only-standard-library-server.md): amended, the web features outside serving live in `plugins.web`
 - [ADR-0025](0025-the-web-plugin-serves-pages-and-a-client-websocket-from-one-listener-with-shared-sessions-and-data-providers.md): amended, the same
+- [ADR-0034](0034-the-plugins-plugin-serves-plugin-data-to-the-web-client-and-a-secret-setting-flag-keeps-values-out-of-it.md): the second `plugins.web` plugin, which serves plugin data
 - [ADR-0029](0029-plugins-add-named-socket-requests-through-webrequestadd.md): amended, a feature plugin adds client socket requests through `web.request.add`

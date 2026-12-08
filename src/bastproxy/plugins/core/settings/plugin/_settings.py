@@ -79,6 +79,9 @@ def _store_and_notify(plugin: Any, plugin_id: str, setting: str, value: Any) -> 
 
 SETTING_CHANGED_BY_USER_EVENT = "ev_plugins.core.settings_setting_changed_by_user"
 
+# what a secret setting shows in place of its value (#919)
+SECRET_MASK = "********"  # nosec B105  # a display mask, not a password
+
 
 class SettingsPlugin(BasePlugin):
     """The settings plugin: stores, validates and changes plugin settings."""
@@ -126,6 +129,9 @@ class SettingsPlugin(BasePlugin):
           @Ynocolor@w    = if True, don't parse colors when showing value
           @Yreadonly@w   = if True, can't be changed by a client
           @Yhidden@w     = if True, don't show in @Ysettings@w command
+          @Ysecret@w     = if True, the value is masked as ******** everywhere on the proxy
+                           and the web client is told the setting exists but never
+                           its value or default
           @Yaftersetmessage@w = message to send to client after setting is changed.
           @Yvalidator@w  = optional callable taking the converted value; returns
                            None or "" if valid, else an error message string
@@ -415,9 +421,11 @@ class SettingsPlugin(BasePlugin):
             owners.append(plugin_id)
 
     def format_setting_for_print(self, plugin_id: str, setting_name: str) -> str:
-        """Format a setting for printing."""
-        value = self.api(f"{self.plugin_id}:setting.get")(plugin_id, setting_name)
+        """Format a setting for printing; a secret setting is masked (#919)."""
         setting_info = self.api(f"{self.plugin_id}:setting.info.get")(plugin_id, setting_name)
+        if setting_info.secret:
+            return SECRET_MASK
+        value = self.api(f"{self.plugin_id}:setting.get")(plugin_id, setting_name)
         if setting_info.nocolor and isinstance(value, str):
             value = value.replace("@", "@@")
         elif setting_info.stype == "color":
@@ -441,7 +449,7 @@ class SettingsPlugin(BasePlugin):
         value_column_width = 15
         help = info.help
         value_string = self.format_setting_for_print(plugin_id, setting_name)
-        if info.stype == "color":
+        if info.stype == "color" and not info.secret:
             tlen = len(val)
             value_column_width = value_column_width + 3 + tlen
             help = f"{val}{help}@w"
