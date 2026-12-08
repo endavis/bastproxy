@@ -27,7 +27,7 @@ ADR-0032 lets an action fire on GMCP conditions and leaves open how a plugin pub
 - When a plugin unloads, or fails to load, its values are removed and each removal raises the event with `new` of `None`. A reload publishes again as the plugin runs.
 - The condition syntax takes one leading `state:` on a path, such as `state:client.mapper.room.current=1234`, and any other `:` is still refused. The actions plugin reads `state:` keys from the store and the rest from the GMCP cache, and subscribes to the state event the way it subscribes to the per-package GMCP events (ADR-0032). A missing value is false.
 - `#bp.client.actions.values [match]` lists the published values.
-- Trigger `when=` is not covered here.
+- A trigger's `when=` takes `state:` paths through the same lookup. The trigger reads the value when a line matches, so no event is needed and a missing value is false.
 
 ## Rationale
 
@@ -37,6 +37,7 @@ A framework store keeps plugins from importing each other, and the namespace rul
 
 - Issue #1010: let plugins publish named values that action conditions can read
 - Issue #1007: actions that fire on GMCP conditions
+- Issue #1012: let trigger when= conditions read published state: values
 
 ## Related Documentation
 

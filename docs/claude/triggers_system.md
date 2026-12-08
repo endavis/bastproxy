@@ -512,7 +512,21 @@ The conditions are parsed and checked by `src/bastproxy/libs/conditions.py`, sha
 - **Ordering operators** (`>`, `>=`, `<`, `<=`) compare numerically. The value must be a number or a numeric string, otherwise the condition fails. The operand must be a finite number.
 - **`=` and `!=`** compare numerically when both sides are numeric (`=50` matches `50`, `50.0` and `"50"`), otherwise as text; booleans compare as `true` and `false`.
 - **Validation**: a `when` that is not a dict, has a non-string path or condition, an empty path segment, no operator, no operand, or a non-numeric operand for an ordering operator is refused. `trigger.add` logs an error and returns `TriggerAddResult(False, None)`; `trigger.update` returns `False` and changes nothing.
+- **Published values**: a path may start with one `state:` to read a value a plugin published (`libs.state:state.value.get`, [ADR-0033](../decisions/0033-plugins-publish-named-values-that-action-conditions-read-with-a-state-prefix.md)) instead of GMCP. Any other `:` in a path is refused. A missing value fails every condition. The value is read when the line matches, so nothing is subscribed to and no event is needed.
 - **Percentages**: not supported; `>50%` is refused. The key names for maximum values differ between MUDs (`maxhp`, `max_hp`), so compute the ratio in a callback.
+
+#### I want a trigger that fires only in one room
+
+```python
+self.api("plugins.core.triggers:trigger.add")(
+    "shop_greeting",
+    r"^The shopkeeper greets you",
+    owner_id=self.plugin_id,
+    when={"state:client.mapper.room.current": "=1234"}
+)
+```
+
+The trigger fires only while the published value `client.mapper.room.current` is `1234`. If nothing has published it, the condition is false and the trigger stays quiet. `state:` and GMCP conditions can be mixed in one `when`; every one must hold. `trigger.update` takes the same `when`.
 
 ### Dynamic Trigger Updates
 

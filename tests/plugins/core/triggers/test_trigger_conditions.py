@@ -181,3 +181,66 @@ def test_add_keeps_a_copy_of_when(harness: Harness) -> None:
     harness.add("t", "foo", when=when)
     when["Char.Vitals.hp"] = "<1"
     assert harness.item("t").when == {"Char.Vitals.hp": ">50"}
+
+
+_ROOM = "state:client.mapper.room.current"
+
+
+def test_state_when_fires_only_when_it_holds(harness: Harness) -> None:
+    harness.add("t", "^go", when={_ROOM: "=1234"})
+    harness.state["client.mapper.room.current"] = 1234
+    assert harness.send("go") == ["t"]
+    harness.state["client.mapper.room.current"] = 99
+    assert harness.send("go") == []
+    assert harness.errors() == []
+
+
+def test_state_when_missing_value_does_not_fire(harness: Harness) -> None:
+    harness.add("t", "^go", when={_ROOM: "=1234"})
+    assert harness.send("go") == []
+    assert harness.errors() == []
+    assert harness.item("t").hits == 0
+
+
+def test_state_when_change_flips_next_matching_line(harness: Harness) -> None:
+    harness.add("t", "^go", when={_ROOM: "=1234"})
+    harness.state["client.mapper.room.current"] = 1
+    assert harness.send("go") == []
+    harness.state["client.mapper.room.current"] = 1234
+    assert harness.send("go") == ["t"]
+    harness.state["client.mapper.room.current"] = 2
+    assert harness.send("go") == []
+
+
+def test_state_and_gmcp_conditions_are_both_required(harness: Harness) -> None:
+    harness.add("t", "^go", when={_ROOM: "=1234", "Char.Vitals.hp": ">50"})
+    harness.state["client.mapper.room.current"] = 1234
+    harness.gmcp["Char.Vitals"] = {"hp": 10}
+    assert harness.send("go") == []
+    harness.gmcp["Char.Vitals"] = {"hp": 60}
+    assert harness.send("go") == ["t"]
+    harness.state["client.mapper.room.current"] = 5
+    assert harness.send("go") == []
+
+
+def test_state_when_does_not_read_gmcp(harness: Harness) -> None:
+    harness.add("t", "^go", when={_ROOM: "=1"})
+    harness.state["client.mapper.room.current"] = 1
+    assert harness.send("go") == ["t"]
+    assert harness.gmcp_calls == 0
+
+
+def test_parse_state_path() -> None:
+    (condition,) = parse_conditions({_ROOM: "=1234"})
+    assert condition == _conditions.Condition(_ROOM, "=", "1234", 1234.0)
+
+
+@pytest.mark.parametrize("when", [{"state:a:b": ">1"}, {"state:": ">1"}, {"x:a": ">1"}])
+def test_parse_rejects_bad_state_paths(when: Any) -> None:
+    with pytest.raises(ValueError, match="when"):
+        parse_conditions(when)
+
+
+def test_add_rejects_bad_state_when(harness: Harness) -> None:
+    assert harness.add("bad", "foo", when={"state:a:b": ">1"}).success is False
+    assert len(harness.errors()) == 1

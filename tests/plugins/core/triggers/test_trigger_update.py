@@ -140,3 +140,14 @@ def test_update_when_sets_clears_and_rejects(harness: Harness) -> None:
     assert _update(harness, {"when": {"Char.Vitals.hp": ">1"}}) is True
     assert _update(harness, {"when": {}}) is True
     assert harness.item("trig").conditions == ()
+
+
+def test_update_when_accepts_state_path(harness: Harness) -> None:
+    _setup(harness)
+    assert _update(harness, {"when": {"state:client.mapper.room.current": "=1234"}}) is True
+    assert harness.item("trig").when == {"state:client.mapper.room.current": "=1234"}
+    assert _update(harness, {"when": {"state:a:b": "=1"}}) is False
+    harness.state["client.mapper.room.current"] = 1234
+    assert harness.send("foo") == ["trig"]
+    harness.state["client.mapper.room.current"] = 1
+    assert harness.send("foo") == []
