@@ -13,6 +13,7 @@ from typing import Any
 from ._data import LOADER, SETTINGS, Api, json_safe, plugin_detail, plugin_list
 
 Handler = Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]
+TabsFor = Callable[[str], dict[str, Any]]
 
 
 def _ok(data: Any) -> dict[str, Any]:
@@ -26,8 +27,10 @@ def _fail(code: str, message: str) -> dict[str, Any]:
 class PluginRequests:
     """The handlers of the plugin requests, over the plugin APIs."""
 
-    def __init__(self, api: Api) -> None:
+    def __init__(self, api: Api, tabs: TabsFor | None = None) -> None:
+        """``tabs`` makes the checked ``tabs`` node of a plugin; without it ``get`` sends none."""
         self._api = api
+        self._tabs = tabs
 
     def table(self) -> dict[str, tuple[Handler, bool]]:
         """The requests by name, each with whether a view-only session may make it."""
@@ -53,7 +56,10 @@ class PluginRequests:
         plugin_id, failure = self._plugin_id(data)
         if failure or plugin_id is None:
             return failure or _fail("bad_request", "plugin is needed")
-        return _ok(plugin_detail(self._api, plugin_id))
+        detail = plugin_detail(self._api, plugin_id)
+        if self._tabs is not None:
+            detail["tabs"] = self._tabs(plugin_id)
+        return _ok(detail)
 
     def _set(self, data: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
         plugin_id, failure = self._plugin_id(data)

@@ -3,11 +3,16 @@
 This docstring is the help text of the demo alpha plugin."""
 
 import argparse
+import enum
+import functools
 from collections.abc import Callable
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
+from bastproxy.plugins.core.colors.libs._tokenizer import escape_at
+from bastproxy.plugins.core.colors.plugin._colors import _text_spans
 from bastproxy.plugins.core.settings.libs._settinginfo import (
     SettingInfo,
     SettingValidationError,
@@ -18,6 +23,42 @@ from bastproxy.plugins.core.settings.plugin._settings import SettingsPlugin
 ALPHA = "plugins.demo.alpha"
 BETA = "plugins.demo.beta"
 CORE = "plugins.demo.core"
+LOOKALIKE = "plugins.demo.alphabet"
+DEMO_PATH = Path("some") / "demo" / "dir"
+
+
+class Mode(enum.Enum):
+    FAST = 1
+
+
+def _logged(func: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(func)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        return func(*args, **kwargs)
+
+    return wrapper
+
+
+class DemoPlugin:
+    """Holds a decorated method, as a plugin's API methods are."""
+
+    @_logged
+    def go(self, a: int | None = None, *, fast: bool = False, path: Path = DEMO_PATH) -> str:
+        return "x"
+
+
+def _plain(name: str, count: int = 0) -> Callable[..., Any]:
+    return lambda: None
+
+
+def _with_defaults(
+    owner: str, mode: Mode = Mode.FAST, tags: list[str] | None = None, label: str = "x" * 60
+) -> list[str]:
+    return []
+
+
+def _api_item(func: Callable[..., Any], description: list[str], count: int = 0) -> SimpleNamespace:
+    return SimpleNamespace(tfunction=func, description=description, count=count)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -101,6 +142,16 @@ class World:
             }
         }
         self.set_calls: list[tuple[Any, ...]] = []
+        self.caller = ALPHA
+        self.apis: dict[str, SimpleNamespace] = {
+            f"{ALPHA}:zeta": _api_item(
+                _with_defaults,
+                ["Zeta does @Y things", "Returns: a list", "Args are @@ literal"],
+                4,
+            ),
+            f"{ALPHA}:alpha.go": _api_item(DemoPlugin().go, ["go somewhere"], 2),
+            f"{LOOKALIKE}:other": _api_item(_plain("other"), ["not alpha's"]),
+        }
         stub = MagicMock()
         stub.plugin_id = "plugins.core.settings"
         stub.settings_map = {
@@ -136,6 +187,13 @@ class World:
             self._stub, setting, value, plugin_id, reset
         )
 
+    def _data_list(self, top_level: str = "") -> list[dict[str, Any]]:
+        return [
+            {"toplevel": name.split(":")[0], "full_api_name": name}
+            for name in sorted(self.apis)
+            if name.startswith(top_level)
+        ]
+
     def api(self, name: str) -> Callable[..., Any]:
         table: dict[str, Callable[..., Any]] = {
             "libs.plugins.loader:plugin.list.loaded": lambda: list(self.loaded),
@@ -152,5 +210,11 @@ class World:
             "plugins.core.settings:setting.set.from.user": self.from_user,
             "plugins.core.settings:setting.is.hidden": lambda p, n: self.settings[p][n].hidden,
             "plugins.core.commands:command.data.get": lambda p: self.commands.get(p, {}),
+            "libs.api:data.list": self._data_list,
+            "libs.api:data.get": lambda name: self.apis.get(name),
+            "libs.api:caller.owner.get": lambda ignore_owner_list=None: self.caller,
+            "libs.plugins.loader:plugin.id.is.valid": lambda p: p.startswith("plugins."),
+            "plugins.core.colors:colorcode.escape": escape_at,
+            "plugins.core.colors:colorcode.to.spans": _text_spans,
         }
         return table[name]

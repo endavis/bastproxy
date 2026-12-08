@@ -201,3 +201,24 @@ async def test_a_value_outside_the_choices_gives_the_message_of_the_set_command(
     assert reply["message"] == "the value must be one of: fast, slow"
     assert reply["message"] == "\n".join(expected[1])
     assert env.world.values[ALPHA]["label"] == "x"
+
+
+async def test_get_has_no_tabs_without_a_tabs_function(env: Env) -> None:
+    reply = await env.call("get", {"plugin": ALPHA})
+    assert "tabs" not in reply["data"]
+
+
+async def test_get_sends_the_tabs_node_for_view_only_too() -> None:
+    env = Env()
+    seen: list[str] = []
+
+    def tabs(plugin_id: str) -> dict[str, Any]:
+        seen.append(plugin_id)
+        return {"type": "tabs", "tabs": []}
+
+    env.table = RequestTable()
+    for name, (handler, view_only) in PluginRequests(env.world.api, tabs).table().items():
+        env.table.add(OWNER, name, handler, view_only=view_only)
+    reply = await env.call("get", {"plugin": ALPHA}, view_only=True)
+    assert reply["data"]["tabs"] == {"type": "tabs", "tabs": []}
+    assert seen == [ALPHA]
