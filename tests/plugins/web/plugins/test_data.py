@@ -1,9 +1,11 @@
 """The plugin data: the list, one plugin's detail and the topic snapshot (#919)."""
 
+import argparse
 import json
 
 from bastproxy.plugins.core.settings.libs._settinginfo import SettingInfo
 from bastproxy.plugins.web.plugins.libs._data import (
+    argument_entries,
     command_entries,
     plugin_detail,
     plugin_list,
@@ -79,6 +81,13 @@ def test_command_arguments_are_described_and_the_default_command_is_left_out() -
     assert arguments["mode"]["required"] is True
     assert arguments["mode"]["choices"] == ["a", "b"]
     assert arguments["verbose"]["default"] is False
+
+
+def test_a_store_true_help_switch_is_not_an_argument() -> None:
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("-h", "--help", help="show help", action="store_true")
+    parser.add_argument("target", nargs="?", help="where to go")
+    assert [a["name"] for a in argument_entries(parser)] == ["target"]
 
 
 def test_a_plugin_without_commands_has_none() -> None:

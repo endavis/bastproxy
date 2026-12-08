@@ -102,10 +102,16 @@ def _action_help(parser: argparse.ArgumentParser, action: argparse.Action) -> st
 
 
 def argument_entries(parser: argparse.ArgumentParser) -> list[dict[str, Any]]:
-    """The arguments of a command, without ``-h`` and those with suppressed help."""
+    """The arguments of a command, without ``-h`` and those with suppressed help.
+
+    The commands plugin adds its own ``-h/--help`` as a ``store_true`` action, not an
+    ``argparse._HelpAction``, so a help switch is recognised by its option strings too.
+    """
     entries: list[dict[str, Any]] = []
     for action in parser._actions:
         if isinstance(action, argparse._HelpAction):
+            continue
+        if {"-h", "--help"} & set(action.option_strings):
             continue
         if action.help is argparse.SUPPRESS:
             continue
