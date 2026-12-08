@@ -57,7 +57,7 @@ def test_the_examples_cover_the_first_slice() -> None:
 
     for data in found.values():
         walk(data["body"])
-    assert kinds == {"text", "table", "tabs"}
+    assert kinds == {"text", "table", "tabs", "details"}
     assert "header" in found["header-footer.json"]
     assert "footer" in found["header-footer.json"]
     assert "header" in found["table.json"]["body"][0]
@@ -260,5 +260,82 @@ def test_a_built_badge_and_display_only_item_pass_the_schema() -> None:
     builder = ViewBuilder(colour_spans)
     result = builder.view(
         builder.text("hi"), badge="@RNOEXP", menu=[builder.menu_item("On", checked=True)]
+    )
+    assert list(CHECKER.iter_errors(result)) == []
+
+
+# --- details and copy (#1020) ---
+
+
+def test_the_details_and_copy_examples_ship() -> None:
+    found = examples()
+    assert {"details.json", "copy.json"} <= set(found)
+    assert '"open"' in json.dumps(found["details.json"])
+    assert '"copy"' in json.dumps(found["copy.json"])
+
+
+def test_the_copy_constants_equal_the_code() -> None:
+    copy_schema = SCHEMA["$defs"]["vspan"]["properties"]["copy"]
+    assert copy_schema["minLength"] == 1
+    assert copy_schema["maxLength"] == webview.MAX_COPY_TEXT
+    assert copy_schema["not"]["pattern"] == webview.COPY_CONTROL_PATTERN
+    assert SCHEMA["$defs"]["vspan"]["not"] == {"required": ["link", "copy"]}
+
+
+@pytest.mark.parametrize(
+    ("label", "data"), test_webview.DETAILS_OK, ids=[b[0] for b in test_webview.DETAILS_OK]
+)
+def test_a_valid_details_view_passes_the_schema(label: str, data: Any) -> None:
+    assert CHECKER.is_valid(data)
+
+
+@pytest.mark.parametrize(
+    ("label", "data", "_where"),
+    test_webview.DETAILS_BAD,
+    ids=[b[0] for b in test_webview.DETAILS_BAD],
+)
+def test_an_invalid_details_view_fails_the_schema_and_the_validator(
+    label: str, data: Any, _where: str
+) -> None:
+    assert not CHECKER.is_valid(json.loads(json.dumps(data)))
+    with pytest.raises(ViewError):
+        validate_view(data)
+
+
+@pytest.mark.parametrize(
+    ("label", "copy_text"), test_webview.COPY_OK, ids=[b[0] for b in test_webview.COPY_OK]
+)
+def test_a_valid_copy_span_passes_the_schema(label: str, copy_text: str) -> None:
+    assert CHECKER.is_valid(test_webview.copy_view(copy=copy_text))
+
+
+@pytest.mark.parametrize(
+    ("label", "extra", "_where"),
+    test_webview.COPY_BAD,
+    ids=[b[0] for b in test_webview.COPY_BAD],
+)
+def test_an_invalid_copy_span_fails_the_schema_and_the_validator(
+    label: str, extra: dict[str, Any], _where: str
+) -> None:
+    data = test_webview.copy_view(**extra)
+    assert not CHECKER.is_valid(json.loads(json.dumps(data)))
+    with pytest.raises(ViewError):
+        validate_view(data)
+
+
+def test_a_badge_with_copy_fails_the_schema() -> None:
+    assert not CHECKER.is_valid(test_webview.view(badge=[test_webview.span(copy="x")]))
+
+
+def test_a_built_details_and_copy_view_passes_the_schema() -> None:
+    builder = ViewBuilder(colour_spans)
+    result = builder.view(
+        builder.details(
+            "@Gsummary",
+            builder.text("body", copy="a\nb"),
+            builder.details(builder.line("inner", "center"), open=True),
+            open=True,
+        ),
+        builder.details("closed"),
     )
     assert list(CHECKER.iter_errors(result)) == []

@@ -596,3 +596,198 @@ def test_the_builder_never_sets_a_hint() -> None:
         menu=[builder.menu_item("Go", "a.b", ["1"])],
     )
     assert "hint" not in json.dumps(built)
+
+
+# --- details and copy (#1020) ---
+
+
+def details(*body: dict[str, Any], summary: Any = None, **extra: Any) -> dict[str, Any]:
+    return {
+        "type": "details",
+        "summary": line("s") if summary is None else summary,
+        "body": list(body),
+        **extra,
+    }
+
+
+def nested_details(levels: int) -> dict[str, Any]:
+    node: dict[str, Any] = {"type": "text", "lines": []}
+    for _ in range(levels):
+        node = details(node)
+    return view(node)
+
+
+def copy_view(**extra: Any) -> dict[str, Any]:
+    return view({"type": "text", "lines": [{"spans": [span(**extra)]}]})
+
+
+DETAILS_OK: list[tuple[str, dict[str, Any]]] = [
+    ("minimal", view(details())),
+    ("open", view(details(open=True))),
+    ("closed", view(details(open=False))),
+    ("with body", view(details({"type": "text", "lines": [line()]}, table()))),
+    ("nested", view(details(details(details())))),
+    ("in a tab", view({"type": "tabs", "tabs": [tab("a", [details(open=True)])]})),
+    ("tabs in details", view(details({"type": "tabs", "tabs": [tab("a", [details()])]}))),
+    ("aligned summary", view(details(summary=line("s", align="right")))),
+]
+
+_NO_SUMMARY = {"type": "details", "body": []}
+_NO_BODY = {"type": "details", "summary": line()}
+
+DETAILS_BAD: list[tuple[str, dict[str, Any], str]] = [
+    ("missing summary", view(_NO_SUMMARY), "missing summary"),
+    ("missing body", view(_NO_BODY), "missing body"),
+    ("extra key", view(details(title="x")), "unknown keys title"),
+    ("summary text", view(details(summary="s")), "body[0].summary: must be an object"),
+    ("summary no spans", view(details(summary={})), "summary: missing spans"),
+    ("summary extra", view(details(summary={"spans": [], "x": 1})), "unknown keys x"),
+    ("summary bad span", view(details(summary={"spans": [{"text": "x"}]})), "missing fg"),
+    ("summary newline", view(details(summary=line("a\nb"))), "newline"),
+    ("summary bad align", view(details(summary=line(align="mid"))), "summary.align"),
+    ("body not list", view({**details(), "body": {}}), "body[0].body: must be a list"),
+    ("body bad node", view(details({"type": "nope"})), "unknown node type"),
+    ("body item not object", view({**details(), "body": ["x"]}), "must be an object"),
+    ("open text", view(details(open="yes")), "open: must be true or false"),
+    ("open number", view(details(open=1)), "open: must be true or false"),
+]
+
+
+@pytest.mark.parametrize(("label", "data"), DETAILS_OK, ids=[b[0] for b in DETAILS_OK])
+def test_a_valid_details_node_passes(label: str, data: dict[str, Any]) -> None:
+    validate_view(data)
+
+
+@pytest.mark.parametrize(("label", "data", "where"), DETAILS_BAD, ids=[b[0] for b in DETAILS_BAD])
+def test_an_invalid_details_node_is_refused_with_its_location(
+    label: str, data: dict[str, Any], where: str
+) -> None:
+    with pytest.raises(ViewError) as caught:
+        validate_view(data)
+    assert where in str(caught.value)
+
+
+def test_a_details_body_is_walked_one_level_deeper(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(webview, "MAX_VIEW_DEPTH", 4)
+    # details at depths 1, 2 and 3 hold a text node at depth 4
+    validate_view(nested_details(3))
+    with pytest.raises(ViewError, match="nested deeper than 4"):
+        validate_view(nested_details(4))
+
+
+def test_a_cyclic_details_is_refused_not_looped() -> None:
+    node = details()
+    node["body"].append(node)
+    with pytest.raises(ViewError, match="nested deeper"):
+        validate_view(view(node))
+
+
+def test_the_details_body_is_checked_inside() -> None:
+    bad = details(table(cells=1, columns=2))
+    with pytest.raises(ViewError, match=r"body\[0\]\.body\[0\]\.rows\[0\]\.cells"):
+        validate_view(view(bad))
+
+
+COPY_OK: list[tuple[str, str]] = [
+    ("one char", "x"),
+    ("max length", "x" * webview.MAX_COPY_TEXT),
+    ("newline", "a\nb\n"),
+    ("non-ascii", "héllo \u2603 \U0001f600"),
+    ("spaces", "  a  "),
+    ("next line char", "a\u2028b"),
+]
+
+COPY_BAD: list[tuple[str, dict[str, Any], str]] = [
+    ("empty", {"copy": ""}, "copy"),
+    ("too long", {"copy": "x" * (webview.MAX_COPY_TEXT + 1)}, "copy"),
+    ("not text", {"copy": 5}, "copy"),
+    ("none", {"copy": None}, "copy"),
+    ("list", {"copy": ["a"]}, "copy"),
+    ("tab", {"copy": "a\tb"}, "copy"),
+    ("carriage return", {"copy": "a\rb"}, "copy"),
+    ("nul", {"copy": "a\x00b"}, "copy"),
+    ("escape", {"copy": "a\x1bb"}, "copy"),
+    ("delete", {"copy": "a\x7fb"}, "copy"),
+    ("c1", {"copy": "a\x85b"}, "copy"),
+    ("with link", {"copy": "x", "link": {"command": "a.b"}}, "not allowed with link"),
+]
+
+
+@pytest.mark.parametrize(("label", "copy_text"), COPY_OK, ids=[b[0] for b in COPY_OK])
+def test_a_valid_copy_span_passes(label: str, copy_text: str) -> None:
+    validate_view(copy_view(copy=copy_text))
+
+
+@pytest.mark.parametrize(("label", "extra", "where"), COPY_BAD, ids=[b[0] for b in COPY_BAD])
+def test_an_invalid_copy_span_is_refused_with_its_location(
+    label: str, extra: dict[str, Any], where: str
+) -> None:
+    with pytest.raises(ViewError) as caught:
+        validate_view(copy_view(**extra))
+    assert where in str(caught.value)
+    assert "body[0].lines[0].spans[0].copy" in str(caught.value)
+
+
+def test_a_copy_span_is_valid_with_a_countdown_and_in_a_table_cell() -> None:
+    validate_view(copy_view(copy="x", countdown=100, format="auto"))
+    cell = {"type": "row", "cells": [[span(copy="x")], [span()]]}
+    node = table()
+    node["rows"] = [cell]
+    validate_view(view(node))
+
+
+def test_a_badge_refuses_copy() -> None:
+    with pytest.raises(ViewError, match="unknown keys copy"):
+        validate_view(view(badge=[span(copy="x")]))
+
+
+def test_the_builder_makes_a_details_node(builder: ViewBuilder) -> None:
+    inner = builder.text("body")
+    node = builder.details("head", inner)
+    assert node == {
+        "type": "details",
+        "summary": builder.line("head"),
+        "body": [inner],
+    }
+    assert "open" not in node
+    assert builder.details("head", open=True)["open"] is True
+    assert builder.details(builder.line("x", "center"))["summary"]["align"] == "center"
+    assert builder.details("head")["body"] == []
+    validate_view(builder.view(builder.details("a", builder.details("b", inner), open=True)))
+
+
+def test_the_builder_details_does_not_share_or_mutate_its_inputs(builder: ViewBuilder) -> None:
+    inner = builder.text("body")
+    summary = builder.line("head")
+    before = copy.deepcopy((inner, summary))
+    node = builder.details(summary, inner)
+    node["body"][0]["lines"][0]["spans"][0]["text"] = "changed"
+    node["summary"]["spans"][0]["text"] = "changed"
+    assert (inner, summary) == before
+
+
+def test_the_builder_puts_copy_on_every_span_kind(builder: ViewBuilder) -> None:
+    assert builder.spans("a", copy="c")[0]["copy"] == "c"
+    assert builder.line("a", copy="c")["spans"][0]["copy"] == "c"
+    node = builder.text("a", "b", copy="c")
+    assert [ln["spans"][0]["copy"] for ln in node["lines"]] == ["c", "c"]
+    assert builder.countdown(5, "t", copy="c")["copy"] == "c"
+    assert "copy" not in builder.spans("a")[0]
+    validate_view(builder.view(node, builder.details(builder.line("s", copy="c"))))
+
+
+def test_the_builder_refuses_link_with_copy(builder: ViewBuilder) -> None:
+    link = builder.link("a.b")
+    with pytest.raises(ViewError, match="not allowed with link"):
+        builder.spans("a", link=link, copy="c")
+    with pytest.raises(ViewError, match="not allowed with link"):
+        builder.text("a", link=link, copy="c")
+    with pytest.raises(ViewError, match="not allowed with link"):
+        builder.countdown(5, "a", link=link, copy="c")
+
+
+def test_the_builder_refuses_a_bad_copy_in_a_view(builder: ViewBuilder) -> None:
+    with pytest.raises(ViewError, match="copy"):
+        builder.view(builder.text("a", copy=""))
+    with pytest.raises(ViewError, match="copy"):
+        builder.view(builder.text("a", copy="a\x00"))
