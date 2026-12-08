@@ -9,7 +9,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 
 ### For Users
 <!-- BEGIN:audience=users -->
-- [Actions](client/actions.md) - Run commands when a line of MUD output matches a regex, with %1 to %9, %* and %<name> references
+- [Actions](client/actions.md) - Run commands when a line of MUD output matches a regex, or when GMCP conditions such as a room or low health come true
 - [Aliases](client/aliases.md) - Define short names that expand to longer input, with %1 to %9 and %* arguments
 - [bastproxy Documentation](index.md) - Overview of bastproxy and an index of its architecture, development and process docs
 - [Doit Tasks Reference](development/doit-tasks-reference.md) - Complete reference for all doit automation tasks
@@ -32,7 +32,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 
 ### For Contributors
 <!-- BEGIN:audience=contributors -->
-- [Actions](client/actions.md) - Run commands when a line of MUD output matches a regex, with %1 to %9, %* and %<name> references
+- [Actions](client/actions.md) - Run commands when a line of MUD output matches a regex, or when GMCP conditions such as a room or low health come true
 - [ADR-0001: Terminate MUD telnet protocols at the proxy](decisions/0001-terminate-mud-telnet-protocols-at-the-proxy.md) - bastproxy terminates GMCP, MSDP, MSSP, MCCP and MXP on each link and re-sends them per client, instead of passing protocol bytes through.
 - [ADR-0002: User plugins load from BASTPROXY_HOME/plugins under the userplugins import root](decisions/0002-user-plugins-load-from-bastproxy-homeplugins-under-the-userplugins-import-root.md) - User plugins live in BASTPROXY_HOME/plugins, import as userplugins.<package>.<plugin>, share the plugins.<package>.<plugin> ID namespace, and cannot join bundled packages.
 - [ADR-0003: Plugins declare dependencies as PLUGIN_DEPENDENCIES metadata](decisions/0003-plugins-declare-dependencies-as-plugin-dependencies-metadata.md) - Plugins declare dependencies as PLUGIN_DEPENDENCIES package metadata read before import; the loader loads and reloads in dependency order and the dependency.add API is removed.
@@ -64,6 +64,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [ADR-0029: Plugins add named socket requests through web.request.add](decisions/0029-plugins-add-named-socket-requests-through-webrequestadd.md) - Core has one request and response message pair and plugins add named handlers through web.request.add, so feature plugins extend the client socket without core reading their payloads.
 - [ADR-0030: Output links travel beside the text, never in it](decisions/0030-output-links-travel-beside-the-text-never-in-it.md) - A plugin's output line carries its links in a tracked field beside the text, never in colour-code or ANSI markup, so MUD text can never become a link.
 - [ADR-0031: Plugin packages install from source through a bastproxy plugin CLI command](decisions/0031-plugin-packages-install-from-source-through-a-bastproxy-plugin-cli-command.md) - Plugin packages install from source through a bastproxy plugin command run from a shell, linked from a clone under plugins/.sources and recorded in installs.json.
+- [ADR-0032: User actions fire on edge-triggered GMCP conditions through per-package events](decisions/0032-user-actions-fire-on-edge-triggered-gmcp-conditions-through-per-package-events.md) - A condition action runs its command once each time its GMCP comparisons go from false to true, watched through the per-package GMCP events.
 - [ADR-9001: Use uv for package management](decisions/9001-use-uv-for-package-management.md) - Use uv for dependency management, virtual environments and package installation
 - [ADR-9002: Use doit for task automation](decisions/9002-use-doit-for-task-automation.md) - Use doit as the task runner for testing, linting, building and other routine operations
 - [ADR-9003: Use ruff for linting and formatting](decisions/9003-use-ruff-for-linting-and-formatting.md) - Use ruff as the one tool for linting and formatting, in place of flake8, black and isort
@@ -206,7 +207,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 
 ## Complete Index
 <!-- BEGIN:all -->
-- [Actions](client/actions.md) - Run commands when a line of MUD output matches a regex, with %1 to %9, %* and %<name> references
+- [Actions](client/actions.md) - Run commands when a line of MUD output matches a regex, or when GMCP conditions such as a room or low health come true
 - [ADR-0001: Terminate MUD telnet protocols at the proxy](decisions/0001-terminate-mud-telnet-protocols-at-the-proxy.md) - bastproxy terminates GMCP, MSDP, MSSP, MCCP and MXP on each link and re-sends them per client, instead of passing protocol bytes through.
 - [ADR-0002: User plugins load from BASTPROXY_HOME/plugins under the userplugins import root](decisions/0002-user-plugins-load-from-bastproxy-homeplugins-under-the-userplugins-import-root.md) - User plugins live in BASTPROXY_HOME/plugins, import as userplugins.<package>.<plugin>, share the plugins.<package>.<plugin> ID namespace, and cannot join bundled packages.
 - [ADR-0003: Plugins declare dependencies as PLUGIN_DEPENDENCIES metadata](decisions/0003-plugins-declare-dependencies-as-plugin-dependencies-metadata.md) - Plugins declare dependencies as PLUGIN_DEPENDENCIES package metadata read before import; the loader loads and reloads in dependency order and the dependency.add API is removed.
@@ -238,6 +239,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [ADR-0029: Plugins add named socket requests through web.request.add](decisions/0029-plugins-add-named-socket-requests-through-webrequestadd.md) - Core has one request and response message pair and plugins add named handlers through web.request.add, so feature plugins extend the client socket without core reading their payloads.
 - [ADR-0030: Output links travel beside the text, never in it](decisions/0030-output-links-travel-beside-the-text-never-in-it.md) - A plugin's output line carries its links in a tracked field beside the text, never in colour-code or ANSI markup, so MUD text can never become a link.
 - [ADR-0031: Plugin packages install from source through a bastproxy plugin CLI command](decisions/0031-plugin-packages-install-from-source-through-a-bastproxy-plugin-cli-command.md) - Plugin packages install from source through a bastproxy plugin command run from a shell, linked from a clone under plugins/.sources and recorded in installs.json.
+- [ADR-0032: User actions fire on edge-triggered GMCP conditions through per-package events](decisions/0032-user-actions-fire-on-edge-triggered-gmcp-conditions-through-per-package-events.md) - A condition action runs its command once each time its GMCP comparisons go from false to true, watched through the per-package GMCP events.
 - [ADR-9001: Use uv for package management](decisions/9001-use-uv-for-package-management.md) - Use uv for dependency management, virtual environments and package installation
 - [ADR-9002: Use doit for task automation](decisions/9002-use-doit-for-task-automation.md) - Use doit as the task runner for testing, linting, building and other routine operations
 - [ADR-9003: Use ruff for linting and formatting](decisions/9003-use-ruff-for-linting-and-formatting.md) - Use ruff as the one tool for linting and formatting, in place of flake8, black and isort
