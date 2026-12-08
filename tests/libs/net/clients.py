@@ -89,13 +89,21 @@ class ScriptedClient:
     """
 
     def __init__(
-        self, agree: set[bytes] | None = None, after_answer: dict[bytes, bytes] | None = None
+        self,
+        agree: set[bytes] | None = None,
+        after_answer: dict[bytes, bytes] | None = None,
+        first_reply_delay: float = 0.0,
     ) -> None:
         """Create the client; call ``connect`` to open it.
 
         ``after_answer`` maps an option to bytes written in the same write as the client's
         answer to that option, so they reach the server behind the ``DO``.
+
+        ``first_reply_delay`` holds every answer until that many seconds after ``connect``, so
+        the first reply reaches the server late (#1005).
         """
+        self.first_reply_delay = first_reply_delay
+        self._connected_at = 0.0
         self.after_answer: dict[bytes, bytes] = after_answer or {}
         # telnetlib3 starts advanced negotiation (where the proxy offers MCCP2)
         # only after the client affirms some option, so TTYPE is always accepted
@@ -116,6 +124,7 @@ class ScriptedClient:
     async def connect(self, port: int) -> None:
         """Open the connection and start collecting."""
         self._reader, self._writer = await asyncio.open_connection("127.0.0.1", port)
+        self._connected_at = asyncio.get_running_loop().time()
         self._task = asyncio.create_task(self._pump())
 
     async def _pump(self) -> None:
@@ -186,7 +195,12 @@ class ScriptedClient:
         self._answered.add((verb, opt))
         yes, no = (DO, DONT) if verb == WILL else (WILL, WONT)
         extra = self.after_answer.get(opt, b"") if opt in self.agree else b""
-        self.send(IAC + (yes if opt in self.agree else no) + opt + extra)
+        reply = IAC + (yes if opt in self.agree else no) + opt + extra
+        remaining = self._connected_at + self.first_reply_delay - asyncio.get_running_loop().time()
+        if remaining > 0:
+            asyncio.get_running_loop().call_later(remaining, self.send, reply)
+        else:
+            self.send(reply)
 
     def send(self, data: bytes) -> None:
         """Write raw bytes to the server."""
@@ -275,11 +289,14 @@ class ProxyServer:
         writer.close()
 
     async def connect(
-        self, agree: set[bytes] | None = None, after_answer: dict[bytes, bytes] | None = None
+        self,
+        agree: set[bytes] | None = None,
+        after_answer: dict[bytes, bytes] | None = None,
+        first_reply_delay: float = 0.0,
     ) -> ScriptedClient:
         """Connect a new scripted client and wait for its shell to start."""
         before = len(self.writers)
-        client = ScriptedClient(agree, after_answer)
+        client = ScriptedClient(agree, after_answer, first_reply_delay)
         await client.connect(self.port)
         await client.wait_for(lambda: len(self.writers) > before)
         # let the server's initial negotiation finish
@@ -289,7 +306,7 @@ class ProxyServer:
 
 @asynccontextmanager
 async def proxy_server(
-    connections: bool = False, *, compression: bool = True
+    connections: bool = False, *, compression: bool = True, connect_maxwait: float = 0.3
 ) -> AsyncIterator[ProxyServer]:
     """Run ``create_server`` as the listeners do, with ``compression=True`` unless told not to."""
     proxy = ProxyServer(connections)
@@ -301,7 +318,7 @@ async def proxy_server(
         compression=compression,
         force_binary=True,
         encoding_errors="replace",
-        connect_maxwait=0.3,
+        connect_maxwait=connect_maxwait,
     )
     proxy.port = srv.sockets[0].getsockname()[1]
     try:

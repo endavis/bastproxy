@@ -30,6 +30,7 @@ Functions:
 """
 
 # Standard Library
+import asyncio
 import zlib
 from collections.abc import Callable, Coroutine
 from typing import Any
@@ -164,6 +165,11 @@ class CustomTelnetServer(telnetlib3.TelnetServer):
         telnetlib3 still sends ``DO NEW_ENVIRON`` and its own deferred
         ``WILL ECHO`` from its own code, outside this method.
 
+        A client whose first reply comes after ``connect_maxwait`` is offered all of this
+        late, from ``data_received`` through ``_advance_late`` (#1005). Such a client that
+        agrees to TTYPE but never sends ``SB TTYPE IS`` gets no ``DO NEW_ENVIRON``; the proxy
+        does not use a client's NEW_ENVIRON, so that is accepted.
+
         """
         self.writer.iac(DO, NAWS)
         self.writer.iac(WILL, GMCP)
@@ -272,6 +278,20 @@ class CustomTelnetServer(telnetlib3.TelnetServer):
                 data = self._feed_pieces(data)
             else:
                 data = self._feed_compressed(data)
+        self._advance_late()
+
+    def _advance_late(self) -> None:
+        """Start advanced negotiation for a client whose first reply came after the wait (#1005).
+
+        telnetlib3 checks whether to start it only until ``connect_maxwait`` ends the wait for the
+        shell, so a late ``WILL TTYPE`` would never reach ``begin_advanced_negotiation``. Before
+        that, telnetlib3 sets ``_advanced`` itself on the chunk that qualifies, so this does
+        nothing for a fast client. ``_advanced`` is a private telnetlib3 name (canary test).
+        """
+        if self._advanced or self.mccp3_failed or not self.negotiation_should_advance():
+            return
+        self._advanced = True
+        asyncio.get_running_loop().call_soon(self.begin_advanced_negotiation)
 
 
 def create_server(*args: Any, **kwargs: Any) -> Coroutine:

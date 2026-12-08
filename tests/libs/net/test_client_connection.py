@@ -280,6 +280,34 @@ async def test_client_telnet_handler_full_lifecycle(
         await srv.wait_closed()
 
 
+async def test_raw_client_gets_login_prompt_after_maxwait(
+    fake_api: FakeApi, sent: list[list[str]]
+) -> None:
+    """A raw TCP client that never negotiates still gets the login prompt (#1005)."""
+    srv = await create_server(
+        host="127.0.0.1",
+        port=0,
+        shell=client_telnet_handler,
+        encoding="utf8",
+        compression=True,
+        force_binary=True,
+        encoding_errors="replace",
+        connect_maxwait=0.5,
+    )
+    port = srv.sockets[0].getsockname()[1]
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    _reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    try:
+        await until(lambda: bool(sent))
+        assert loop.time() - start < 2.0
+        assert sent[0] == ["Welcome to Bastproxy.", "Please enter your password."]
+    finally:
+        writer.close()
+        srv.close()
+        await srv.wait_closed()
+
+
 async def test_client_telnet_handler_banned_client_is_closed(
     fake_api: FakeApi, sent: list[list[str]]
 ) -> None:
