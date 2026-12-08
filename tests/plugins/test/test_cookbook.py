@@ -400,3 +400,28 @@ def test_visits_tab_is_a_valid_body(tmp_path: Path) -> None:
     body = run(fake, "_visits_tab")
     validate_view({"v": 1, "type": "view", "body": body})
     assert "Visits so far: 1" in body[0]["lines"][0]["spans"][0]["text"]
+
+
+def test_visits_tab_details_is_collapsed_with_a_body(tmp_path: Path) -> None:
+    body = run(_view_fake(tmp_path), "_visits_tab")
+    validate_view({"v": 1, "type": "view", "body": body})
+    details = [node for node in body if node["type"] == "details"]
+    assert len(details) == 1
+    assert "open" not in details[0]
+    assert details[0]["summary"]["spans"][0]["text"] == "Where the count comes from"
+    assert len(details[0]["body"]) == 2
+
+
+def test_visits_tab_copy_span_copies_the_greet_command(tmp_path: Path) -> None:
+    body = run(_view_fake(tmp_path), "_visits_tab")
+    spans = [
+        span
+        for node in body
+        if node["type"] == "text"
+        for line in node["lines"]
+        for span in line["spans"]
+    ]
+    copies = [span for span in spans if "copy" in span]
+    assert [span["text"] for span in copies] == ["#bp.test.cookbook.greet Ann"]
+    assert copies[0]["copy"] == "#bp.test.cookbook.greet Ann"
+    assert "link" not in copies[0]

@@ -242,7 +242,20 @@ class CookbookPlugin(BasePlugin):
     def _visits_tab(self) -> list[dict[str, Any]]:
         """Build the body of the tab each time a client asks for it."""
         builder = ViewBuilder(self.api("plugins.core.colors:colorcode.to.spans"))
-        return [builder.text(f"Visits so far: {int(self.notes.get('visits', 0))}")]
+        # I want to show a section the user can open and close
+        details = builder.details(
+            "Where the count comes from",
+            builder.text("Each greet command adds one visit."),
+            builder.text("The count is kept in the plugin's notes."),
+        )
+        # I want to let the user copy a text with one click
+        copy_line = builder.text("#bp.test.cookbook.greet Ann", copy="#bp.test.cookbook.greet Ann")
+        return [
+            builder.text(f"Visits so far: {int(self.notes.get('visits', 0))}"),
+            details,
+            builder.text("Click to copy the greet command:"),
+            copy_line,
+        ]
 
     @RegisterToEvent(event_name="ev_plugin_loaded")
     def _eventcb_web_plugins_loaded(self) -> None:

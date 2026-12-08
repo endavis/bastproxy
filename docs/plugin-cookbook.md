@@ -372,7 +372,20 @@ Details: [Serving web pages](plugin-developer-guide.md#serving-web-pages) and th
     def _visits_tab(self) -> list[dict[str, Any]]:
         """Build the body of the tab each time a client asks for it."""
         builder = ViewBuilder(self.api("plugins.core.colors:colorcode.to.spans"))
-        return [builder.text(f"Visits so far: {int(self.notes.get('visits', 0))}")]
+        # I want to show a section the user can open and close
+        details = builder.details(
+            "Where the count comes from",
+            builder.text("Each greet command adds one visit."),
+            builder.text("The count is kept in the plugin's notes."),
+        )
+        # I want to let the user copy a text with one click
+        copy_line = builder.text("#bp.test.cookbook.greet Ann", copy="#bp.test.cookbook.greet Ann")
+        return [
+            builder.text(f"Visits so far: {int(self.notes.get('visits', 0))}"),
+            details,
+            builder.text("Click to copy the greet command:"),
+            copy_line,
+        ]
 
     @RegisterToEvent(event_name="ev_plugin_loaded")
     def _eventcb_web_plugins_loaded(self) -> None:
@@ -383,3 +396,27 @@ Details: [Serving web pages](plugin-developer-guide.md#serving-web-pages) and th
 ```
 
 The tab id is lower case letters, digits, `_` and `-`; `api`, `settings`, `commands` and `help` are reserved. Adding the same id again replaces the tab. `tab.remove(owner, tab_id)` removes it, and an unloaded plugin loses its tabs. Details: [Plugin tabs](web/plugins.md#plugin-tabs) and the [plugin developer guide](plugin-developer-guide.md#serving-web-pages).
+
+### I want to show a section the user can open and close
+
+`builder.details(summary, *body)` builds a collapsible section. The summary line is always shown and the body nodes show when the user opens it. It starts closed; pass `open=True` to start it open. The body can hold any node, including another `details`, up to the view's depth limit.
+
+```python
+        details = builder.details(
+            "Where the count comes from",
+            builder.text("Each greet command adds one visit."),
+            builder.text("The count is kept in the plugin's notes."),
+        )
+```
+
+Details: the [web system](claude/web_system.md#views).
+
+### I want to let the user copy a text with one click
+
+Pass `copy=` to `builder.text` or `builder.line`, and a click on the line copies that text to the clipboard. Put the text you want copied on the line itself, as here the whole command. `copy` cannot be combined with `link` on one line.
+
+```python
+        copy_line = builder.text("#bp.test.cookbook.greet Ann", copy="#bp.test.cookbook.greet Ann")
+```
+
+Details: the [web system](claude/web_system.md#views).
