@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from bastproxy.plugins.core.settings.libs._settinginfo import SettingInfo
 from bastproxy.plugins.core.web.libs._request import Requests, RequestTable
 from bastproxy.plugins.core.web.libs._ws import SocketHub
 from bastproxy.plugins.web.plugins.libs._requests import PluginRequests
@@ -188,3 +189,15 @@ async def test_view_only_may_list_and_get_but_not_set(env: Env) -> None:
     assert reply["code"] == "view_only"
     assert env.world.set_calls == []
     assert env.world.values[ALPHA]["count"] == 5
+
+
+async def test_a_value_outside_the_choices_gives_the_message_of_the_set_command(env: Env) -> None:
+    env.world.settings[ALPHA]["label"] = SettingInfo(
+        "label", "x", "l", str, choices=["fast", "slow"]
+    )
+    reply = await env.call("set", {"plugin": ALPHA, "setting": "label", "value": "medium"})
+    expected = env.world.from_user("label", "medium", ALPHA)
+    assert code(reply) == "invalid"
+    assert reply["message"] == "the value must be one of: fast, slow"
+    assert reply["message"] == "\n".join(expected[1])
+    assert env.world.values[ALPHA]["label"] == "x"

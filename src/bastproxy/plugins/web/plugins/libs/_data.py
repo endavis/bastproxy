@@ -75,6 +75,7 @@ def setting_entry(api: Api, plugin_id: str, name: str, info: Any) -> dict[str, A
         "help": info.help,
         "readonly": bool(info.readonly),
         "secret": bool(info.secret),
+        "choices": None if info.choices is None else [json_safe(c) for c in info.choices],
     }
     if not info.secret:
         entry["value"] = json_safe(api(f"{SETTINGS}setting.get")(plugin_id, name))

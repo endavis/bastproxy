@@ -38,3 +38,18 @@ class SettingInfo:
         # optional callable taking the converted value; returns None or "" when
         # the value is valid, or an error message string when it is not
         self.validator = kwargs.get("validator")
+        # optional list of the only values the setting accepts (exact match after
+        # conversion); None means any value
+        choices = kwargs.get("choices")
+        self.choices: list[Any] | None = None if choices is None else list(choices)
+
+
+def choices_error(info: SettingInfo, value: Any) -> str:
+    """Return an error message when value is not one of the setting's choices, else "".
+
+    The message does not repeat the value, so a secret value is never echoed.
+    """
+    choices = getattr(info, "choices", None)
+    if choices is None or value in choices:
+        return ""
+    return "the value must be one of: " + ", ".join(str(choice) for choice in choices)
