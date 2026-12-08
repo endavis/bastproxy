@@ -18,13 +18,13 @@ import regex as re
 
 # Project
 from bastproxy.libs.api import API, AddAPI
+from bastproxy.libs.conditions import Condition, check, parse_conditions
 from bastproxy.libs.logger import get_logger, log_to
 from bastproxy.libs.records import NetworkData, NetworkDataLine, SendDataDirectlyToMud
 from bastproxy.plugins._baseplugin import BasePlugin, RegisterPluginHook
 from bastproxy.plugins.core.commands import AddArgument, AddParser, CommandResult
 from bastproxy.plugins.core.events import RegisterToEvent
 
-from ._conditions import Condition, check, parse_conditions
 from ._echo import EchoRecord
 from ._prompt import PromptQueue
 from ._waiters import (

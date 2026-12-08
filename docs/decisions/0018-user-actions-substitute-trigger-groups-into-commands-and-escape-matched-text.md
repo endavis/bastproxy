@@ -47,3 +47,4 @@ Re-matching in the plugin would duplicate the trigger plugin's timeout and colou
 - [Actions](../client/actions.md)
 - [Triggers system](../claude/triggers_system.md)
 - [ADR-0017](0017-user-aliases-expand-the-first-word-on-the-input-path-at-priority-55.md)
+- See also [ADR-0032](0032-user-actions-fire-on-edge-triggered-gmcp-conditions-through-per-package-events.md): actions that fire on GMCP conditions reuse this escaping for `%<path>` values

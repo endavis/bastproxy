@@ -1,12 +1,18 @@
 # Project: bastproxy
 # Filename: plugins/client/actions/plugin/_actions.py
 #
-# File Description: a plugin that runs commands when MUD output matches a regex
+# File Description: a plugin that runs commands when MUD output matches or GMCP conditions hold
 #
 # By: Bast
-"""User actions: a trigger per action, with matched text substituted into a command (ADR-0018)."""
+"""User actions (ADR-0018, ADR-0032).
+
+A regex action is a trigger, with matched text substituted into a command. A condition
+action has GMCP comparisons instead of a regex and runs its command once each time they
+go from false to true, with the values read substituted into the command.
+"""
 
 # Standard Library
+import json
 import logging
 import re
 import shlex
@@ -19,15 +25,20 @@ import regex
 # Project
 from bastproxy.libs.api import AddAPI
 from bastproxy.libs.commandprefix import starts_with_command_prefix
+from bastproxy.libs.conditions import Condition, evaluate, parse_condition_text, paths
 from bastproxy.libs.logger import get_logger, log_to
 from bastproxy.libs.persistentdict import PersistentDict
 from bastproxy.libs.records import NetworkData, SendDataDirectlyToClient, SendDataDirectlyToMud
 from bastproxy.plugins._baseplugin import BasePlugin, RegisterPluginHook
 from bastproxy.plugins.core.commands import AddArgument, AddCommand, AddParser, CommandResult
+from bastproxy.plugins.core.events import RegisterToEvent
+
+from ._watch import ConditionWatch, event_for_path
 
 NAME_RE = re.compile(r"[A-Za-z0-9_]+")
 GROUP_RE = re.compile(r"[A-Za-z0-9_]*")
 ACTION_REF_RE = re.compile(r"%(%?)([1-9*c]|<[A-Za-z_][A-Za-z0-9_]*>)")
+COND_REF_RE = re.compile(r"%(%?)([1-9*c]|<[^\s<>]+>)")
 SEND_TARGETS = ("execute", "client", "mud")
 
 
@@ -89,6 +100,7 @@ def expand_command(
     alias_resends: Callable[[str], bool] | None = None,
     escape_command_references: bool = False,
     colorline: str = "",
+    ref_re: re.Pattern[str] = ACTION_REF_RE,
 ) -> list[str] | None:
     """Split a stored command into parts and substitute the matched text in each.
 
@@ -123,7 +135,7 @@ def expand_command(
         option_like = False
         has_match_text = False
         position = 0
-        for match in ACTION_REF_RE.finditer(part):
+        for match in ref_re.finditer(part):
             segments.append((part[position : match.start()], False))
             position = match.end()
             if match.group(1):
@@ -180,6 +192,7 @@ def expand_text(
     colorline: str,
     *,
     escape_at: bool,
+    ref_re: re.Pattern[str] = ACTION_REF_RE,
 ) -> str:
     """Substitute the matched text into a command in one pass, for the client or the MUD.
 
@@ -205,7 +218,7 @@ def expand_text(
         text = "" if value is None else str(value).replace("\r", "").replace("\n", "")
         return text.replace("@", "@@") if escape_at else text
 
-    return ACTION_REF_RE.sub(_replace, command)
+    return ref_re.sub(_replace, command)
 
 
 def _first_word_from_match(segments: list[tuple[str, bool]]) -> bool:
@@ -223,8 +236,39 @@ def _first_word_from_match(segments: list[tuple[str, bool]]) -> bool:
     return False
 
 
+def _render_value(value: Any) -> str:
+    """The text of a GMCP value in a command: bools as true/false, containers as JSON."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, dict | list):
+        return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+    return str(value)
+
+
+def _cond_refs_fit(command: str, conditions: Sequence[Condition]) -> bool:
+    """Check that every reference in a condition action's command is a condition path."""
+    known = set(paths(conditions))
+    for match in COND_REF_RE.finditer(command):
+        if match.group(1):
+            continue
+        ref = match.group(2)
+        if not ref.startswith("<") or ref[1:-1] not in known:
+            return False
+    return True
+
+
+def _copy_item(item: Mapping[str, Any]) -> dict[str, Any]:
+    """A copy of a stored action that shares no list with it."""
+    copy = dict(item)
+    if "when" in copy:
+        copy["when"] = list(copy["when"])
+    return copy
+
+
 class ActionsPlugin(BasePlugin):
-    """a plugin that runs commands when MUD output matches a regex."""
+    """a plugin that runs commands when MUD output matches a regex or GMCP conditions hold."""
 
     @RegisterPluginHook("__init__")
     def _phook_init_plugin(self) -> None:
@@ -239,6 +283,7 @@ class ActionsPlugin(BasePlugin):
             self.plugin_id, self.plugin_info.data_directory / "state.txt", "c"
         )
         self.session_hits: dict[str, int] = {}
+        self.watch = ConditionWatch()
         self._upgrade()
 
     @RegisterPluginHook("save")
@@ -304,7 +349,7 @@ class ActionsPlugin(BasePlugin):
 
     @RegisterPluginHook("after_load")
     def _phook_actions_after_load(self) -> None:
-        """Create a trigger for every stored action."""
+        """Create a trigger for every regex action and watch the conditions of the others."""
         for name in list(self.actions):
             if not self._register(name):
                 log_to(
@@ -322,6 +367,8 @@ class ActionsPlugin(BasePlugin):
     def _register(self, name: str) -> bool:
         """Create the trigger of a stored action and register the callback to it."""
         item = self.actions[name]
+        if "when" in item:
+            return self._register_condition(name, item)
         if self.api("plugins.core.triggers:trigger.get")(name):
             self.api("plugins.core.triggers:trigger.remove")(name, force=True)
         result = self.api("plugins.core.triggers:trigger.add")(
@@ -334,8 +381,35 @@ class ActionsPlugin(BasePlugin):
             return False
         return bool(self.api("plugins.core.triggers:trigger.register")(name, self._trigger_matched))
 
+    def _parse_when(self, when: Any) -> tuple[Condition, ...]:
+        """Parse the stored condition texts, raising ValueError when there is none or one is bad."""
+        if not isinstance(when, list) or not when:
+            raise ValueError("when: needs a list of one or more conditions")
+        return tuple(parse_condition_text(text) for text in when)
+
+    def _register_condition(self, name: str, item: Mapping[str, Any]) -> bool:
+        """Watch a condition action, seeded from the current GMCP cache so it does not fire."""
+        try:
+            conditions = self._parse_when(item["when"])
+        except ValueError as exc:
+            log_to([self.plugin_id], logging.ERROR, "action %s: %s", name, exc)
+            return False
+        self._unwatch(name)
+        holds, _ = evaluate(conditions, self.api("libs.net.protocols:gmcp.cache.get"))
+        for event in self.watch.add(name, conditions, holds):
+            self.api("plugins.core.events:event.register")(event, self._eventcb_gmcp_changed)
+        return True
+
+    def _unwatch(self, name: str) -> None:
+        """Stop watching a condition action and drop the events nothing else needs."""
+        for event in self.watch.remove(name):
+            self.api("plugins.core.events:event.unregister")(event, self._eventcb_gmcp_changed)
+
     def _sync_trigger(self, name: str) -> None:
-        """Give the trigger the effective state of its action."""
+        """Give the trigger the effective state of its action; a condition action has none."""
+        item = self.actions.get(name)
+        if item is not None and "when" in item:
+            return
         self.api("plugins.core.triggers:trigger.toggle.enable")(
             name, self._api_action_is_enabled(name)
         )
@@ -363,6 +437,7 @@ class ActionsPlugin(BasePlugin):
         enabled: bool = True,
         matchcolor: bool = False,
         send: str = "execute",
+        when: list[str] | None = None,
     ) -> bool:
         """Add an action or replace an existing one.
 
@@ -373,6 +448,11 @@ class ActionsPlugin(BasePlugin):
         @Yenabled@w       = whether the action is enabled
         @Ymatchcolor@w    = match against the line with colour codes
         @Ysend@w          = where the text goes: execute (run as commands), client or mud
+        @Ywhen@w          = GMCP conditions, each text like hp<25% of maxhp, instead of a regex
+
+        With when, the action is a condition action: regex_text must be empty and
+        matchcolor False. It runs when every condition holds after not holding, and its
+        command can reference %<path> values of its conditions.
 
         An empty command is allowed only for send mud: the action then sends one
         empty line to the MUD. An existing action is replaced and keeps its id and
@@ -383,19 +463,36 @@ class ActionsPlugin(BasePlugin):
         if not isinstance(name, str) or not NAME_RE.fullmatch(name) or name.isdigit():
             log_to([self.plugin_id], logging.WARNING, "_api_action_add: bad action name")
             return False
-        if (
-            not isinstance(regex_text, str)
-            or not regex_text
-            or "\r" in regex_text
-            or "\n" in regex_text
-        ):
-            log_to([self.plugin_id], logging.WARNING, "_api_action_add: bad regex for %s", name)
-            return False
-        try:
-            compiled = regex.compile(regex_text)
-        except regex.error:
-            log_to([self.plugin_id], logging.WARNING, "_api_action_add: bad regex for %s", name)
-            return False
+        conditions: tuple[Condition, ...] = ()
+        compiled: Any = None
+        if when:
+            if regex_text != "" or matchcolor:
+                log_to(
+                    [self.plugin_id],
+                    logging.WARNING,
+                    "_api_action_add: %s has when, so no regex or matchcolor",
+                    name,
+                )
+                return False
+            try:
+                conditions = self._parse_when(when)
+            except ValueError as exc:
+                log_to([self.plugin_id], logging.WARNING, "_api_action_add: %s: %s", name, exc)
+                return False
+        else:
+            if (
+                not isinstance(regex_text, str)
+                or not regex_text
+                or "\r" in regex_text
+                or "\n" in regex_text
+            ):
+                log_to([self.plugin_id], logging.WARNING, "_api_action_add: bad regex for %s", name)
+                return False
+            try:
+                compiled = regex.compile(regex_text)
+            except regex.error:
+                log_to([self.plugin_id], logging.WARNING, "_api_action_add: bad regex for %s", name)
+                return False
         if (
             not isinstance(command, str)
             or "\r" in command
@@ -407,12 +504,19 @@ class ActionsPlugin(BasePlugin):
             return False
         if not command.strip():
             command = ""
-        if not self._refs_fit(command, compiled):
+        if conditions:
+            fits = _cond_refs_fit(command, conditions)
+            lacks = "a value no condition reads"
+        else:
+            fits = self._refs_fit(command, compiled)
+            lacks = "a group the regex lacks"
+        if not fits:
             log_to(
                 [self.plugin_id],
                 logging.WARNING,
-                "_api_action_add: command for %s references a group the regex lacks",
+                "_api_action_add: command for %s references %s",
                 name,
+                lacks,
             )
             return False
         if not isinstance(group, str) or not GROUP_RE.fullmatch(group):
@@ -422,16 +526,26 @@ class ActionsPlugin(BasePlugin):
             log_to([self.plugin_id], logging.WARNING, "_api_action_add: bad send for %s", name)
             return False
         old = self.actions.get(name)
-        self.actions[name] = {
-            "regex": regex_text,
+        common = {
             "command": command,
             "group": group,
             "enabled": bool(enabled),
-            "matchcolor": bool(matchcolor),
             "send": send,
             "id": old["id"] if old is not None else self._next_id(),
             "hits": old.get("hits", 0) if old is not None else 0,
         }
+        if old is not None and "when" in old:
+            self._unwatch(name)
+        if conditions:
+            if old is not None and "when" not in old:
+                self.api("plugins.core.triggers:trigger.remove")(name, force=True)
+            self.actions[name] = {"when": list(when or []), **common}
+        else:
+            self.actions[name] = {
+                "regex": regex_text,
+                "matchcolor": bool(matchcolor),
+                **common,
+            }
         self.actions.sync()
         return self._register(name)
 
@@ -445,9 +559,13 @@ class ActionsPlugin(BasePlugin):
         """
         if name not in self.actions:
             return False
+        item = self.actions[name]
         del self.actions[name]
         self.actions.sync()
-        self.api("plugins.core.triggers:trigger.remove")(name, force=True)
+        if "when" in item:
+            self._unwatch(name)
+        else:
+            self.api("plugins.core.triggers:trigger.remove")(name, force=True)
         self.session_hits.pop(name, None)
         return True
 
@@ -458,10 +576,11 @@ class ActionsPlugin(BasePlugin):
         @Yname@w   = the action name
 
         This function returns a dict with regex, command, group, enabled, matchcolor,
-        send, id and hits, or None.
+        send, id and hits, or None. A condition action has when, a list of condition
+        texts, in place of regex and matchcolor.
         """
         item = self.actions.get(name)
-        return dict(item) if item is not None else None
+        return _copy_item(item) if item is not None else None
 
     @AddAPI("action.exists", description="check if an action is defined")
     def _api_action_exists(self, name: str) -> bool:
@@ -474,7 +593,7 @@ class ActionsPlugin(BasePlugin):
     @AddAPI("action.list", description="get all actions")
     def _api_action_list(self) -> dict[str, dict[str, Any]]:
         """Get a copy of all actions as a name to action dict."""
-        return {name: dict(item) for name, item in self.actions.items()}
+        return {name: _copy_item(item) for name, item in self.actions.items()}
 
     @AddAPI("action.enabled.set", description="enable or disable an action")
     def _api_action_enabled_set(self, name: str, enabled: bool) -> bool:
@@ -557,20 +676,60 @@ class ActionsPlugin(BasePlugin):
         if name not in self.actions or not self._api_action_is_enabled(name):
             return
         item = self.actions[name]
-        command = item["command"]
-        send = item.get("send", "execute")
         line = record["line"]
-        colorline = str(line.colorcoded) if "%c" in command else ""
-        groups = record.get("groups") or ()
+        colorline = str(line.colorcoded) if "%c" in item["command"] else ""
         logger = get_logger(self.plugin_id)
         if logger.isEnabledFor(logging.DEBUG):
             logger.debug("action %s matched: %r", name, str(line.noansi))
+        self._run_command(
+            name,
+            item,
+            record.get("groups") or (),
+            record["matches"],
+            str(line.noansi),
+            colorline,
+            ACTION_REF_RE,
+        )
+
+    @RegisterToEvent(event_name="ev_libs.net.mud_muddisconnect")
+    def _eventcb_mud_disconnected(self) -> None:
+        """The MUD link closed and the GMCP cache is clear: the next true look is an edge."""
+        self.watch.reset()
+
+    def _eventcb_gmcp_changed(self) -> None:
+        """A GMCP message arrived: run the condition actions whose conditions just came true."""
+        record = self.api("plugins.core.events:event.current.record.get")()
+        if not record:
+            return
+        event_name = event_for_path(str(record["package"]))
+        cache_get = self.api("libs.net.protocols:gmcp.cache.get")
+        for name, values in self.watch.changed(event_name, cache_get):
+            item = self.actions.get(name)
+            if item is None or not self._api_action_is_enabled(name):
+                continue
+            named = {path: _render_value(value) for path, value in values.items()}
+            self._run_command(name, item, (), named, "", "", COND_REF_RE)
+
+    def _run_command(
+        self,
+        name: str,
+        item: Mapping[str, Any],
+        groups: Sequence[str | None],
+        named: Mapping[str, Any],
+        line: str,
+        colorline: str,
+        ref_re: re.Pattern[str],
+    ) -> None:
+        """Expand the command of an action and send it where the action says."""
+        command = item["command"]
+        send = item.get("send", "execute")
+        logger = get_logger(self.plugin_id)
         if send == "execute":
             parts = expand_command(
                 command,
                 groups,
-                record["matches"],
-                str(line.noansi),
+                named,
+                line,
                 split_regex=self.api.command_split_regex,
                 separator=self.api.command_separator,
                 prefix=self.api("plugins.core.commands:command.prefix.get")(),
@@ -580,6 +739,7 @@ class ActionsPlugin(BasePlugin):
                     self.api("libs.api:api.exists")("plugins.client.variables:variable.get")
                 ),
                 colorline=colorline,
+                ref_re=ref_re,
             )
             if parts is None:
                 log_to(
@@ -594,14 +754,15 @@ class ActionsPlugin(BasePlugin):
                 expand_text(
                     command,
                     groups,
-                    record["matches"],
-                    str(line.noansi),
+                    named,
+                    line,
                     colorline,
                     escape_at=send == "client",
+                    ref_re=ref_re,
                 )
             ]
         self.session_hits[name] = self.session_hits.get(name, 0) + 1
-        item["hits"] = item.get("hits", 0) + 1
+        self.actions[name]["hits"] = self.actions[name].get("hits", 0) + 1
         for part in parts:
             if logger.isEnabledFor(logging.DEBUG):
                 logger.debug("action %s sends to %s: %r", name, send, part)
@@ -627,6 +788,15 @@ class ActionsPlugin(BasePlugin):
     @AddArgument(
         "-o", "--overwrite", help="replace the action when the name exists", action="store_true"
     )
+    @AddArgument(
+        "--when",
+        help=(
+            "a GMCP condition such as 'hp<25%% of maxhp', give it more than once for several; "
+            "the action then has no regex and the first word after the name starts the command"
+        ),
+        action="append",
+        default=None,
+    )
     @AddArgument("name", help="the action name")
     @AddArgument("regex", help="the regex a MUD line must match, quote it")
     @AddArgument(
@@ -637,21 +807,28 @@ class ActionsPlugin(BasePlugin):
     def _command_add(self) -> CommandResult:
         """Add an action or change it."""
         args = self.api("plugins.core.commands:command.current.args.get")()
-        if not args["command"]:
+        when = args.get("when")
+        if when and args["color"]:
+            return CommandResult(False, ["-c needs a regex, it cannot go with --when"])
+        # with --when there is no regex, so its place is the first word of the command
+        words = [args["regex"], *args["command"]] if when else args["command"]
+        if not words:
             return CommandResult(
                 False, ["Please provide a command, use remove to delete an action"]
             )
         name = args["name"]
         if name in self.actions and not args.get("overwrite", False):
             return CommandResult(False, [f"action {name} exists, use -o to replace it"])
-        regex_text = args["regex"]
-        command = " ".join(args["command"])
+        regex_text = "" if when else args["regex"]
+        command = " ".join(words)
         # a typed line is split on the command separator before this command runs,
         # so a doubled separator is how a user types one; store it single
         separator = self.api.command_separator
         if separator:
             regex_text = regex_text.replace(separator * 2, separator)
             command = command.replace(separator * 2, separator)
+            if when:
+                when = [text.replace(separator * 2, separator) for text in when]
         if self.api(f"{self.plugin_id}:action.add")(
             name,
             regex_text,
@@ -660,8 +837,20 @@ class ActionsPlugin(BasePlugin):
             not args["disabled"],
             args["color"],
             args.get("send", "execute"),
+            when=when or None,
         ):
             return CommandResult(True, [f"action {name} set"])
+        if when:
+            return CommandResult(
+                False,
+                [
+                    f"could not set {name}: the name needs letters, digits and underscores, not "
+                    "only digits, each --when needs <path><operator><operand> such as "
+                    "char.vitals.hp<25% of char.maxstats.maxhp, the group letters, digits and "
+                    "underscores, the command can only reference %<path> values of the "
+                    "conditions and is empty only with -s mud, and none can contain a line break"
+                ],
+            )
         return CommandResult(
             False,
             [
@@ -711,8 +900,12 @@ class ActionsPlugin(BasePlugin):
             if item.get("send", "execute") != "execute":
                 tags.append(f"send {item['send']}")
             suffix = f" ({', '.join(tags)})" if tags else ""
+            if "when" in item:
+                trigger_text = "when " + " and ".join(escape(text) for text in item["when"])
+            else:
+                trigger_text = escape(item["regex"])
             lines.append(
-                f"[{item['id']}] {escape(str(name))} : {escape(item['regex'])} -> "
+                f"[{item['id']}] {escape(str(name))} : {trigger_text} -> "
                 f"{escape(item['command'])}{suffix}"
             )
         return CommandResult(True, lines)
@@ -787,6 +980,24 @@ class ActionsPlugin(BasePlugin):
             return CommandResult(False, [f"action {args['name']} does not exist"])
         escape = self.api("plugins.core.colors:colorcode.escape")
         group = item["group"]
+        if "when" in item:
+            return CommandResult(
+                True,
+                [
+                    f"action        : {escape(str(name))}",
+                    f"id            : {item['id']}",
+                    *[f"when          : {escape(text)}" for text in item["when"]],
+                    f"state         : {str(self.watch.state(str(name))).lower()}",
+                    f"command       : {escape(item['command'])}",
+                    f"group         : {group or '(none)'}",
+                    f"enabled       : {item['enabled']}",
+                    f"group enabled : "
+                    f"{self._api_action_group_is_enabled(group) if group else True}",
+                    f"send          : {item.get('send', 'execute')}",
+                    f"total hits    : {item.get('hits', 0)}",
+                    f"session hits  : {self.session_hits.get(name, 0)}",
+                ],
+            )
         trigger = self.api("plugins.core.triggers:trigger.get")(str(name))
         return CommandResult(
             True,

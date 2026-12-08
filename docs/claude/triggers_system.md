@@ -129,7 +129,7 @@ self.api("plugins.core.triggers:trigger.add")(
 )
 ```
 
-`when` maps dotted GMCP paths to a comparison string: an operator (`=`, `!=`, `>`, `>=`, `<`, `<=`) and an operand. The trigger raises its event only when its regex matches and every condition holds (see [Trigger Matching](#3-trigger-matching) and [GMCP Conditions](#gmcp-conditions)).
+`when` maps dotted GMCP paths to a comparison string: an operator (`=`, `!=`, `>`, `>=`, `<`, `<=`, `~`, `!~`) and an operand. `~` and `!~` ("list contains" and "a list without") come through the shared `src/bastproxy/libs/conditions.py`; `{"room.info.details": "~questor"}` matches a comma-separated string or a list that holds `questor`. Existing operators behave as before. The trigger raises its event only when its regex matches and every condition holds (see [Trigger Matching](#3-trigger-matching) and [GMCP Conditions](#gmcp-conditions)).
 
 `trigger.add` returns a `TriggerAddResult(success, trigger)`: `success=True` with `trigger` set to the new item, or `success=False` with `trigger=None` on every failure (a name the owner already uses, a regex that does not compile, no owner found, an unknown keyword), logging an error with the reason. Check `result.success` before using `result.trigger`; the result is always truthy, so test `result.success`, not the result (TR-9, #354). Before #426 it returned a `(success, trigger)` tuple; unpacking the result now raises `TypeError`. The regex is matched with `match`, so it must match from the first character of the line: `You hit .* for (?P<damage>\d+) damage` above does not match `[combat] You hit orc for 5 damage`. Start a pattern with `.*` to match anywhere in the line.
 
@@ -505,7 +505,7 @@ self.api("plugins.core.triggers:trigger.add")(
 )
 ```
 
-The conditions are parsed and checked by `src/bastproxy/plugins/core/triggers/plugin/_conditions.py`, which resolves paths with `resolve_gmcp_path` in `src/bastproxy/libs/net/oob.py` (shared with `gmcp.value.get`) and reads the decoded GMCP cache through the `libs.net.protocols:gmcp.cache.get` API (never by import).
+The conditions are parsed and checked by `src/bastproxy/libs/conditions.py`, shared with the [actions](../client/actions.md#condition-actions) plugin (`src/bastproxy/plugins/core/triggers/plugin/_conditions.py` re-exports it), which resolves paths with `resolve_gmcp_path` in `src/bastproxy/libs/net/oob.py` (shared with `gmcp.value.get`) and reads the decoded GMCP cache through the `libs.net.protocols:gmcp.cache.get` API (never by import).
 
 - **Paths**: the cache is keyed by package name (`Char.Vitals`). The path is split on `.`, package prefixes are tried longest to shortest, and the first one with a value is walked with the remaining segments as dict keys. Lookups are case-sensitive and lists are not indexed.
 - **Missing values**: a missing package or key, a non-dict in the middle of the path, or a JSON null fails every condition, including `!=`.

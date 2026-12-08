@@ -1,6 +1,6 @@
 ---
 title: Actions
-description: Run commands when a line of MUD output matches a regex, with %1 to %9, %* and %<name> references
+description: Run commands when a line of MUD output matches a regex, or when GMCP conditions such as a room or low health come true
 audience:
   - users
   - contributors
@@ -11,7 +11,7 @@ tags:
 
 # Actions
 
-The `plugins.client.actions` plugin stores named actions. Each action has a regex and a command. When a line of MUD output matches the regex, the command runs. Actions are saved in `actions.txt`, group state in `groups.txt` and the id counter in `state.txt`, in the plugin's data directory, and survive a restart. A file written before targets, ids and hit counts existed still loads: each action is an `execute` action with a hit count of 0 and gets an id (in name order). Each action owns one trigger in [triggers](../claude/triggers_system.md), named after the action.
+The `plugins.client.actions` plugin stores named actions. Each action has a regex and a command. When a line of MUD output matches the regex, the command runs. An action can also have [GMCP conditions](#condition-actions) instead of a regex, and then runs when they come true. Actions are saved in `actions.txt`, group state in `groups.txt` and the id counter in `state.txt`, in the plugin's data directory, and survive a restart. A file written before targets, ids and hit counts existed still loads: each action is an `execute` action with a hit count of 0 and gets an id (in name order). Each action owns one trigger in [triggers](../claude/triggers_system.md), named after the action.
 
 ## Syntax
 
@@ -27,6 +27,61 @@ The `plugins.client.actions` plugin stores named actions. Each action has a rege
 - An empty command is allowed only for a `mud` action, which then sends one empty line to the MUD when it matches. `action.add` refuses it for `execute` and `client` (#808). Type it as two quotes.
 
 Example: after `#bp.client.actions.add dead '^(\w+) is dead' kill %1`, the line `orc is dead` runs `kill orc`.
+
+## Condition actions
+
+A condition action has one or more GMCP conditions instead of a regex. It runs its command once each time all of its conditions go from false to true (#1007). It has no trigger.
+
+I want to run a command when I arrive in a room:
+
+```text
+#bp.client.actions.add home --when "room.info.num=32418" "say home again"
+```
+
+I want to drink a potion when my health drops below a quarter of its maximum:
+
+```text
+#bp.client.actions.add lowhp --when "char.vitals.hp<25% of char.maxstats.maxhp" "quaff heal"
+```
+
+I want to use a value in the command:
+
+```text
+#bp.client.actions.add showhp --when "char.vitals.hp<50" "say HP %<char.vitals.hp>"
+```
+
+I want to complete a quest when I walk into the questmaster's room:
+
+```text
+#bp.client.actions.add questdone --when "room.info.details~questor" --when "comm.quest.action=killed" -s mud "quest complete"
+```
+
+`room.info.details` is a comma-separated string, such as `questor`, `safe,questor` or `bank,safe,trainer,questor`, so `~questor` holds in each of those rooms. The comparison is case-sensitive, like `=`. `comm.quest.action` stays `killed` from the kill until the next quest message, normally `comp` when the quest is turned in, so the action runs once when you enter the room after the kill and not again after you turn the quest in.
+
+I want two conditions on one value, a range, or on different values:
+
+```text
+#bp.client.actions.add range --when "char.vitals.hp>10" --when "char.vitals.hp<50" "say hurt"
+```
+
+Syntax:
+
+- A condition is `<path><operator><operand>`, spaces around the operator are allowed. The operators are `=`, `!=`, `>`, `>=`, `<`, `<=`, `~` and `!~`. The ordering operators need a finite number. `=` and `!=` compare numbers when both sides are numbers, otherwise text, and a bool is `true` or `false`. `~` is "list contains": the value is a comma-separated string (each item is trimmed) or a list, and the condition holds when one item equals the operand, case-sensitive like `=`. `!~` holds when the value is such a list or string and does not contain the operand. A missing, numeric or bool value fails both, and neither works in the `% of` form.
+- The path is a dotted GMCP path such as `char.vitals.hp`. It is case-sensitive and must match the case the MUD sends for the package. `:` is not allowed in a path, it is reserved.
+- `<path><op><number>% of <other path>` is a percentage of another value, with the ordering operators only. The condition is false when the other value is missing, zero or not a number.
+- Give `--when` more than once for several conditions. All must hold. A missing or non-numeric value makes a condition false, never an error.
+- With `--when` there is no regex, so the first word after the name starts the command. `-c` can not be used with it. `-g`, `-d`, `-s` and `-o` work as usual.
+
+When it runs:
+
+- The action runs when its conditions go from false to true, after a GMCP message changes a value they read. It does not run again while they stay true.
+- Adding, replacing or reloading an action does not run it, even when its conditions are already true. It runs the next time they go from false to true.
+- A disabled action, or one in a disabled group, does not run, but its state is still tracked. Enabling it while its conditions are true does not run it.
+- When the MUD connection closes the state is reset, so arriving in the same room or having low health after a reconnect runs the action again.
+
+References: `%<path>` is the value a condition or a percentage base read when the action ran, such as `%<char.vitals.hp>`. A path that no condition reads is refused when the action is added, and so are `%1` to `%9`, `%*` and `%c`. A bool is `true` or `false`, a table or list is compact JSON and a missing value is empty. `%%<path>` is the literal. GMCP values come from the MUD, so they are escaped and refused exactly like matched text, as described below, and a warning names the action when nothing runs.
+
+`list` shows `[id] name : when <condition> and <condition> -> command`, and `show` has a `when` line per condition and the current `state`. A proxy older than this feature can not load an `actions.txt` that holds a condition action.
 
 ## Targets (#774)
 
@@ -92,7 +147,7 @@ A match that takes longer than the triggers time limit counts as no match and is
 
 | Command | Does |
 |---------|------|
-| `#bp.client.actions.add [-g GROUP] [-d] [-c] [-s TARGET] [-o] <name> <regex> <command...>` | Add an action. `-g` sets the group, `-d` adds it disabled, `-c` matches the line with colour codes, `-s` sets the target (`execute`, `client` or `mud`). An existing name is refused unless `-o` (`--overwrite`) is given; a replaced action keeps its id and hit count. A name is letters, digits and underscores, and not only digits. |
+| `#bp.client.actions.add [-g GROUP] [-d] [-c] [-s TARGET] [-o] [--when CONDITION ...] <name> <regex> <command...>` | Add an action. With `--when` (given once per condition) the action is a [condition action](#condition-actions), there is no regex, and `-c` is refused. `-g` sets the group, `-d` adds it disabled, `-c` matches the line with colour codes, `-s` sets the target (`execute`, `client` or `mud`). An existing name is refused unless `-o` (`--overwrite`) is given; a replaced action keeps its id and hit count. A name is letters, digits and underscores, and not only digits. |
 | `#bp.client.actions.remove <name or id>` | Remove an action and its trigger. |
 | `#bp.client.actions.list [match]` | List actions as `[id] name : regex -> command`, with a `send <target>` tag when the target is not `execute`. |
 
@@ -111,9 +166,9 @@ An action is active only when it and its group are enabled. A group that was nev
 
 | API | Returns |
 |-----|---------|
-| `plugins.client.actions:action.add(name, regex_text, command, group="", enabled=True, matchcolor=False, send="execute")` | `True`, or `False` for a bad name, regex, command, group or `send` value. An existing action is still replaced, keeping its id and hits; only the `add` command needs `-o`. |
+| `plugins.client.actions:action.add(name, regex_text, command, group="", enabled=True, matchcolor=False, send="execute", when=None)` | `True`, or `False` for a bad name, regex, command, group, `send` or `when` value. `when` is a list of condition texts; with it `regex_text` must be `""` and `matchcolor` false. An existing action is still replaced, keeping its id and hits; only the `add` command needs `-o`. |
 | `plugins.client.actions:action.remove(name)` | `True`, or `False` when not defined |
-| `plugins.client.actions:action.get(name)` | a copy with `regex`, `command`, `group`, `enabled`, `matchcolor`, `send`, `id` and `hits`, or `None` |
+| `plugins.client.actions:action.get(name)` | a copy with `regex`, `command`, `group`, `enabled`, `matchcolor`, `send`, `id` and `hits` (a condition action has `when`, a list, in place of `regex` and `matchcolor`), or `None` |
 | `plugins.client.actions:action.exists(name)` | `bool` |
 | `plugins.client.actions:action.list()` | a copy, name to action |
 | `plugins.client.actions:action.enabled.set(name, enabled)` | `True`, or `False` when not defined |
@@ -123,4 +178,4 @@ An action is active only when it and its group are enabled. A group that was nev
 
 ## Design
 
-See [ADR-0018](../decisions/0018-user-actions-substitute-trigger-groups-into-commands-and-escape-matched-text.md), [ADR-0017](../decisions/0017-user-aliases-expand-the-first-word-on-the-input-path-at-priority-55.md) and [ADR-0016](../decisions/0016-user-variables-expand-name-references-on-the-input-path.md).
+See [ADR-0032](../decisions/0032-user-actions-fire-on-edge-triggered-gmcp-conditions-through-per-package-events.md) for condition actions, [ADR-0018](../decisions/0018-user-actions-substitute-trigger-groups-into-commands-and-escape-matched-text.md), [ADR-0017](../decisions/0017-user-aliases-expand-the-first-word-on-the-input-path-at-priority-55.md) and [ADR-0016](../decisions/0016-user-variables-expand-name-references-on-the-input-path.md).
