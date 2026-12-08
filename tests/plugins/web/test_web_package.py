@@ -25,6 +25,18 @@ def test_web_package_is_discovered_without_errors() -> None:
     assert result.errors == {}
 
 
+def test_web_plugins_are_discovered_and_not_required() -> None:
+    """The scan finds layouts and plugins, and neither is a required plugin."""
+    result = imputils.find_packages_and_plugins(PLUGINS_DIR, "bastproxy.plugins.", include={"web"})
+    ids = [p["plugin_id"] for p in result.plugins]
+    assert "bastproxy.plugins.web.layouts" in ids
+    assert "bastproxy.plugins.web.plugins" in ids
+    assert result.errors == {}
+    for plugin in result.plugins:
+        sources = Path(plugin["package_path"]).rglob("*.py")
+        assert all("PLUGIN_REQUIRED" not in f.read_text() for f in sources)
+
+
 def test_web_package_has_a_description() -> None:
     """The package description is what the plugin manager lists for a web plugin."""
     info = cast("Any", SimpleNamespace(package_import_location="bastproxy.plugins.web.example"))

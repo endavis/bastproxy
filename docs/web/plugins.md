@@ -14,6 +14,10 @@ tags:
 
 The `plugins.web.plugins` plugin gives the web client the data for a Plugin menu: the loaded plugins, one plugin's help, settings and commands, and a way to change a setting. It has no commands and no settings of its own. It adds three socket requests (see [Socket requests](../claude/web_system.md#socket-requests)) and one data topic, which a web client reaches over its [client socket](../web-server.md#client-socket).
 
+## Loading
+
+The plugin loads on its own while `clientdir` of `plugins.core.web` is set: at startup, and when `clientdir` is first set at runtime. Load or unload it by hand with `#bp.core.pluginm.load` and `#bp.core.pluginm.unload`. Clearing `clientdir` unloads nothing and the plugin does not load at the next start. A plugin you unload loads again at the next start while `clientdir` is set.
+
 ## Requests
 
 Each request is sent as `{"v":1,"type":"request","id":<id>,"name":<name>,"data":{...}}`. The answer is a `response` with the same `id` and `name`, and with `ok` true and `data`, or `ok` false and a `code` and `message`.

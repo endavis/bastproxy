@@ -10,7 +10,7 @@
 import asyncio
 import logging
 import ssl
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -200,6 +200,45 @@ class WebPlugin(BasePlugin):
     def _eventcb_replaylines_modified(self) -> None:
         """The replay size changed."""
         self._apply_replay_lines()
+
+    def _client_plugins_to_load(self, skip: Collection[str] = ()) -> list[str]:
+        """The bundled ``plugins.web`` plugins that are not loaded and not in ``skip``."""
+        ids: list[str] = []
+        for plugin_id in self.api("libs.plugins.loader:plugin.list")():
+            info = self.api("libs.plugins.loader:plugin.info.get")(plugin_id)
+            if info.package != "plugins.web" or info.is_dev:
+                continue
+            if plugin_id in skip or self.api("libs.plugins.loader:plugin.is.loaded")(plugin_id):
+                continue
+            ids.append(plugin_id)
+        return sorted(ids)
+
+    def _load_client_plugins(self, skip: Collection[str] = ()) -> None:
+        """Load the ``plugins.web`` plugins while a web client directory is set."""
+        if not str(self._setting("clientdir")):
+            return
+        ids = self._client_plugins_to_load(skip)
+        log_to([self.plugin_id], logging.INFO, "loading the web client plugins: %s", ids)
+        if ids:
+            self.api("libs.plugins.loader:plugin.load")(ids, exit_on_error=False)
+
+    @RegisterToEvent(event_name="ev_plugins.core.events_all_events_registered", priority=0)
+    def _eventcb_load_client_plugins_on_startup(self) -> None:
+        """Load the ``plugins.web`` plugins at startup, before the plugin manager's pass."""
+        to_load = self.api("plugins.core.settings:setting.get")(
+            "plugins.core.pluginm", "pluginstoload"
+        )
+        self._load_client_plugins(skip=to_load)
+
+    @RegisterToEvent(event_name="ev_{plugin_id}_var_clientdir_modified")
+    def _eventcb_clientdir_modified(self) -> None:
+        """Load the ``plugins.web`` plugins when a web client directory is first set."""
+        if self.api.startup:
+            return
+        record = self.api("plugins.core.events:event.current.record.get")()
+        if not record or record.get("oldvalue") != "" or not str(record.get("newvalue", "")):
+            return
+        self._load_client_plugins()
 
     @RegisterToEvent(event_name="ev_to_client_data_read")
     def _eventcb_buffer_output(self) -> None:
