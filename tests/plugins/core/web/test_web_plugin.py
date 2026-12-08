@@ -43,6 +43,8 @@ HELPERS = (
     "_remove_routes",
     "_sessions_file",
     "_apply_session_persistence",
+    "_client_plugins_to_load",
+    "_load_client_plugins",
 )
 
 
@@ -53,6 +55,7 @@ class _Api:
         self.BASEHOMEPATH = base
         self.BASEDATAPATH = base / "data"
         self._stub = stub
+        self.startup = False
 
     def __call__(self, name: str) -> Any:
         stub = self._stub
@@ -68,7 +71,19 @@ class _Api:
                 return to_html(args[0])
             if name == "plugins.core.colors:colorcode.escape":
                 return str(args[0]).replace("@", "@@")
+            if name == "libs.plugins.loader:plugin.list":
+                return list(stub.plugin_packages)
+            if name == "libs.plugins.loader:plugin.info.get":
+                pid = args[0]
+                return SimpleNamespace(
+                    package=stub.plugin_packages[pid],
+                    is_dev=pid.rsplit(".", 1)[1].startswith("_"),
+                )
+            if name == "libs.plugins.loader:plugin.is.loaded":
+                return args[0] in stub.loaded
             if name == "plugins.core.events:event.current.record.get":
+                if stub.record is not None:
+                    return stub.record
                 return {"plugin_id": stub.unloaded}
             if name == "plugins.core.events:event.current.name.get":
                 return stub.current_event
@@ -115,6 +130,9 @@ class _Stub:
         self.unloaded = ""
         self.current_event = ""
         self.added: dict[str, Any] = {}
+        self.plugin_packages: dict[str, str] = {}
+        self.loaded: set[str] = set()
+        self.record: dict[str, Any] | None = None
         self.calls: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
         self.pages = PageStore()
         self.routes = RouteTable()
@@ -152,6 +170,89 @@ async def stub(tmp_path: Path) -> Any:
     yield plugin
     plugin.server.close()
     await plugin.server.wait_closed()
+
+
+def _client_stub(stub: Any, clientdir: str = "web") -> None:
+    stub.settings["clientdir"] = clientdir
+    stub.plugin_packages = {
+        "plugins.web.plugins": "plugins.web",
+        "plugins.web.layouts": "plugins.web",
+        "plugins.web._example": "plugins.web",
+        "plugins.core.web": "plugins.core",
+        "plugins.core.pluginm": "plugins.core",
+    }
+    stub.loaded = {"plugins.core.web"}
+    stub.settings["pluginstoload"] = []
+
+
+def _loads(stub: Any) -> list[Any]:
+    return [c for c in stub.calls if c[0] == "libs.plugins.loader:plugin.load"]
+
+
+def _modified(stub: Any, old: str, new: str, startup: bool = False) -> None:
+    stub.api.startup = startup
+    stub.record = {"oldvalue": old, "newvalue": new}
+    WebPlugin._eventcb_clientdir_modified(stub)
+
+
+def test_client_plugins_load_at_startup(stub: Any) -> None:
+    _client_stub(stub)
+    stub.settings["pluginstoload"] = []
+    WebPlugin._eventcb_load_client_plugins_on_startup(stub)
+    loads = _loads(stub)
+    assert len(loads) == 1
+    assert loads[0][1] == (["plugins.web.layouts", "plugins.web.plugins"],)
+
+
+def test_client_plugins_not_loaded_without_clientdir(stub: Any) -> None:
+    _client_stub(stub, clientdir="")
+    WebPlugin._eventcb_load_client_plugins_on_startup(stub)
+    assert _loads(stub) == []
+
+
+def test_client_plugins_skip_those_in_pluginstoload(stub: Any) -> None:
+    _client_stub(stub)
+    stub.settings["pluginstoload"] = ["plugins.web.layouts"]
+    WebPlugin._eventcb_load_client_plugins_on_startup(stub)
+    assert _loads(stub)[0][1] == (["plugins.web.plugins"],)
+
+
+def test_client_plugins_all_skipped_makes_no_call(stub: Any) -> None:
+    _client_stub(stub)
+    stub.settings["pluginstoload"] = ["plugins.web.layouts", "plugins.web.plugins"]
+    WebPlugin._eventcb_load_client_plugins_on_startup(stub)
+    assert _loads(stub) == []
+
+
+def test_clientdir_set_at_runtime_loads(stub: Any) -> None:
+    _client_stub(stub)
+    _modified(stub, "", "web")
+    assert len(_loads(stub)) == 1
+
+
+@pytest.mark.parametrize(("old", "new"), [("__init__", "web"), ("a", "b"), ("a", "")])
+def test_clientdir_other_changes_load_nothing(stub: Any, old: str, new: str) -> None:
+    _client_stub(stub, clientdir=new)
+    _modified(stub, old, new)
+    assert _loads(stub) == []
+    assert not [c for c in stub.calls if c[0] == "libs.plugins.loader:plugin.unload"]
+
+
+def test_clientdir_modified_during_startup_loads_nothing(stub: Any) -> None:
+    _client_stub(stub)
+    _modified(stub, "", "web", startup=True)
+    assert _loads(stub) == []
+
+
+def test_startup_callback_runs_before_the_plugin_manager() -> None:
+    from bastproxy.plugins.core.pluginm.plugin._pluginm import PluginManager
+
+    event = "ev_plugins.core.events_all_events_registered"
+    web = WebPlugin._eventcb_load_client_plugins_on_startup.event_registration
+    pluginm = PluginManager._eventcb_all_events_registered.event_registration
+    web_priority = next(r["priority"] for r in web if r["event_name"] == event)
+    pluginm_priority = next(r["priority"] for r in pluginm if r["event_name"] == event)
+    assert web_priority < pluginm_priority
 
 
 def status_text(plugin: Any) -> str:

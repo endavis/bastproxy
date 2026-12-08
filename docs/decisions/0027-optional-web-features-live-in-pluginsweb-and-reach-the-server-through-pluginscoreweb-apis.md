@@ -31,11 +31,14 @@ Keeping the server where it is leaves every plugin ID, setting and saved session
 
 Rejected alternative: move the web plugin to `plugins.web`. It changes the plugin ID and needs a settings and sessions migration, and gains nothing the new package does not give.
 
+Consequence: `plugins.core.web` loads the bundled `plugins.web` plugins while `clientdir` is set (at startup and when it is first set), found by package through the loader APIs, so core never imports them. Clearing `clientdir` unloads nothing.
+
 ## Related Issues
 
 - Issue #916: add a plugins.web package for optional web features
 - Issue #918: store named web client layouts on the proxy, the first `plugins.web` plugin
 - Issue #919: serve plugin settings, commands and help as data for the web client
+- Issue #1016: load the `plugins.web` plugins automatically while `clientdir` is set
 
 ## Related Documentation
 
