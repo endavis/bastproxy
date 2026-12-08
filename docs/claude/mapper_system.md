@@ -147,7 +147,7 @@ All are `plugins.client.mapper:<name>`. Names follow [ADR-0004](../decisions/000
 | `room.flag.add(uid, flag)`, `room.flag.remove(uid, flag)` | bool (False for an unknown room, or a flag not set) |
 | `room.list(name=None, area=None, flag=None, limit=None)` | rooms; `name` is a case-insensitive substring |
 | `room.list.unexplored(area=None)` | rooms with an exit whose `touid` is `-1` |
-| `room.current.set(uid)`, `room.current.get()` | None, the uid or None |
+| `room.current.set(uid)`, `room.current.get()` | None, the uid or None. `set` also publishes the uid as the `libs.state` value `client.mapper.room.current` (removed on `ev_libs.net.mud_muddisconnect`) |
 | `room.note.set(uid, text)`, `room.note.get(uid)`, `room.note.remove(uid)` | bool, str or None, bool |
 | `map.batch.add(areas=None, rooms=None, exits=None, notes=None, overwrite=True)` | the counts dict, or None when over `BATCH_LIMIT` |
 | `exit.add(fromuid, dir, touid="-1", cost=1, requirement=None)`, `exit.remove(fromuid, dir)`, `exit.list(fromuid)` | bool, bool, list of dicts |

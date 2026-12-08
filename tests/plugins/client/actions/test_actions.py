@@ -459,7 +459,7 @@ def test_command_names_do_not_shadow_base_plugin_commands() -> None:
         base_names |= _command_names(dict(vars(klass)))
     own_names = _command_names(dict(vars(ActionsPlugin)))
     assert {"set", "reset", "save", "help"} <= base_names
-    assert own_names == {"add", "remove", "list", "enable", "disable", "show", "toggle"}
+    assert own_names == {"add", "remove", "list", "enable", "disable", "show", "toggle", "values"}
     assert not own_names & base_names
 
 

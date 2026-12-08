@@ -58,6 +58,20 @@ I want to complete a quest when I walk into the questmaster's room:
 
 `room.info.details` is a comma-separated string, such as `questor`, `safe,questor` or `bank,safe,trainer,questor`, so `~questor` holds in each of those rooms. The comparison is case-sensitive, like `=`. `comm.quest.action` stays `killed` from the kill until the next quest message, normally `comp` when the quest is turned in, so the action runs once when you enter the room after the kill and not again after you turn the quest in.
 
+I want to run a command when the mapper says I am in a room, whatever the MUD sends (#1010):
+
+```text
+#bp.client.actions.add mapperhome --when "state:client.mapper.room.current=32418" "say home again"
+```
+
+`state:client.mapper.room.current` is the uid the core mapper has for the room you are in. It replaces `mapper.room.current`, the name the issue used: a plugin's published names start with its plugin id without `plugins.`. See [Published values](#published-values).
+
+I want to act when a published list holds an item, such as a plugin's list of tags for the room:
+
+```text
+#bp.client.actions.add shop --when "state:client.mapper.room.tags~shop" "say a shop"
+```
+
 I want two conditions on one value, a range, or on different values:
 
 ```text
@@ -67,7 +81,7 @@ I want two conditions on one value, a range, or on different values:
 Syntax:
 
 - A condition is `<path><operator><operand>`, spaces around the operator are allowed. The operators are `=`, `!=`, `>`, `>=`, `<`, `<=`, `~` and `!~`. The ordering operators need a finite number. `=` and `!=` compare numbers when both sides are numbers, otherwise text, and a bool is `true` or `false`. `~` is "list contains": the value is a comma-separated string (each item is trimmed) or a list, and the condition holds when one item equals the operand, case-sensitive like `=`. `!~` holds when the value is such a list or string and does not contain the operand. A missing, numeric or bool value fails both, and neither works in the `% of` form.
-- The path is a dotted GMCP path such as `char.vitals.hp`. It is case-sensitive and must match the case the MUD sends for the package. `:` is not allowed in a path, it is reserved.
+- The path is a dotted GMCP path such as `char.vitals.hp`. It is case-sensitive and must match the case the MUD sends for the package. A path may start with `state:` to read a [published value](#published-values) instead. Any other `:` is not allowed in a path.
 - `<path><op><number>% of <other path>` is a percentage of another value, with the ordering operators only. The condition is false when the other value is missing, zero or not a number.
 - Give `--when` more than once for several conditions. All must hold. A missing or non-numeric value makes a condition false, never an error.
 - With `--when` there is no regex, so the first word after the name starts the command. `-c` can not be used with it. `-g`, `-d`, `-s` and `-o` work as usual.
@@ -82,6 +96,12 @@ When it runs:
 References: `%<path>` is the value a condition or a percentage base read when the action ran, such as `%<char.vitals.hp>`. A path that no condition reads is refused when the action is added, and so are `%1` to `%9`, `%*` and `%c`. A bool is `true` or `false`, a table or list is compact JSON and a missing value is empty. `%%<path>` is the literal. GMCP values come from the MUD, so they are escaped and refused exactly like matched text, as described below, and a warning names the action when nothing runs.
 
 `list` shows `[id] name : when <condition> and <condition> -> command`, and `show` has a `when` line per condition and the current `state`. A proxy older than this feature can not load an `actions.txt` that holds a condition action.
+
+## Published values
+
+A plugin can publish a named value, and a condition reads it as `state:<name>`, such as `state:client.mapper.room.current=32418` (ADR-0033, #1010). The condition works like a GMCP one: the action runs when its conditions go from false to true, after a published value they read changes, and `%<state:client.mapper.room.current>` in the command is the value. The percentage base can be a `state:` path too. A value that is not published, for example after the plugin unloads or the MUD disconnects from the mapper, makes the condition false.
+
+A name starts with the publishing plugin's id without `plugins.`, so the core mapper (`plugins.client.mapper`) publishes `client.mapper.room.current`, the uid of the current room as text, and withdraws it when the MUD connection closes. `#bp.client.actions.values [match]` lists what is published. A plugin author publishes values as described in the [plugin developer guide](../plugin-developer-guide.md#publishing-values-for-conditions), and the decision is in [ADR-0033](../decisions/0033-plugins-publish-named-values-that-action-conditions-read-with-a-state-prefix.md). Trigger `when=` does not read published values yet.
 
 ## Targets (#774)
 
@@ -151,6 +171,7 @@ A match that takes longer than the triggers time limit counts as no match and is
 | `#bp.client.actions.remove <name or id>` | Remove an action and its trigger. |
 | `#bp.client.actions.list [match]` | List actions as `[id] name : regex -> command`, with a `send <target>` tag when the target is not `execute`. |
 
+| `#bp.client.actions.values [match]` | List the [published values](#published-values) as `Published values: N`, then `name = value  (owner)` sorted by name, or `No published values`. A match keeps only names that contain it. |
 | `#bp.client.actions.enable [name or id] [-g GROUP]` | Enable an action, or a group. Give exactly one of the two. |
 | `#bp.client.actions.disable [name or id] [-g GROUP]` | Disable an action, or a group. Give exactly one of the two. |
 | `#bp.client.actions.toggle [name or id] [-g GROUP]` | Flip an action, or a group, between enabled and disabled. Give exactly one of the two. |

@@ -25,7 +25,14 @@ import regex
 # Project
 from bastproxy.libs.api import AddAPI
 from bastproxy.libs.commandprefix import starts_with_command_prefix
-from bastproxy.libs.conditions import Condition, evaluate, parse_condition_text, paths
+from bastproxy.libs.conditions import (
+    STATE_PREFIX,
+    Condition,
+    evaluate,
+    parse_condition_text,
+    paths,
+    source_lookup,
+)
 from bastproxy.libs.logger import get_logger, log_to
 from bastproxy.libs.persistentdict import PersistentDict
 from bastproxy.libs.records import NetworkData, SendDataDirectlyToClient, SendDataDirectlyToMud
@@ -33,7 +40,7 @@ from bastproxy.plugins._baseplugin import BasePlugin, RegisterPluginHook
 from bastproxy.plugins.core.commands import AddArgument, AddCommand, AddParser, CommandResult
 from bastproxy.plugins.core.events import RegisterToEvent
 
-from ._watch import ConditionWatch, event_for_path
+from ._watch import ConditionWatch, event_for_path, is_state_event
 
 NAME_RE = re.compile(r"[A-Za-z0-9_]+")
 GROUP_RE = re.compile(r"[A-Za-z0-9_]*")
@@ -395,15 +402,26 @@ class ActionsPlugin(BasePlugin):
             log_to([self.plugin_id], logging.ERROR, "action %s: %s", name, exc)
             return False
         self._unwatch(name)
-        holds, _ = evaluate(conditions, self.api("libs.net.protocols:gmcp.cache.get"))
+        holds, _ = evaluate(conditions, self._lookup())
         for event in self.watch.add(name, conditions, holds):
-            self.api("plugins.core.events:event.register")(event, self._eventcb_gmcp_changed)
+            self.api("plugins.core.events:event.register")(event, self._callback_for(event))
         return True
+
+    def _lookup(self) -> Callable[[str], Any]:
+        """The lookup for conditions: published values for ``state:`` keys, the GMCP cache else."""
+        return source_lookup(
+            self.api("libs.net.protocols:gmcp.cache.get"),
+            lambda name: self.api("libs.state:state.value.get")(name),
+        )
+
+    def _callback_for(self, event: str) -> Callable[[], None]:
+        """The callback an event runs: published value changes and GMCP messages differ."""
+        return self._eventcb_state_changed if is_state_event(event) else self._eventcb_gmcp_changed
 
     def _unwatch(self, name: str) -> None:
         """Stop watching a condition action and drop the events nothing else needs."""
         for event in self.watch.remove(name):
-            self.api("plugins.core.events:event.unregister")(event, self._eventcb_gmcp_changed)
+            self.api("plugins.core.events:event.unregister")(event, self._callback_for(event))
 
     def _sync_trigger(self, name: str) -> None:
         """Give the trigger the effective state of its action; a condition action has none."""
@@ -702,8 +720,19 @@ class ActionsPlugin(BasePlugin):
         if not record:
             return
         event_name = event_for_path(str(record["package"]))
-        cache_get = self.api("libs.net.protocols:gmcp.cache.get")
-        for name, values in self.watch.changed(event_name, cache_get):
+        self._run_fired(self.watch.changed(event_name, self._lookup()))
+
+    def _eventcb_state_changed(self) -> None:
+        """A published value changed: run the condition actions that just came true."""
+        record = self.api("plugins.core.events:event.current.record.get")()
+        if not record:
+            return
+        event_name = event_for_path(f"{STATE_PREFIX}{record['name']}")
+        self._run_fired(self.watch.changed(event_name, self._lookup()))
+
+    def _run_fired(self, fired: list[tuple[str, dict[str, Any]]]) -> None:
+        """Run each condition action that went false to true, with the values it read."""
+        for name, values in fired:
             item = self.actions.get(name)
             if item is None or not self._api_action_is_enabled(name):
                 continue
@@ -908,6 +937,29 @@ class ActionsPlugin(BasePlugin):
                 f"[{item['id']}] {escape(str(name))} : {trigger_text} -> "
                 f"{escape(item['command'])}{suffix}"
             )
+        return CommandResult(True, lines)
+
+    @AddCommand(literal_args=True)
+    @AddParser(description="list the values plugins publish for conditions (state:<name>)")
+    @AddArgument(
+        "match",
+        help="list only values that have this argument in their name",
+        default="",
+        nargs="?",
+    )
+    def _command_values(self) -> CommandResult:
+        """List the published values."""
+        args = self.api("plugins.core.commands:command.current.args.get")()
+        match = args["match"]
+        values = self.api("libs.state:state.value.list")()
+        names = sorted(name for name in values if not match or match in name)
+        if not names:
+            return CommandResult(True, ["No published values"])
+        escape = self.api("plugins.core.colors:colorcode.escape")
+        lines = [f"Published values: {len(names)}"]
+        for name in names:
+            value, owner = values[name]
+            lines.append(f"{escape(name)} = {escape(_render_value(value))}  ({escape(owner)})")
         return CommandResult(True, lines)
 
     def _set_enabled(self, enabled: bool) -> tuple[bool, list[str]]:

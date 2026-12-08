@@ -183,3 +183,4 @@ The Issue contains the full discussion; the ADR summarizes the outcome.
 | [0030](0030-output-links-travel-beside-the-text-never-in-it.md) | Output links travel beside the text, never in it | Accepted |
 | [0031](0031-plugin-packages-install-from-source-through-a-bastproxy-plugin-cli-command.md) | Plugin packages install from source through a bastproxy plugin CLI command | Accepted |
 | [0032](0032-user-actions-fire-on-edge-triggered-gmcp-conditions-through-per-package-events.md) | User actions fire on edge-triggered GMCP conditions through per-package events | Accepted |
+| [0033](0033-plugins-publish-named-values-that-action-conditions-read-with-a-state-prefix.md) | Plugins publish named values that action conditions read with a state: prefix | Accepted |

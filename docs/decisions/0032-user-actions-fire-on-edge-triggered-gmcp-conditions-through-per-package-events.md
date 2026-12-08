@@ -37,6 +37,10 @@ Watching the per-package events avoids polling and a new core mechanism, and the
 
 - Issue #1007: actions that fire on GMCP conditions
 
+## See also
+
+- [ADR-0033](0033-plugins-publish-named-values-that-action-conditions-read-with-a-state-prefix.md) decides how plugins publish values for the reserved `state:` prefix.
+
 ## Related Documentation
 
 - [Actions](../client/actions.md)

@@ -17,13 +17,25 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 # First Party
-from bastproxy.libs.conditions import Condition, evaluate, paths
+from bastproxy.libs.conditions import STATE_PREFIX, Condition, evaluate, paths
 from bastproxy.libs.net.protocols import gmcp_package_events
+from bastproxy.libs.state import STATE_EVENT_PREFIX, state_changed_event
 
 
 def event_for_path(path: str) -> str:
-    """The top-level per-package event raised for every GMCP message under ``path``."""
+    """The event raised when the value at ``path`` can change.
+
+    A ``state:`` path gives the top-level state event, any other path the top-level
+    per-package event raised for every GMCP message under it.
+    """
+    if path.startswith(STATE_PREFIX):
+        return state_changed_event(path[len(STATE_PREFIX) :])
     return gmcp_package_events(path)[-1]
+
+
+def is_state_event(event: str) -> bool:
+    """Whether ``event`` is a published-value change event."""
+    return event.startswith(STATE_EVENT_PREFIX)
 
 
 class ConditionWatch:
