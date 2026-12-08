@@ -621,8 +621,9 @@ class MapperPlugin(BasePlugin):
         contradicts them, and reported in room_mismatch until the change is accepted. A
         new direction is added and reported. Exits missing from the update are kept, and
         an unexplored touid never overwrites a known one. An exit that already exists
-        keeps its stored cost and requirement, only exit.add changes them. A room with
-        the ignoreexits flag is not compared on its exits, and keeps the flag when the
+        keeps its stored cost and requirement, only exit.add changes them. A room is not
+        compared on its exits when the stored room or the update has the ignoreexits flag,
+        so no exit is held or reported for it. A stored room keeps the flag when the
         update's flags leave it out. This function returns True when the room was stored.
         """
         uid = room.get("uid") if isinstance(room, dict) else None

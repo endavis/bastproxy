@@ -111,7 +111,7 @@ def room_differences(
       A stored exit that the update lacks is reported only when it is a plain direction,
       never a custom exit. An unexplored touid (``-1``) on either side is never a
       difference. Exits are only compared when the update has an ``exits`` key, and
-      not at all when the stored room has the ``ignoreexits`` flag.
+      not at all when the stored room or the update has the ``ignoreexits`` flag.
 
     A room that is not stored has no differences.
     """
@@ -136,7 +136,10 @@ def room_differences(
     new_area = update.get("area")
     if old_area and new_area and old_area != new_area:
         differences["area"] = (old_area, new_area)
-    if "exits" in update and IGNORE_EXITS_FLAG not in (stored_room.get("flags") or []):
+    ignore_exits = IGNORE_EXITS_FLAG in (stored_room.get("flags") or []) or IGNORE_EXITS_FLAG in (
+        update.get("flags") or []
+    )
+    if "exits" in update and not ignore_exits:
         stored = {exit_.dir: exit_.touid for exit_ in stored_exits}
         given = {str(d): str(t) for d, t in update["exits"].items()}
         exits: dict[str, tuple[str | None, str | None]] = {}
