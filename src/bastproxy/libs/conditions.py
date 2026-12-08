@@ -41,7 +41,11 @@ __all__ = [
 # Longest first, so ">=" is not read as ">" followed by "=50"
 _OPERATORS = (">=", "<=", "!=", ">", "<", "=")
 _ORDERING = frozenset({">", ">=", "<", "<="})
-_TEXT_RE = re.compile(r"^\s*([^\s=!<>]+)\s*(>=|<=|!=|>|<|=)\s*(.*?)\s*$", re.DOTALL)
+_OPERATOR_ALTERNATION = "|".join(map(re.escape, _OPERATORS))
+_OPERATOR_CHARS = re.escape("".join(sorted(set("".join(_OPERATORS)))))
+_TEXT_RE = re.compile(
+    rf"^\s*([^\s{_OPERATOR_CHARS}]+)\s*({_OPERATOR_ALTERNATION})\s*(.*?)\s*$", re.DOTALL
+)
 _PERCENT_RE = re.compile(r"^(\S+?)\s*%\s*of\s+(\S+)$", re.IGNORECASE)
 
 
