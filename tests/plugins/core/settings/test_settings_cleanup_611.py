@@ -45,7 +45,7 @@ def test_settings_list_shows_readonly_marked() -> None:
 def _format_stub(value: Any, **info: Any) -> MagicMock:
     stub = MagicMock()
     stub.plugin_id = "plugins.core.settings"
-    setting_info = SimpleNamespace(nocolor=True, stype="int", **info)
+    setting_info = SimpleNamespace(nocolor=True, stype="int", secret=False, **info)
 
     def api(name: str) -> Any:
         if name.endswith(":setting.get"):

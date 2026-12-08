@@ -31,6 +31,9 @@ class SettingInfo:
         self.nocolor = kwargs.get("nocolor", False)
         self.readonly = kwargs.get("readonly", False)
         self.hidden = kwargs.get("hidden", False)
+        # a secret setting's value is masked as ******** on the proxy and its value and
+        # default are never given to the web client (#919)
+        self.secret = kwargs.get("secret", False)
         self.aftersetmessage = kwargs.get("aftersetmessage", "")
         # optional callable taking the converted value; returns None or "" when
         # the value is valid, or an error message string when it is not

@@ -27,6 +27,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Using This Template](template/index.md) - Overview of using pyproject-template for your Python projects
 - [Variables](client/variables.md) - Store named values and use them in the lines you type with %{name} references
 - [Web layouts](web/layouts.md) - Save the window layout of the web client under a name on the proxy, switch between layouts and get the same layout in every browser
+- [Web plugins](web/plugins.md) - The plugin list, one plugin's help, settings and commands, and changing a setting, served to the web client over socket requests and a data topic
 - [Web Server](web-server.md) - The web plugin serves pages that plugins publish over a small HTTP server, with its settings, commands, security model, and two ways to reach it remotely over TLS
 <!-- END:audience=users -->
 
@@ -66,6 +67,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [ADR-0031: Plugin packages install from source through a bastproxy plugin CLI command](decisions/0031-plugin-packages-install-from-source-through-a-bastproxy-plugin-cli-command.md) - Plugin packages install from source through a bastproxy plugin command run from a shell, linked from a clone under plugins/.sources and recorded in installs.json.
 - [ADR-0032: User actions fire on edge-triggered GMCP conditions through per-package events](decisions/0032-user-actions-fire-on-edge-triggered-gmcp-conditions-through-per-package-events.md) - A condition action runs its command once each time its GMCP comparisons go from false to true, watched through the per-package GMCP events.
 - [ADR-0033: Plugins publish named values that action conditions read with a state: prefix](decisions/0033-plugins-publish-named-values-that-action-conditions-read-with-a-state-prefix.md) - A plugin publishes named values in its own namespace through libs.state, and an action condition reads one as state:<name>.
+- [ADR-0034: The plugins plugin serves plugin data to the web client and a secret setting flag keeps values out of it](decisions/0034-the-plugins-plugin-serves-plugin-data-to-the-web-client-and-a-secret-setting-flag-keeps-values-out-of-it.md) - plugins.web.plugins serves the plugin list, one plugin's help, settings and commands, and setting changes over socket requests and a data topic, and a secret flag on a setting keeps its value out of that data.
 - [ADR-9001: Use uv for package management](decisions/9001-use-uv-for-package-management.md) - Use uv for dependency management, virtual environments and package installation
 - [ADR-9002: Use doit for task automation](decisions/9002-use-doit-for-task-automation.md) - Use doit as the task runner for testing, linting, building and other routine operations
 - [ADR-9003: Use ruff for linting and formatting](decisions/9003-use-ruff-for-linting-and-formatting.md) - Use ruff as the one tool for linting and formatting, in place of flake8, black and isort
@@ -157,6 +159,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Utils Plugin](claude/utils_system.md) - The formatting, time and value-conversion APIs of plugins.core.utils
 - [Variables](client/variables.md) - Store named values and use them in the lines you type with %{name} references
 - [Web layouts](web/layouts.md) - Save the window layout of the web client under a name on the proxy, switch between layouts and get the same layout in every browser
+- [Web plugins](web/plugins.md) - The plugin list, one plugin's help, settings and commands, and changing a setting, served to the web client over socket requests and a data topic
 - [Web Server](web-server.md) - The web plugin serves pages that plugins publish over a small HTTP server, with its settings, commands, security model, and two ways to reach it remotely over TLS
 - [Web System](claude/web_system.md) - How a plugin publishes a page through the web plugin's web.page.add API
 <!-- END:audience=contributors -->
@@ -242,6 +245,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [ADR-0031: Plugin packages install from source through a bastproxy plugin CLI command](decisions/0031-plugin-packages-install-from-source-through-a-bastproxy-plugin-cli-command.md) - Plugin packages install from source through a bastproxy plugin command run from a shell, linked from a clone under plugins/.sources and recorded in installs.json.
 - [ADR-0032: User actions fire on edge-triggered GMCP conditions through per-package events](decisions/0032-user-actions-fire-on-edge-triggered-gmcp-conditions-through-per-package-events.md) - A condition action runs its command once each time its GMCP comparisons go from false to true, watched through the per-package GMCP events.
 - [ADR-0033: Plugins publish named values that action conditions read with a state: prefix](decisions/0033-plugins-publish-named-values-that-action-conditions-read-with-a-state-prefix.md) - A plugin publishes named values in its own namespace through libs.state, and an action condition reads one as state:<name>.
+- [ADR-0034: The plugins plugin serves plugin data to the web client and a secret setting flag keeps values out of it](decisions/0034-the-plugins-plugin-serves-plugin-data-to-the-web-client-and-a-secret-setting-flag-keeps-values-out-of-it.md) - plugins.web.plugins serves the plugin list, one plugin's help, settings and commands, and setting changes over socket requests and a data topic, and a secret flag on a setting keeps its value out of that data.
 - [ADR-9001: Use uv for package management](decisions/9001-use-uv-for-package-management.md) - Use uv for dependency management, virtual environments and package installation
 - [ADR-9002: Use doit for task automation](decisions/9002-use-doit-for-task-automation.md) - Use doit as the task runner for testing, linting, building and other routine operations
 - [ADR-9003: Use ruff for linting and formatting](decisions/9003-use-ruff-for-linting-and-formatting.md) - Use ruff as the one tool for linting and formatting, in place of flake8, black and isort
@@ -341,6 +345,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Utils Plugin](claude/utils_system.md) - The formatting, time and value-conversion APIs of plugins.core.utils
 - [Variables](client/variables.md) - Store named values and use them in the lines you type with %{name} references
 - [Web layouts](web/layouts.md) - Save the window layout of the web client under a name on the proxy, switch between layouts and get the same layout in every browser
+- [Web plugins](web/plugins.md) - The plugin list, one plugin's help, settings and commands, and changing a setting, served to the web client over socket requests and a data topic
 - [Web Server](web-server.md) - The web plugin serves pages that plugins publish over a small HTTP server, with its settings, commands, security model, and two ways to reach it remotely over TLS
 - [Web System](claude/web_system.md) - How a plugin publishes a page through the web plugin's web.page.add API
 <!-- END:all -->

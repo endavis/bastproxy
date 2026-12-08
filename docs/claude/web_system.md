@@ -296,7 +296,7 @@ add(self.plugin_id, "save", self._request_save, view_only=False)
 - **Refusals** are `error` messages with `for: "request"` and the request `id`: `bad_message` (bad `id`, `name` or `data`; without an `id` when the id itself is bad), `unknown_request` and `view_only` (the request was added without `view_only=True` and the session is view-only). A handler that raises, returns anything else or times out becomes a `response` with `ok` false and the core code `error` or `timeout`; the exception is logged and its text is not sent.
 - **Not raw hub registration.** `SocketHub.register` stays core's: it hands a handler the `SocketConnection` and would add message types outside the closed schema. A request is one schema message whose payload stays opaque.
 
-The first feature plugin that uses it is [`plugins.web.layouts`](../web/layouts.md). [ADR-0029](../decisions/0029-plugins-add-named-socket-requests-through-webrequestadd.md) records the decision.
+The first feature plugin that uses it is [`plugins.web.layouts`](../web/layouts.md); [`plugins.web.plugins`](../web/plugins.md) adds `list`, `get` and `set` for plugin data and one `json` provider, `web.plugins.state`, pushed with `web.provider.changed.raise` ([ADR-0034](../decisions/0034-the-plugins-plugin-serves-plugin-data-to-the-web-client-and-a-secret-setting-flag-keeps-values-out-of-it.md)). [ADR-0029](../decisions/0029-plugins-add-named-socket-requests-through-webrequestadd.md) records the decision.
 
 ## Where a new web feature goes
 
@@ -305,7 +305,7 @@ The first feature plugin that uses it is [`plugins.web.layouts`](../web/layouts.
 - **`plugins.core.web`** keeps the server, authentication, sessions, routes, data providers and the client socket. Change it only for something the server itself does. Its plugin ID and settings stay as they are.
 - **`plugins.web`** (`src/bastproxy/plugins/web/`) is a bundled package for optional web features such as saved layouts, plugin information for the web client, or editors. Each feature is its own plugin, `plugins.web.<feature>`, with the usual plugin layout, so it can be loaded and unloaded alone. Tests go in `tests/plugins/web/`.
 
-A feature plugin reaches the server only through the `plugins.core.web` APIs (`web.page.add`, `web.route.add`, `web.provider.add`, `web.request.add`), declared as a dependency like any plugin API. It never imports `plugins.core.web`. The package is found by the directory scan of `bastproxy/plugins`; it needs no `bastproxy.plugins` entry point (that group is for installed third-party packages). A server feature that several features need is added to `plugins.core.web` as an API first. The first feature plugin is [`plugins.web.layouts`](../web/layouts.md). The loader reserves a user plugin package named `web` from the first bundled `plugins.web` plugin on.
+A feature plugin reaches the server only through the `plugins.core.web` APIs (`web.page.add`, `web.route.add`, `web.provider.add`, `web.request.add`), declared as a dependency like any plugin API. It never imports `plugins.core.web`. The package is found by the directory scan of `bastproxy/plugins`; it needs no `bastproxy.plugins` entry point (that group is for installed third-party packages). A server feature that several features need is added to `plugins.core.web` as an API first. The first feature plugin is [`plugins.web.layouts`](../web/layouts.md), followed by [`plugins.web.plugins`](../web/plugins.md). The loader reserves a user plugin package named `web` from the first bundled `plugins.web` plugin on.
 
 ## Lifecycle
 

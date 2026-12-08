@@ -58,6 +58,7 @@ class SettingInfo:
         self.nocolor = False      # Don't parse color codes when displaying
         self.readonly = False     # Can't be changed by user
         self.hidden = False       # Don't show in settings list
+        self.secret = False       # Value masked as ******** on the proxy; never sent to the web client (#919)
         self.aftersetmessage = "" # Message to show after setting changed
         self.validator = None     # Optional callable(value) -> error message, or "" / None if valid
 ```
@@ -127,7 +128,8 @@ class MyPlugin(BasePlugin):
             "str",                    # Type
             "Help text for setting",  # Help text
             readonly=False,           # Optional: make readonly
-            hidden=False             # Optional: hide from users
+            hidden=False,            # Optional: hide from users
+            secret=False             # Optional: mask the value, never give it to the web client
         )
 ```
 
