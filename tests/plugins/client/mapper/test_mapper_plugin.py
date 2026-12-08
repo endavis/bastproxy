@@ -798,6 +798,31 @@ def test_ignoreexits_room(test_map: Harness) -> None:
     assert room["area"] == "test"
 
 
+def test_room_add_update_with_ignoreexits_is_not_compared(test_map: Harness) -> None:
+    """An update that carries ignoreexits raises no exit mismatch and holds nothing (#1008)."""
+    p = test_map.plugin
+    p._api_exit_add("A", "n", "B", 3, {"level": 100})
+    test_map.events.clear()
+    p._api_room_add({"uid": "A", "area": "test", "exits": {"n": "C"}, "flags": ["ignoreexits"]})
+    assert "room_mismatch" not in test_map.names()
+    assert "A" not in p.mismatches
+    exit_n = p.store.get_exit("A", "n")
+    assert exit_n is not None
+    assert exit_n.touid == "C"
+    room = p.store.get_room("A")
+    assert room is not None
+    assert "ignoreexits" in room["flags"]
+    # a later plain update to the now flagged room stays quiet too
+    test_map.events.clear()
+    p._api_room_add({"uid": "A", "area": "test", "exits": {"n": "D"}})
+    assert "room_mismatch" not in test_map.names()
+    # without the flag on either side the mismatch is still raised
+    p._api_exit_add("B", "n", "A", 1, None)
+    test_map.events.clear()
+    p._api_room_add({"uid": "B", "area": "test", "exits": {"n": "C"}})
+    assert test_map.event("room_mismatch")["differences"]["exits"] == {"n": ("A", "C")}
+
+
 def test_room_add_keeps_ignoreexits_flag(test_map: Harness) -> None:
     """An update whose flags leave ignoreexits out keeps it; no flags key keeps all."""
     p = test_map.plugin

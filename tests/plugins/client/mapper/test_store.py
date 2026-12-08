@@ -258,6 +258,19 @@ def test_room_differences_ignoreexits_flag() -> None:
     assert room_differences(stored, [Exit("1", "n", "2")], update) == {"area": ("a", "b")}
 
 
+def test_room_differences_ignoreexits_on_update_only() -> None:
+    """An update that carries ignoreexits is not compared on its exits (#1008)."""
+    exits = [Exit("1", "n", "2")]
+    stored = {"uid": "1", "area": "a", "flags": []}
+    flagged = {"uid": "1", "area": "b", "exits": {"n": "9"}, "flags": ["ignoreexits"]}
+    assert room_differences(stored, exits, flagged) == {"area": ("a", "b")}
+    plain = {"uid": "1", "exits": {"n": "9"}, "flags": ["shop"]}
+    assert room_differences(stored, exits, plain) == {"exits": {"n": ("2", "9")}}
+    assert room_differences({"uid": "1"}, exits, {"uid": "1", "exits": {"n": "9"}}) == {
+        "exits": {"n": ("2", "9")}
+    }
+
+
 def test_set_room_flags(store: MapStore) -> None:
     """set_room_flags writes only the flags, and load_graph sees them."""
     store.upsert_room({"uid": "1", "name": "Hall", "area": "a", "x": 4, "flags": ["shop"]})
