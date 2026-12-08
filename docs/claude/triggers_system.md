@@ -129,7 +129,7 @@ self.api("plugins.core.triggers:trigger.add")(
 )
 ```
 
-`when` maps dotted GMCP paths to a comparison string: an operator (`=`, `!=`, `>`, `>=`, `<`, `<=`) and an operand. The trigger raises its event only when its regex matches and every condition holds (see [Trigger Matching](#3-trigger-matching) and [GMCP Conditions](#gmcp-conditions)).
+`when` maps dotted GMCP paths to a comparison string: an operator (`=`, `!=`, `>`, `>=`, `<`, `<=`, `~`, `!~`) and an operand. `~` and `!~` ("list contains" and "a list without") come through the shared `src/bastproxy/libs/conditions.py`; `{"room.info.details": "~questor"}` matches a comma-separated string or a list that holds `questor`. Existing operators behave as before. The trigger raises its event only when its regex matches and every condition holds (see [Trigger Matching](#3-trigger-matching) and [GMCP Conditions](#gmcp-conditions)).
 
 `trigger.add` returns a `TriggerAddResult(success, trigger)`: `success=True` with `trigger` set to the new item, or `success=False` with `trigger=None` on every failure (a name the owner already uses, a regex that does not compile, no owner found, an unknown keyword), logging an error with the reason. Check `result.success` before using `result.trigger`; the result is always truthy, so test `result.success`, not the result (TR-9, #354). Before #426 it returned a `(success, trigger)` tuple; unpacking the result now raises `TypeError`. The regex is matched with `match`, so it must match from the first character of the line: `You hit .* for (?P<damage>\d+) damage` above does not match `[combat] You hit orc for 5 damage`. Start a pattern with `.*` to match anywhere in the line.
 

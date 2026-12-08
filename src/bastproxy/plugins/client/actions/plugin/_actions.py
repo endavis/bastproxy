@@ -791,7 +791,7 @@ class ActionsPlugin(BasePlugin):
     @AddArgument(
         "--when",
         help=(
-            "a GMCP condition such as 'hp<25% of maxhp', give it more than once for several; "
+            "a GMCP condition such as 'hp<25%% of maxhp', give it more than once for several; "
             "the action then has no regex and the first word after the name starts the command"
         ),
         action="append",

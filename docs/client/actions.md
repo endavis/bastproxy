@@ -50,6 +50,14 @@ I want to use a value in the command:
 #bp.client.actions.add showhp --when "char.vitals.hp<50" "say HP %<char.vitals.hp>"
 ```
 
+I want to complete a quest when I walk into the questmaster's room:
+
+```text
+#bp.client.actions.add questdone --when "room.info.details~questor" --when "comm.quest.action=killed" -s mud "quest complete"
+```
+
+`room.info.details` is a comma-separated string, such as `questor`, `safe,questor` or `bank,safe,trainer,questor`, so `~questor` holds in each of those rooms. The comparison is case-sensitive, like `=`. `comm.quest.action` stays `killed` from the kill until the next quest message, normally `comp` when the quest is turned in, so the action runs once when you enter the room after the kill and not again after you turn the quest in.
+
 I want two conditions on one value, a range, or on different values:
 
 ```text
@@ -58,7 +66,7 @@ I want two conditions on one value, a range, or on different values:
 
 Syntax:
 
-- A condition is `<path><operator><operand>`, spaces around the operator are allowed. The operators are `=`, `!=`, `>`, `>=`, `<` and `<=`. The ordering operators need a finite number. `=` and `!=` compare numbers when both sides are numbers, otherwise text, and a bool is `true` or `false`.
+- A condition is `<path><operator><operand>`, spaces around the operator are allowed. The operators are `=`, `!=`, `>`, `>=`, `<`, `<=`, `~` and `!~`. The ordering operators need a finite number. `=` and `!=` compare numbers when both sides are numbers, otherwise text, and a bool is `true` or `false`. `~` is "list contains": the value is a comma-separated string (each item is trimmed) or a list, and the condition holds when one item equals the operand, case-sensitive like `=`. `!~` holds when the value is such a list or string and does not contain the operand. A missing, numeric or bool value fails both, and neither works in the `% of` form.
 - The path is a dotted GMCP path such as `char.vitals.hp`. It is case-sensitive and must match the case the MUD sends for the package. `:` is not allowed in a path, it is reserved.
 - `<path><op><number>% of <other path>` is a percentage of another value, with the ordering operators only. The condition is false when the other value is missing, zero or not a number.
 - Give `--when` more than once for several conditions. All must hold. A missing or non-numeric value makes a condition false, never an error.

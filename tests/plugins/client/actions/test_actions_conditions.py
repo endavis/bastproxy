@@ -468,3 +468,39 @@ def test_persistence_and_after_load(tmp_path: Path) -> None:
     _gmcp(q, "room.info", {"num": 4})
     _gmcp(q, "room.info", {"num": 5})
     assert _ran(q) == ["go"]
+
+
+def test_questdone_fires_once_on_the_edge(tmp_path: Path) -> None:
+    """Entering the questor room after a kill fires once, and quest completion re-arms nothing."""
+    p = _plugin(tmp_path)
+    p._api_action_add(
+        "questdone",
+        "",
+        "quest complete",
+        when=["room.info.details~questor", "comm.quest.action=killed"],
+        send="mud",
+    )
+    with patch.object(actions_module, "SendDataDirectlyToMud") as to_mud:
+        _gmcp(p, "comm.quest", {"action": "killed"})
+        _gmcp(p, "room.info", {"details": "safe"})
+        assert to_mud.call_count == 0
+        _gmcp(p, "room.info", {"details": "bank,safe,trainer,questor"})
+        assert to_mud.call_count == 1
+        assert [str(line.line) for line in to_mud.call_args.args[0]] == ["quest complete"]
+        _gmcp(p, "room.info", {"details": "safe, questor"})
+        assert to_mud.call_count == 1
+        _gmcp(p, "comm.quest", {"action": "comp"})
+        _gmcp(p, "room.info", {"details": "safe"})
+        _gmcp(p, "room.info", {"details": "questor"})
+        assert to_mud.call_count == 1
+
+
+def test_add_command_help_formats() -> None:
+    """The help of ``add`` formats: a bare ``%`` in a help string crashes argparse."""
+    import argparse
+
+    data = ActionsPlugin._command_add.command_data
+    parser = argparse.ArgumentParser(**data.argparse["kwargs"])
+    for arg in data.arguments:
+        parser.add_argument(*arg["args"], **arg["kwargs"])
+    assert "25% of maxhp" in parser.format_help()

@@ -175,3 +175,103 @@ def test_trigger_when_is_unchanged() -> None:
     assert shim.check is check
     assert shim.parse_conditions is parse_conditions
     assert Condition("a.b", ">=", "1.5", 1.5).base is None
+
+
+LISTS = {
+    "r": {
+        "details": "safe, questor ,bank",
+        "one": "questor",
+        "none": "safe,bank",
+        "empty": "",
+        "lst": ["safe", 5, True],
+        "tup": ("a", "b"),
+        "num": 5,
+        "flag": True,
+        "dct": {"questor": 1},
+        "nul": None,
+    }
+}
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("r.details~questor", True),
+        ("r.details~safe", True),
+        ("r.details~bank", True),
+        ("r.details~Questor", False),
+        ("r.details~quest", False),
+        ("r.one~questor", True),
+        ("r.none~questor", False),
+        ("r.empty~questor", False),
+        ("r.lst~safe", True),
+        ("r.lst~5", True),
+        ("r.lst~true", True),
+        ("r.lst~x", False),
+        ("r.tup~b", True),
+        ("r.tup~c", False),
+        ("r.num~5", False),
+        ("r.flag~true", False),
+        ("r.dct~questor", False),
+        ("r.nul~questor", False),
+        ("r.missing~questor", False),
+        ("r.details!~questor", False),
+        ("r.details!~trainer", True),
+        ("r.one!~questor", False),
+        ("r.none!~questor", True),
+        ("r.empty!~questor", True),
+        ("r.lst!~x", True),
+        ("r.lst!~safe", False),
+        ("r.tup!~c", True),
+        ("r.num!~5", False),
+        ("r.flag!~true", False),
+        ("r.dct!~questor", False),
+        ("r.nul!~questor", False),
+        ("r.missing!~questor", False),
+    ],
+)
+def test_list_operators(text: str, expected: bool) -> None:
+    """``~`` and ``!~`` test list membership; non-list values fail both."""
+    assert _holds(text, LISTS) is expected
+
+
+@pytest.mark.parametrize("text", ["a.b~5% of c", "a.b!~5% of c", "a.b~5%"])
+def test_list_operators_refuse_percentage(text: str) -> None:
+    """A percentage needs an ordering operator."""
+    with pytest.raises(ValueError, match="percentage"):
+        parse_condition_text(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "operator", "operand"),
+    [("a!~b", "!~", "b"), ("a~b", "~", "b"), ("a!=b", "!=", "b"), ("a ~ b c", "~", "b c")],
+)
+def test_list_operator_parse_order(text: str, operator: str, operand: str) -> None:
+    """The longest operator is read first and the path stops at an operator character."""
+    condition = parse_condition_text(text)
+    assert (condition.path, condition.operator, condition.operand) == ("a", operator, operand)
+
+
+@pytest.mark.parametrize("text", ["a~b~c", "a.b~c.d~e"])
+def test_tilde_is_not_a_path_character(text: str) -> None:
+    """A second ``~`` ends up in the operand, never in the path."""
+    assert "~" not in parse_condition_text(text).path
+
+
+def test_path_with_tilde_is_refused() -> None:
+    """A path that holds ``~`` is refused by the trigger form and the text form."""
+    with pytest.raises(ValueError, match="when"):
+        parse_conditions({"a~b": "=1"})
+    with pytest.raises(ValueError, match="when"):
+        parse_condition_text("~b=1")
+
+
+def test_list_operator_needs_operand_in_when() -> None:
+    """A trigger ``when`` with ``~`` needs a plain-text operand and works."""
+    with pytest.raises(ValueError, match="no operand"):
+        parse_conditions({"a.b": "~"})
+    conditions = parse_conditions({"a.b": "~x", "a.c": "!~y"})
+    shapes = [(c.operator, c.operand, c.base) for c in conditions]
+    assert shapes == [("~", "x", None), ("!~", "y", None)]
+    assert check(conditions, {"a": {"b": "w, x", "c": "z"}}.get) is True
+    assert check(conditions, {"a": {"b": "w", "c": "z"}}.get) is False

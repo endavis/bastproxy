@@ -39,7 +39,8 @@ __all__ = [
 ]
 
 # Longest first, so ">=" is not read as ">" followed by "=50"
-_OPERATORS = (">=", "<=", "!=", ">", "<", "=")
+_OPERATORS = (">=", "<=", "!=", "!~", ">", "<", "=", "~")
+_LIST_OPERATORS = frozenset({"~", "!~"})
 _ORDERING = frozenset({">", ">=", "<", "<="})
 _OPERATOR_ALTERNATION = "|".join(map(re.escape, _OPERATORS))
 _OPERATOR_CHARS = re.escape("".join(sorted(set("".join(_OPERATORS)))))
@@ -92,6 +93,8 @@ def _check_path(path: Any) -> None:
         raise ValueError(f"when: invalid GMCP path {path!r}")
     if ":" in path:
         raise ValueError(f"when: invalid GMCP path {path!r}: ':' is reserved")
+    if "~" in path:
+        raise ValueError(f"when: invalid GMCP path {path!r}: '~' is an operator")
 
 
 def _parse_one(path: Any, spec: Any) -> Condition:
@@ -100,6 +103,8 @@ def _parse_one(path: Any, spec: Any) -> Condition:
         raise ValueError(f"when: path and condition must be strings, got {path!r}: {spec!r}")
     if not path or any(not segment for segment in path.split(".")):
         raise ValueError(f"when: invalid GMCP path {path!r}")
+    if "~" in path:
+        raise ValueError(f"when: invalid GMCP path {path!r}: '~' is an operator")
     text = spec.strip()
     operator = next((op for op in _OPERATORS if text.startswith(op)), None)
     if operator is None:
@@ -168,11 +173,30 @@ def _holds(condition: Condition, value: Any, base_value: Any = _MISSING) -> bool
         if number is None or condition.number is None:
             return False
         return _compare(operator, number, condition.number)
+    if operator in _LIST_OPERATORS:
+        return _list_holds(operator, value, condition.operand)
     if number is not None and condition.number is not None:
         equal = number == condition.number
     else:
         equal = _as_text(value) == condition.operand
     return equal if operator == "=" else not equal
+
+
+def _list_items(value: Any) -> list[str] | None:
+    """The items of a comma-separated string, list or tuple; None for any other value."""
+    if isinstance(value, str):
+        return [item.strip() for item in value.split(",")]
+    if isinstance(value, list | tuple):
+        return [_as_text(item) for item in value]
+    return None
+
+
+def _list_holds(operator: str, value: Any, operand: str) -> bool:
+    """Apply ``~`` (list contains) or ``!~`` (a list that does not contain)."""
+    items = _list_items(value)
+    if items is None:
+        return False
+    return (operand in items) == (operator == "~")
 
 
 def _compare(operator: str, left: float, right: float) -> bool:
