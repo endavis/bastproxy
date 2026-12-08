@@ -26,6 +26,7 @@ from bastproxy.plugins.core.events import RegisterToEvent
 from bastproxy.plugins.core.settings.libs._settinginfo import (
     SettingInfo,
     SettingValidationError,
+    choices_error,
     stype_name,
 )
 
@@ -110,6 +111,8 @@ class SettingsPlugin(BasePlugin):
         """
         if self.api("libs.api:api.exists")("plugins.core.utils:value.verify"):
             value = self.api("plugins.core.utils:value.verify")(value, setting_info.stype)
+        if error := choices_error(setting_info, value):
+            raise SettingValidationError(error)
         validator = getattr(setting_info, "validator", None)
         if validator and (error := validator(value)):
             raise SettingValidationError(error)
@@ -135,6 +138,8 @@ class SettingsPlugin(BasePlugin):
           @Yaftersetmessage@w = message to send to client after setting is changed.
           @Yvalidator@w  = optional callable taking the converted value; returns
                            None or "" if valid, else an error message string
+          @Ychoices@w    = optional list of the only values the setting accepts (exact
+                           match after conversion); the web client is sent the list
         """
         get_logger(self.plugin_id).debug(
             "setting %s.%s %s %s %s %s", plugin_id, setting_name, default, stype, help, kwargs
@@ -312,10 +317,13 @@ class SettingsPlugin(BasePlugin):
         setting_info = self.settings_info[plugin_id][setting]
         if self.api("libs.plugins.loader:plugin.is.loaded")("plugins.core.utils"):
             value = self._convert_and_validate(plugin_id, setting_info, value)
-        elif (validator := getattr(setting_info, "validator", None)) and (
-            error := validator(value)
-        ):
-            raise SettingValidationError(error)
+        else:
+            if error := choices_error(setting_info, value):
+                raise SettingValidationError(error)
+            if (validator := getattr(setting_info, "validator", None)) and (
+                error := validator(value)
+            ):
+                raise SettingValidationError(error)
 
         return _store_and_notify(self, plugin_id, setting, value)
 

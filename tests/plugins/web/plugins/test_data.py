@@ -2,6 +2,7 @@
 
 import json
 
+from bastproxy.plugins.core.settings.libs._settinginfo import SettingInfo
 from bastproxy.plugins.web.plugins.libs._data import (
     command_entries,
     plugin_detail,
@@ -42,6 +43,7 @@ def test_the_detail_has_help_settings_and_commands() -> None:
         "help": "a count",
         "readonly": False,
         "secret": False,
+        "choices": None,
         "value": 5,
         "default": 5,
     }
@@ -94,6 +96,7 @@ def test_hidden_settings_are_absent_and_secret_ones_have_no_value() -> None:
         "help": "a token",
         "readonly": False,
         "secret": True,
+        "choices": None,
     }
     text = json.dumps(detail) + json.dumps(snapshot(world.api))
     assert "sekrit" not in text
@@ -103,3 +106,17 @@ def test_the_snapshot_has_plugins_and_visible_non_secret_values() -> None:
     data = snapshot(World().api)
     assert [p["id"] for p in data["plugins"]] == [ALPHA, BETA, CORE]
     assert data["settings"] == {ALPHA: {"count": 5, "fixed": "f", "label": "x"}}
+
+
+def test_a_setting_with_choices_sends_them_and_others_send_none() -> None:
+    world = World()
+    world.settings[ALPHA]["mode"] = SettingInfo(
+        "mode", "fast", "the mode", str, choices=["fast", "slow"]
+    )
+    world.values[ALPHA]["mode"] = "fast"
+    detail = plugin_detail(world.api, ALPHA)
+    by_name = {s["name"]: s for s in detail["settings"]}
+    assert by_name["mode"]["choices"] == ["fast", "slow"]
+    assert by_name["count"]["choices"] is None
+    assert by_name["token"]["choices"] is None
+    json.dumps(detail)

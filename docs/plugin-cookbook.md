@@ -206,14 +206,20 @@ from bastproxy.plugins.core.commands import AddArgument, AddParser, CommandResul
     def _command_greet(self) -> CommandResult:
         """Greet somebody."""
         args = self.api("plugins.core.commands:command.current.args.get")()
-        return CommandResult(True, [f"Hello, {args['name']}!"])
+        text = f"Hello, {args['name']}!"
+        style = self.api("plugins.core.settings:setting.get")(self.plugin_id, "style")
+        if style == "fancy":
+            text = f"*** {text} ***"
+        elif style == "loud":
+            text = text.upper()
+        return CommandResult(True, [text])
 ```
 
 Details: [Commands](plugin-developer-guide.md#commands) and the [command system](claude/command_system.md#command-decorators).
 
 ## I want to add a setting and react when it changes
 
-Add the setting in `after_load`. When it changes, the settings plugin raises `ev_<plugin_id>_var_<name>_modified` with `newvalue` and `oldvalue` in the record.
+Add the setting in `after_load`. Pass `choices=` to accept only some values: the `style` setting below takes `plain`, `fancy` or `loud`, and the greet command shows its greeting in that style. When it changes, the settings plugin raises `ev_<plugin_id>_var_<name>_modified` with `newvalue` and `oldvalue` in the record.
 
 ```python
 from bastproxy.plugins._baseplugin import RegisterPluginHook
@@ -224,6 +230,18 @@ from bastproxy.plugins.core.events import RegisterToEvent
         """Add the greeting setting."""
         self.api("plugins.core.settings:setting.add")(
             self.plugin_id, "greeting", "Hello", str, "the word that starts a greeting"
+        )
+
+    @RegisterPluginHook("after_load")
+    def _phook_cookbook_add_style_setting(self) -> None:
+        """Add the style setting, which accepts only the values in choices."""
+        self.api("plugins.core.settings:setting.add")(
+            self.plugin_id,
+            "style",
+            "plain",
+            str,
+            "how the greet command shows its greeting",
+            choices=["plain", "fancy", "loud"],
         )
 
     @RegisterToEvent(event_name="ev_{plugin_id}_var_greeting_modified")

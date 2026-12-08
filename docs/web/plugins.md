@@ -28,7 +28,7 @@ Each request is sent as `{"v":1,"type":"request","id":<id>,"name":<name>,"data":
 
 ### Get a plugin
 
-`settings` holds the settings that are not hidden, each `{name, type, value, default, help, readonly, secret}`. A setting flagged `secret` has `secret: true` and no `value` or `default`. `commands` holds each command except the plugin's `default` one, as `{name, command, group, short_help, description, arguments}`, where `command` is the full command to type and each argument is `{name, flags, help, required, default, nargs, choices}`. The help of an argument has `%(default)s` and the like filled in; `-h` and arguments with suppressed help are left out. `help` is the text of the plugin package, as the plugin's `help` command shows it.
+`settings` holds the settings that are not hidden, each `{name, type, value, default, help, readonly, secret, choices}`. `choices` is the list of the only values the setting accepts, or `null` when any value is allowed (a secret setting has it too). A setting flagged `secret` has `secret: true` and no `value` or `default`. `commands` holds each command except the plugin's `default` one, as `{name, command, group, short_help, description, arguments}`, where `command` is the full command to type and each argument is `{name, flags, help, required, default, nargs, choices}`. The help of an argument has `%(default)s` and the like filled in; `-h` and arguments with suppressed help are left out. `help` is the text of the plugin package, as the plugin's `help` command shows it.
 
 ```json
 {"v":1,"type":"request","id":"1","name":"web.plugins.get","data":{"plugin":"plugins.web.layouts"}}
@@ -38,7 +38,7 @@ The codes are `bad_request` (no plugin given) and `unknown_plugin` (not loaded).
 
 ### Change a setting
 
-`value` is always a string and is checked as the `set` command checks it, so a refused value gives the same message, as `{"ok":false,"code":"invalid","message":"..."}`. A readonly, hidden or unknown setting is refused the same way. `default: true` resets the setting; give it or `value`, not both. A malformed request is `bad_request`.
+`value` is always a string and is checked as the `set` command checks it, so a refused value gives the same message, as `{"ok":false,"code":"invalid","message":"..."}`. A value outside the setting's `choices` is refused with `the value must be one of: a, b, c`, the same message the `set` command shows. A readonly, hidden or unknown setting is refused the same way. `default: true` resets the setting; give it or `value`, not both. A malformed request is `bad_request`.
 
 ```json
 {"v":1,"type":"request","id":"2","name":"web.plugins.set",
@@ -55,6 +55,6 @@ A view-only session is refused with the `view_only` error before the handler run
 
 ## Secret settings
 
-`setting.add` takes `secret=True`. The web data then tells the client the setting exists and never gives its value or default. The flag also masks the value as `********` everywhere on the proxy: the `settings` command, the reply of `set` and the changed-by-user broadcast show `********` for it, so a change by a client never reaches the others as a value. No setting uses it yet: the proxy and MUD passwords are not settings.
+`setting.add` takes `choices=[...]` (#1017) for a setting with a fixed set of values; see the [settings system](../claude/settings_system.md). `setting.add` takes `secret=True`. The web data then tells the client the setting exists and never gives its value or default. The flag also masks the value as `********` everywhere on the proxy: the `settings` command, the reply of `set` and the changed-by-user broadcast show `********` for it, so a change by a client never reaches the others as a value. No setting uses it yet: the proxy and MUD passwords are not settings.
 
 [ADR-0034](../decisions/0034-the-plugins-plugin-serves-plugin-data-to-the-web-client-and-a-secret-setting-flag-keeps-values-out-of-it.md) records the decision.

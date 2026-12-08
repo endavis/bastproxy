@@ -61,7 +61,15 @@ class SettingInfo:
         self.secret = False       # Value masked as ******** on the proxy; never sent to the web client (#919)
         self.aftersetmessage = "" # Message to show after setting changed
         self.validator = None     # Optional callable(value) -> error message, or "" / None if valid
+        self.choices = None       # Optional list of the only values the setting accepts (#1017)
 ```
+
+When `choices` is given to `setting.add`, a value must equal one of them after it is converted to the setting's
+type (an exact match: `"FAST"` is not `"fast"`). The check runs before the validator, in `setting.add` (for the
+default and a stored value, with the usual fallback to the default) and in `setting.set`, with or without the
+utils plugin loaded. A miss raises `SettingValidationError` with `the value must be one of: a, b, c`, which
+does not repeat the value, so `#bp.<plugin>.set` and `web.plugins.set` show the same message. The web client is
+sent the list as `choices` (`null` when there is none). No existing setting declares `choices`.
 
 When `validator` is given to `setting.add`, `setting.set` calls it with the converted value before storing it. A
 non-empty return value is raised as a `ValueError` carrying that message, the old value is kept, and
@@ -129,9 +137,25 @@ class MyPlugin(BasePlugin):
             "Help text for setting",  # Help text
             readonly=False,           # Optional: make readonly
             hidden=False,            # Optional: hide from users
-            secret=False             # Optional: mask the value, never give it to the web client
+            secret=False,            # Optional: mask the value, never give it to the web client
+        choices=None             # Optional: list of the only values the setting accepts
         )
 ```
+
+Example with `choices`, from the cookbook plugin's `style` setting:
+
+```python
+self.api("plugins.core.settings:setting.add")(
+    self.plugin_id,
+    "style",
+    "plain",
+    str,
+    "how the greet command shows its greeting",
+    choices=["plain", "fancy", "loud"],
+)
+```
+
+`#bp.test.cookbook.set style fancy` is accepted; `#bp.test.cookbook.set style shouty` is refused and the value stays as it was.
 
 ### 2. Getting Setting Values
 
@@ -242,7 +266,7 @@ Settings system listens to:
 ## Common APIs
 
 ### Settings Management
-- `plugins.core.settings:setting.add` - Register a new setting
+- `plugins.core.settings:setting.add` - Register a new setting (keywords include `validator`, `choices` and `secret`)
 - `plugins.core.settings:setting.get` - Get a setting value
 - `plugins.core.settings:setting.set` - Change a setting value
 - `plugins.core.settings:setting.set.from.user` - Validate user input (a missing value, unknown, hidden or readonly setting; a name used by several plugins needs `plugin_id`) and change a setting, or reset it with `reset=True`, returning `(success, message lines)`; an empty string is a value, and a value together with `reset=True` is refused; shared by `pset` and the per-plugin `set`

@@ -122,7 +122,13 @@ class CookbookPlugin(BasePlugin):
     def _command_greet(self) -> CommandResult:
         """Greet somebody."""
         args = self.api("plugins.core.commands:command.current.args.get")()
-        return CommandResult(True, [f"Hello, {args['name']}!"])
+        text = f"Hello, {args['name']}!"
+        style = self.api("plugins.core.settings:setting.get")(self.plugin_id, "style")
+        if style == "fancy":
+            text = f"*** {text} ***"
+        elif style == "loud":
+            text = text.upper()
+        return CommandResult(True, [text])
 
     # I want to make output a web client can click
     @AddParser(description="show a line a web or MXP client can click")
@@ -139,6 +145,18 @@ class CookbookPlugin(BasePlugin):
         """Add the greeting setting."""
         self.api("plugins.core.settings:setting.add")(
             self.plugin_id, "greeting", "Hello", str, "the word that starts a greeting"
+        )
+
+    @RegisterPluginHook("after_load")
+    def _phook_cookbook_add_style_setting(self) -> None:
+        """Add the style setting, which accepts only the values in choices."""
+        self.api("plugins.core.settings:setting.add")(
+            self.plugin_id,
+            "style",
+            "plain",
+            str,
+            "how the greet command shows its greeting",
+            choices=["plain", "fancy", "loud"],
         )
 
     @RegisterToEvent(event_name="ev_{plugin_id}_var_greeting_modified")

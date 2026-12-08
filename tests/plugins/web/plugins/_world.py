@@ -8,7 +8,11 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
-from bastproxy.plugins.core.settings.libs._settinginfo import SettingInfo, SettingValidationError
+from bastproxy.plugins.core.settings.libs._settinginfo import (
+    SettingInfo,
+    SettingValidationError,
+    choices_error,
+)
 from bastproxy.plugins.core.settings.plugin._settings import SettingsPlugin
 
 ALPHA = "plugins.demo.alpha"
@@ -114,6 +118,8 @@ class World:
     def _set(self, plugin_id: str, setting: str, value: Any) -> bool:
         info = self.settings[plugin_id][setting]
         converted = info.stype(value)
+        if error := choices_error(info, converted):
+            raise SettingValidationError(error)
         if info.validator and (error := info.validator(converted)):
             raise SettingValidationError(error)
         self.set_calls.append((plugin_id, setting, converted))

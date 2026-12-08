@@ -189,6 +189,38 @@ def test_setting_is_added_and_a_change_is_seen(tmp_path: Path) -> None:
     assert fake.last_greeted == "Hi"
 
 
+def test_style_setting_is_added_with_choices(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    run(fake, "_phook_cookbook_add_style_setting")
+    name, args, kwargs = fake.calls[0]
+    assert name == "plugins.core.settings:setting.add"
+    assert args[:4] == (PLUGIN_ID, "style", "plain", str)
+    assert kwargs == {"choices": ["plain", "fancy", "loud"]}
+
+
+@pytest.mark.parametrize(
+    ("style", "expected"),
+    [
+        ("plain", "Hello, Ann!"),
+        ("fancy", "*** Hello, Ann! ***"),
+        ("loud", "HELLO, ANN!"),
+        ("other", "Hello, Ann!"),
+        (None, "Hello, Ann!"),
+    ],
+)
+def test_command_greet_follows_the_style_setting(
+    tmp_path: Path, style: str | None, expected: str
+) -> None:
+    fake = Fake(
+        tmp_path,
+        {
+            "plugins.core.commands:command.current.args.get": {"name": "Ann"},
+            "plugins.core.settings:setting.get": style,
+        },
+    )
+    assert run(fake, "_command_greet").message == [expected]
+
+
 def test_persistent_dict_round_trip(tmp_path: Path) -> None:
     fake = Fake(tmp_path)
     assert run(fake, "_count_visit") == 1
