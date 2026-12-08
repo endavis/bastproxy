@@ -1470,3 +1470,17 @@ def test_arrival_clears_only_the_matching_goto_target(test_map: Harness) -> None
     assert p.goto_target is not None
     p._api_room_current_set("C")
     assert p.goto_target is None
+
+
+def test_room_current_set_publishes_the_room(test_map: Harness) -> None:
+    """The current room is published for state: action conditions, as text."""
+    test_map.plugin._api_room_current_set("B")
+    assert test_map.state == {"client.mapper.room.current": "B"}
+    test_map.plugin._api_room_current_set("C")
+    assert test_map.state == {"client.mapper.room.current": "C"}
+
+
+def test_disconnect_withdraws_the_published_room(test_map: Harness) -> None:
+    test_map.plugin._api_room_current_set("B")
+    test_map.plugin._eventcb_disconnect()
+    assert test_map.state == {}

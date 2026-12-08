@@ -61,6 +61,7 @@ class Harness:
             "find_limit": 50,
         }
         self.args: dict[str, Any] = {}
+        self.state: dict[str, Any] = {}
         self.tasks: list[asyncio.Task[Any]] = []
 
     def names(self) -> list[str]:
@@ -187,6 +188,8 @@ def harness(tmp_path: Path) -> Iterator[Harness]:
             "plugins.core.colors:colorcode.escape": lambda s: s.replace("@", "@@"),
             "plugins.core.events:event.current.record.get": lambda: None,
             "plugins.core.utils:table.format": _table_format,
+            "libs.state:state.value.set": lambda name, value: h.state.update({name: value}),
+            "libs.state:state.value.remove": lambda name: h.state.pop(name, None) is not None,
         }
     )
 

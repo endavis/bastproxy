@@ -666,6 +666,20 @@ def _eventcb_status(self):
 
 `libs.net.protocols:gmcp.value.get(path, default=None)` returns a copy of one cached value, such as `gmcp.value.get("Char.Status.state", 0)`. Event names are lower-cased, but value paths are case-sensitive. Subscribe to a package with `gmcp.modules.add`.
 
+## Publishing values for conditions
+
+A plugin can publish named values that a user's [action conditions](client/actions.md#published-values) read as `state:<name>`, with the framework store `libs.state` (ADR-0033):
+
+```python
+self.api("libs.state:state.value.set")("client.mapper.room.current", "32418")
+self.api("libs.state:state.value.remove")("client.mapper.room.current")
+```
+
+- A name starts with your plugin id without the leading `plugins.`, then at least one more segment, each of letters, digits and underscores. `set` and `remove` act for the calling plugin only and return `False`, with a warning logged, for any other name.
+- A value is a `str`, `bool`, `int`, finite `float` or a flat list of those. `None`, dicts and nested lists are refused; `remove` withdraws a value. `state.value.get(name, default=None)` returns a copy and `state.value.list()` returns `{name: (value, owner)}`.
+- A change raises `ev_libs.state_changed_<top>` (the first name segment, lower-cased) with `name`, `old`, `new` and `owner`, when something is registered. Setting the same value raises nothing.
+- Your values are removed when the plugin unloads, with `new` set to `None` in the event. Publish again as the plugin runs after a load or reload.
+
 ## Sending GMCP to the MUD
 
 `libs.net.protocols:gmcp.send(package, data=None)` sends one GMCP message to the MUD. With no data

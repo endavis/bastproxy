@@ -1413,6 +1413,17 @@ class PluginLoader:
                 exc_info=True,
             )
 
+        try:
+            self.api("libs.state:state.value.remove.for.owner")(plugin_id)
+        except Exception:  # pylint: disable=broad-except
+            log_to(
+                [__name__, plugin_id],
+                logging.ERROR,
+                "could not remove the published values of %s",
+                plugin_id,
+                exc_info=True,
+            )
+
     @AddAPI("plugin.unload", "unload a plugin")
     def _api_plugin_unload(self, plugin_id: str, *, allow_required: bool = False) -> bool:
         """Unload a plugin.

@@ -141,7 +141,7 @@ def test_definition_commands_are_literal(cls: type, name: str) -> None:
 
 def test_literal_command_set_is_complete() -> None:
     found = {(cls.__name__, name) for cls, name in _LITERAL_COMMANDS}
-    assert len(found) == 3 + 7 + 7 + 4 + 1
+    assert len(found) == 3 + 7 + 8 + 4 + 1
 
 
 def test_other_commands_expand_by_default() -> None:

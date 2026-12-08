@@ -6,6 +6,7 @@
 # By: Bast
 """Unit tests for `bastproxy.libs.conditions` (issue #1007)."""
 
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -17,6 +18,7 @@ from bastproxy.libs.conditions import (
     parse_condition_text,
     parse_conditions,
     paths,
+    source_lookup,
 )
 from bastproxy.plugins.core.triggers.plugin import _conditions as shim
 
@@ -98,7 +100,7 @@ def test_rejections(text: Any) -> None:
 def test_colon_is_reserved() -> None:
     """A colon in a path is refused so it can become a source prefix later."""
     with pytest.raises(ValueError, match="reserved"):
-        parse_condition_text("state:x.y=1")
+        parse_condition_text("other:x.y=1")
 
 
 def test_percentage_form() -> None:
@@ -275,3 +277,55 @@ def test_list_operator_needs_operand_in_when() -> None:
     assert shapes == [("~", "x", None), ("!~", "y", None)]
     assert check(conditions, {"a": {"b": "w, x", "c": "z"}}.get) is True
     assert check(conditions, {"a": {"b": "w", "c": "z"}}.get) is False
+
+
+def _sources(gmcp: dict[str, Any], state: dict[str, Any]) -> Callable[[str], Any]:
+    return source_lookup(lambda key: gmcp.get(key), lambda key: state.get(key))
+
+
+def test_state_prefix_parses() -> None:
+    """A leading state: marks a published value; the path keeps the prefix."""
+    condition = parse_condition_text("state:client.mapper.room.current=1234")
+    assert condition == Condition("state:client.mapper.room.current", "=", "1234", 1234.0)
+    assert parse_condition_text("state:a.b<25% of state:a.c").base == "state:a.c"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "state:=1",
+        "state:a..b=1",
+        "state:state:a.b=1",
+        "state:a:b=1",
+        "a:b=1",
+        "state:a.b<5% of x:y",
+    ],
+)
+def test_bad_state_paths_refused(text: str) -> None:
+    with pytest.raises(ValueError, match="when"):
+        parse_condition_text(text)
+
+
+def test_source_lookup_routes_by_prefix() -> None:
+    lookup = _sources({"a.b": {"c": 1}}, {"x.y": 7})
+    assert check((parse_condition_text("a.b.c=1"),), lookup) is True
+    assert check((parse_condition_text("state:x.y=7"),), lookup) is True
+    assert check((parse_condition_text("state:a.b.c=1"),), lookup) is False
+    assert check((parse_condition_text("x.y=7"),), lookup) is False
+
+
+def test_missing_state_value_is_false() -> None:
+    lookup = _sources({}, {})
+    assert check((parse_condition_text("state:x.y!=7"),), lookup) is False
+
+
+def test_state_percentage_base() -> None:
+    lookup = _sources({"hp": 10}, {"max": 100})
+    assert check((parse_condition_text("hp<25% of state:max"),), lookup) is True
+
+
+def test_list_operators_on_published_list() -> None:
+    lookup = _sources({}, {"a.tags": ["x", "y"]})
+    assert check((parse_condition_text("state:a.tags~x"),), lookup) is True
+    assert check((parse_condition_text("state:a.tags~z"),), lookup) is False
+    assert check((parse_condition_text("state:a.tags!~z"),), lookup) is True

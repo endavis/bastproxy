@@ -78,6 +78,7 @@ WEB_ROUTES: dict[str, str] = {
 UNLISTED_WEB_ROUTES: frozenset[str] = frozenset({"area", "room"})
 
 EVENT_PREFIX = "ev_plugins.client.mapper_"
+ROOM_CURRENT_STATE = "client.mapper.room.current"
 EVENTS: dict[str, tuple[str, dict[str, str]]] = {
     "room_arrived": (
         "the character is in a room, raised by room.current.set",
@@ -742,7 +743,8 @@ class MapperPlugin(BasePlugin):
         """Set the current room. A game plugin calls this on every arrival.
 
         This raises room_arrived, shows the room's note when the shownotes setting is
-        on and gives the arrival to the walk, which sends its next step.
+        on and gives the arrival to the walk, which sends its next step. It also publishes
+        the uid as ``client.mapper.room.current`` for ``state:`` action conditions.
         """
         previous = self.current_room
         self.current_room = uid
@@ -755,6 +757,7 @@ class MapperPlugin(BasePlugin):
                 NetworkData([f"Note: {note}"], owner_id=self.plugin_id),
             )()
         self._handle_walk_update(self.walk.arrived(uid), uid)
+        self.api("libs.state:state.value.set")(ROOM_CURRENT_STATE, str(uid))
 
     # notes
     @AddAPI("room.note.set", description="set the note of a room")
@@ -1124,8 +1127,9 @@ class MapperPlugin(BasePlugin):
 
     @RegisterToEvent(event_name="ev_libs.net.mud_muddisconnect")
     def _eventcb_disconnect(self) -> None:
-        """The MUD connection closed, stop an active walk."""
+        """The MUD connection closed, stop an active walk and withdraw the published room."""
         self._api_walk_clear("disconnected")
+        self.api("libs.state:state.value.remove")(ROOM_CURRENT_STATE)
 
     # paths
     def _ask(self, callback: Callable[[Any, dict[str, Any]], bool], exit_: Exit) -> bool:

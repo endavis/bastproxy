@@ -504,3 +504,123 @@ def test_add_command_help_formats() -> None:
     for arg in data.arguments:
         parser.add_argument(*arg["args"], **arg["kwargs"])
     assert "25% of maxhp" in parser.format_help()
+
+
+CLIENT = "ev_libs.state_changed_client"
+ROOM_STATE = "state:client.mapper.room.current"
+
+
+def _with_state(p: Any) -> dict[str, Any]:
+    """Give the plugin a published-value store; returns the dict that backs it."""
+    store: dict[str, Any] = {}
+    p.api.table["libs.state:state.value.get"] = lambda name, default=None: store.get(name, default)
+    return store
+
+
+def _publish(p: Any, store: dict[str, Any], name: str, value: Any) -> None:
+    """Change a published value and run the callback, as the state event does."""
+    if value is None:
+        store.pop(name, None)
+    else:
+        store[name] = value
+    p.record = {"name": name, "old": None, "new": value, "owner": "x"}
+    p._eventcb_state_changed()
+
+
+def test_state_condition_subscribes_once_to_the_state_event(tmp_path: Path) -> None:
+    p = _plugin(tmp_path)
+    _with_state(p)
+    assert p._api_action_add("a", "", "go", when=[f"{ROOM_STATE}=5"])
+    assert p._api_action_add("b", "", "go", when=[f"{ROOM_STATE}=6"])
+    assert p.registered == [CLIENT]
+    p._api_action_remove("a")
+    assert p.unregistered == []
+    p._api_action_remove("b")
+    assert p.unregistered == [CLIENT]
+
+
+def test_state_condition_fires_on_the_edge_only(tmp_path: Path) -> None:
+    p = _plugin(tmp_path)
+    store = _with_state(p)
+    p._api_action_add("home", "", "say home", when=[f"{ROOM_STATE}=5"])
+    _publish(p, store, "client.mapper.room.current", "4")
+    assert _ran(p) == []
+    _publish(p, store, "client.mapper.room.current", "5")
+    assert _ran(p) == ["say home"]
+    _publish(p, store, "client.mapper.room.current", "5")
+    assert _ran(p) == ["say home"]
+    _publish(p, store, "client.mapper.room.current", "6")
+    _publish(p, store, "client.mapper.room.current", "5")
+    assert _ran(p) == ["say home", "say home"]
+
+
+def test_state_condition_seeded_true_does_not_fire(tmp_path: Path) -> None:
+    p = _plugin(tmp_path)
+    store = _with_state(p)
+    store["client.mapper.room.current"] = "5"
+    p._api_action_add("home", "", "say home", when=[f"{ROOM_STATE}=5"])
+    _publish(p, store, "client.mapper.room.current", "5")
+    assert _ran(p) == []
+
+
+def test_missing_state_value_is_false_and_remove_then_set_is_an_edge(tmp_path: Path) -> None:
+    p = _plugin(tmp_path)
+    store = _with_state(p)
+    store["client.mapper.room.current"] = "5"
+    p._api_action_add("home", "", "say home", when=[f"{ROOM_STATE}=5"])
+    _publish(p, store, "client.mapper.room.current", None)
+    assert _ran(p) == []
+    _publish(p, store, "client.mapper.room.current", "5")
+    assert _ran(p) == ["say home"]
+
+
+def test_state_list_membership(tmp_path: Path) -> None:
+    p = _plugin(tmp_path)
+    store = _with_state(p)
+    p._api_action_add("tag", "", "say hit", when=["state:client.mapper.tags~shop"])
+    _publish(p, store, "client.mapper.tags", ["inn"])
+    assert _ran(p) == []
+    _publish(p, store, "client.mapper.tags", ["inn", "shop"])
+    assert _ran(p) == ["say hit"]
+
+
+def test_mixed_gmcp_and_state_conditions(tmp_path: Path) -> None:
+    p = _plugin(tmp_path)
+    store = _with_state(p)
+    p._api_action_add("both", "", "say both", when=["room.info.num=5", f"{ROOM_STATE}=5"])
+    assert sorted(p.registered) == sorted([CLIENT, ROOM])
+    _gmcp(p, "room.info", {"num": 5})
+    assert _ran(p) == []
+    _publish(p, store, "client.mapper.room.current", "5")
+    assert _ran(p) == ["say both"]
+
+
+def test_state_value_renders_in_the_command(tmp_path: Path) -> None:
+    p = _plugin(tmp_path)
+    store = _with_state(p)
+    p._api_action_add("r", "", f"say at %<{ROOM_STATE}>", when=[f"{ROOM_STATE}=5"])
+    _publish(p, store, "client.mapper.room.current", "5")
+    assert _ran(p) == ["say at 5"]
+
+
+def test_values_command(tmp_path: Path) -> None:
+    p = _plugin(tmp_path, {"match": ""})
+    p.api.table["libs.state:state.value.list"] = lambda: {
+        "client.mapper.room.current": ("5", "plugins.client.mapper"),
+        "client.mapper.tags": (["a@b"], "plugins.client.mapper"),
+    }
+    result = p._command_values()
+    assert result.message == [
+        "Published values: 2",
+        "client.mapper.room.current = 5  (plugins.client.mapper)",
+        'client.mapper.tags = ["a@@b"]  (plugins.client.mapper)',
+    ]
+
+
+def test_values_command_filter_and_empty(tmp_path: Path) -> None:
+    args = {"match": "tags"}
+    p = _plugin(tmp_path, args)
+    p.api.table["libs.state:state.value.list"] = lambda: {"client.mapper.room.current": ("5", "o")}
+    assert p._command_values().message == ["No published values"]
+    args["match"] = "room"
+    assert p._command_values().message[0] == "Published values: 1"

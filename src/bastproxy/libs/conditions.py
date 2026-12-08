@@ -13,8 +13,9 @@ A condition is parsed once and evaluated against the decoded GMCP cache through 
 callable. The path resolver is ``resolve_gmcp_path`` in ``libs/net/oob.py``, shared with
 ``gmcp.value.get``.
 
-A missing or non-numeric value fails every operator. A ``:`` is refused in a path: it is
-reserved for a future source prefix.
+A path may start with ``state:`` to read a value a plugin published (``libs/state.py``,
+ADR-0033) instead of GMCP. A missing or non-numeric value fails every operator. Any other
+``:`` is refused in a path.
 """
 
 # Standard Library
@@ -36,7 +37,10 @@ __all__ = [
     "parse_conditions",
     "paths",
     "resolve",
+    "source_lookup",
 ]
+
+STATE_PREFIX = "state:"
 
 # Longest first, so ">=" is not read as ">" followed by "=50"
 _OPERATORS = (">=", "<=", "!=", "!~", ">", "<", "=", "~")
@@ -64,6 +68,19 @@ class Condition:
     base: str | None = None
 
 
+def source_lookup(
+    gmcp_lookup: Callable[[str], Any], state_lookup: Callable[[str], Any]
+) -> Callable[[str], Any]:
+    """A lookup that sends ``state:<name>`` keys to ``state_lookup`` and the rest to GMCP."""
+
+    def lookup(key: str) -> Any:
+        if key.startswith(STATE_PREFIX):
+            return state_lookup(key[len(STATE_PREFIX) :])
+        return gmcp_lookup(key)
+
+    return lookup
+
+
 def _to_number(value: Any) -> float | None:
     """The finite number a value stands for, or None (booleans are not numbers)."""
     if isinstance(value, bool):
@@ -88,10 +105,13 @@ def _as_text(value: Any) -> str:
 
 
 def _check_path(path: Any) -> None:
-    """Raise ValueError unless path is a dotted GMCP path without ``:``."""
-    if not isinstance(path, str) or not path or any(not segment for segment in path.split(".")):
+    """Raise ValueError unless path is a dotted path, with at most a leading ``state:``."""
+    if not isinstance(path, str) or not path:
         raise ValueError(f"when: invalid GMCP path {path!r}")
-    if ":" in path:
+    body = path.removeprefix(STATE_PREFIX)
+    if not body or any(not segment for segment in body.split(".")):
+        raise ValueError(f"when: invalid GMCP path {path!r}")
+    if ":" in body:
         raise ValueError(f"when: invalid GMCP path {path!r}: ':' is reserved")
     if "~" in path:
         raise ValueError(f"when: invalid GMCP path {path!r}: '~' is an operator")

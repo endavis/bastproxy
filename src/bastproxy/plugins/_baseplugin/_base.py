@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 # 3rd Party
 # Project
+from bastproxy.libs import state as _state  # noqa: F401 # side-effect import: loading libs.state creates STATE, which registers its APIs
 from bastproxy.libs.api import API, AddAPI
 from bastproxy.libs.logger import get_logger, log_to
 from bastproxy.libs.scan import find_methods
@@ -453,6 +454,9 @@ class Plugin:  # pylint: disable=too-many-instance-attributes
 
         # modules the plugin registered for the mud's Core.Supports.Set leave the union
         self.api("libs.net.protocols:gmcp.modules.remove.for.owner")(self.plugin_id)
+
+        # values the plugin published for action conditions are withdrawn
+        self.api("libs.state:state.value.remove.for.owner")(self.plugin_id)
 
         # telnet options the plugin owned go back to the core
         self.api("libs.net.protocols:telopt.unregister.for.owner")(self.plugin_id)
