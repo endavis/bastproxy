@@ -185,3 +185,4 @@ The Issue contains the full discussion; the ADR summarizes the outcome.
 | [0032](0032-user-actions-fire-on-edge-triggered-gmcp-conditions-through-per-package-events.md) | User actions fire on edge-triggered GMCP conditions through per-package events | Accepted |
 | [0033](0033-plugins-publish-named-values-that-action-conditions-read-with-a-state-prefix.md) | Plugins publish named values that action conditions read with a state: prefix | Accepted |
 | [0034](0034-the-plugins-plugin-serves-plugin-data-to-the-web-client-and-a-secret-setting-flag-keeps-values-out-of-it.md) | The plugins plugin serves plugin data to the web client and a secret setting flag keeps values out of it | Accepted |
+| [0035](0035-plugins-add-view-tabs-to-their-plugin-window-with-an-api-tab-from-core.md) | Plugins add view tabs to their Plugin window, with an API tab from core | Accepted |

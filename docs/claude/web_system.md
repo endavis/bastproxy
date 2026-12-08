@@ -232,6 +232,7 @@ A `view` provider sends a structured view: a versioned tree of typed nodes with 
  "footer": [{"spans": [{"text": "Updated now", "fg": null, "bg": null, "bold": false}], "align": "right"}]}
 ```
 
+- **Plugin tabs.** `web.plugins.get` sends a `tabs` node: core's API tab, then the tabs a plugin adds with `plugins.web.plugins:tab.add` and removes with `tab.remove`; see [Plugin tabs](../web/plugins.md#plugin-tabs). Added in #1019.
 - **Building a view.** `bastproxy.libs.webview.ViewBuilder` takes a converter from text with `@` colour codes to spans and returns plain, checked view data. It lives in `libs` so any plugin can import it; the converter is passed in, so `libs` knows nothing about colour codes.
 
 ```python

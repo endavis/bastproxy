@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from bastproxy.libs.plugins import imputils
+from bastproxy.plugins.web.plugins.libs._tabs import TabRegistry
 from bastproxy.plugins.web.plugins.plugin._plugins import TOPIC_NAME, PluginsPlugin
 
 from ._world import ALPHA, BETA, World
@@ -23,6 +24,8 @@ class Stub:
         self.record: dict[str, Any] = {}
         self.provider_added = False
         self.refuse_provider = False
+        self.tabs = TabRegistry()
+        self.logged: list[tuple[str, str, str]] = []
 
     def api(self, name: str) -> Any:
         if name == "plugins.core.web:web.request.add":
@@ -51,6 +54,19 @@ class Stub:
 
     def _follow_settings(self, plugin_id: str) -> None:
         PluginsPlugin._follow_settings(self, plugin_id)  # type: ignore[arg-type]
+
+    def _tabs_node(self, plugin_id: str) -> dict[str, Any]:
+        return PluginsPlugin._tabs_node(self, plugin_id)  # type: ignore[arg-type]
+
+    def _log_tab_error(self, owner: str, tab_id: str, error: str) -> None:
+        self.logged.append((owner, tab_id, error))
+
+    def _refuse_tab(self, owner: str, tab_id: str, why: str) -> bool:
+        self.logged.append((owner, tab_id, why))
+        return False
+
+    def _check_caller(self, owner: str, tab_id: str) -> bool:
+        return PluginsPlugin._check_caller(self, owner, tab_id)  # type: ignore[arg-type]
 
     def _changed(self) -> None:
         PluginsPlugin._changed(self)  # type: ignore[arg-type]

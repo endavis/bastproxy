@@ -362,3 +362,41 @@ def test_view_menu_hints_are_the_command_lines(tmp_path: Path) -> None:
     assert menu[0]["hint"] == "#bp.test.cookbook.greet Ann"
     assert menu[1]["hint"].startswith("#bp.test.cookbook.greet")
     assert "hint" not in menu[2]
+
+
+def test_tab_is_added_when_the_web_plugins_api_exists(tmp_path: Path) -> None:
+    fake = Fake(tmp_path, {"libs.api:api.exists": True})
+    run(fake, "_phook_cookbook_add_tab")
+    assert fake.names() == ["libs.api:api.exists", "plugins.web.plugins:tab.add"]
+    args = fake.calls[1][1]
+    assert args[:3] == (PLUGIN_ID, "visits", "Visits")
+    assert callable(args[3])
+
+
+def test_no_tab_is_added_when_the_api_is_missing(tmp_path: Path) -> None:
+    fake = Fake(tmp_path, {"libs.api:api.exists": False})
+    run(fake, "_add_tab")
+    assert fake.names() == ["libs.api:api.exists"]
+
+
+@pytest.mark.parametrize(("loaded", "added"), [("plugins.web.plugins", True), ("plugins.x", False)])
+def test_the_tab_is_added_again_only_when_the_web_plugins_plugin_loads(
+    tmp_path: Path, loaded: str, added: bool
+) -> None:
+    fake = Fake(
+        tmp_path,
+        {
+            "libs.api:api.exists": True,
+            "plugins.core.events:event.current.record.get": {"plugin_id": loaded},
+        },
+    )
+    run(fake, "_eventcb_web_plugins_loaded")
+    assert ("plugins.web.plugins:tab.add" in fake.names()) is added
+
+
+def test_visits_tab_is_a_valid_body(tmp_path: Path) -> None:
+    fake = _view_fake(tmp_path)
+    run(fake, "_count_visit")
+    body = run(fake, "_visits_tab")
+    validate_view({"v": 1, "type": "view", "body": body})
+    assert "Visits so far: 1" in body[0]["lines"][0]["spans"][0]["text"]

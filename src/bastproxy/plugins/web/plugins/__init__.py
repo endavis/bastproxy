@@ -8,7 +8,9 @@
 
 The client reaches it with the ``web.plugins.list``, ``web.plugins.get`` and ``web.plugins.set``
 socket requests and the ``web.plugins.state`` data topic, which pushes a change to open clients;
-see `docs/web/plugins.md`. A setting flagged ``secret`` is listed without its value.
+see `docs/web/plugins.md`. A plugin adds a view tab to its window with
+``plugins.web.plugins:tab.add`` and removes it with ``tab.remove``; ``get`` sends the tabs, with an
+API tab first. A setting flagged ``secret`` is listed without its value.
 """
 
 # these 4 are required

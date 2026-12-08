@@ -351,3 +351,35 @@ To add items to the window's menu, pass `menu=` to `builder.view`, as the snippe
 To show a short coloured indicator in the title bar, pass `badge=` text with `@` codes, as the snippet does (`"@RCUSTOM"` while the greeting is not the default). Only colour and bold are kept, and `None` or an empty string sends no badge, so a client removes one it showed earlier.
 
 Details: [Serving web pages](plugin-developer-guide.md#serving-web-pages) and the [web system](claude/web_system.md#views).
+
+### I want to add a tab to my plugin's window
+
+`plugins.web.plugins:tab.add` adds a view tab to your plugin's window in the web client, after the API tab. The builder returns body nodes and runs each time a client asks. The plugin that serves the tab loads on its own while the web client is on, so the example adds the tab again when it loads after yours, and does nothing when it is not there.
+
+```python
+    @RegisterPluginHook("after_load")
+    def _phook_cookbook_add_tab(self) -> None:
+        """Add the tab once this plugin has loaded."""
+        self._add_tab()
+
+    def _add_tab(self) -> None:
+        """Add a Visits tab to this plugin's window, when the web plugins plugin is loaded."""
+        if self.api("libs.api:api.exists")("plugins.web.plugins:tab.add"):
+            self.api("plugins.web.plugins:tab.add")(
+                self.plugin_id, "visits", "Visits", self._visits_tab
+            )
+
+    def _visits_tab(self) -> list[dict[str, Any]]:
+        """Build the body of the tab each time a client asks for it."""
+        builder = ViewBuilder(self.api("plugins.core.colors:colorcode.to.spans"))
+        return [builder.text(f"Visits so far: {int(self.notes.get('visits', 0))}")]
+
+    @RegisterToEvent(event_name="ev_plugin_loaded")
+    def _eventcb_web_plugins_loaded(self) -> None:
+        """Add the tab again when the web plugins plugin loads after this one."""
+        record = self.api("plugins.core.events:event.current.record.get")()
+        if record["plugin_id"] == "plugins.web.plugins":
+            self._add_tab()
+```
+
+The tab id is lower case letters, digits, `_` and `-`; `api`, `settings`, `commands` and `help` are reserved. Adding the same id again replaces the tab. `tab.remove(owner, tab_id)` removes it, and an unloaded plugin loses its tabs. Details: [Plugin tabs](web/plugins.md#plugin-tabs) and the [plugin developer guide](plugin-developer-guide.md#serving-web-pages).

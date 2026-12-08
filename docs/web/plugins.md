@@ -25,7 +25,7 @@ Each request is sent as `{"v":1,"type":"request","id":<id>,"name":<name>,"data":
 | Name | Data sent | Data returned | View-only |
 |------|-----------|---------------|-----------|
 | `web.plugins.list` | none | `{"plugins":[{id, name, short_name, package, version, purpose, can_reload, can_unload}]}` | allowed |
-| `web.plugins.get` | `{"plugin":"plugins.core.web"}` | `{plugin, help, settings, commands}` | allowed |
+| `web.plugins.get` | `{"plugin":"plugins.core.web"}` | `{plugin, help, settings, commands, tabs}` | allowed |
 | `web.plugins.set` | `{"plugin","setting","value":"5"}` or `{"plugin","setting","default":true}` | `{plugin, setting, value, message}` | refused |
 
 `can_unload` is true when the plugin can be reloaded and is not required, the rule the `plugin unload` command applies.
@@ -37,6 +37,8 @@ Each request is sent as `{"v":1,"type":"request","id":<id>,"name":<name>,"data":
 ```json
 {"v":1,"type":"request","id":"1","name":"web.plugins.get","data":{"plugin":"plugins.web.layouts"}}
 ```
+
+`tabs` is a view `tabs` node (see [Plugin tabs](#plugin-tabs)) for the window's extra tabs.
 
 The codes are `bad_request` (no plugin given) and `unknown_plugin` (not loaded).
 
@@ -53,9 +55,28 @@ The answer of a setting flagged `secret` has neither `value` nor `message`, and 
 
 A view-only session is refused with the `view_only` error before the handler runs.
 
+## Plugin tabs
+
+`web.plugins.get` also sends `tabs`: a view `tabs` node, `{"type":"tabs","tabs":[{"type":"tab","id","label","body":[...]}]}`, in the format of [Views](../claude/web_system.md#views). The first tab is core's **API** tab, then the tabs the plugin added, in the order added. A client shows them next to its own Settings, Commands and Help tabs. A reply from an older core has no `tabs`; a client then shows only its own tabs. A view-only session may ask for it.
+
+**The API tab** lists the plugin's APIs: a table with `name` (the full API name), `calls` (right-aligned, how many times the API was called) and `description` (the first line), then one text block per API with its bold full name, `Signature: ...`, `Returns: ...` (the return annotation, else a `Returns:` line of the description, else `not given`) and the rest of its description. A plugin with no APIs gets `This plugin has no APIs.` The signature is built parameter by parameter from the function: names, annotations and defaults that print safely (`None`, numbers, booleans, short strings, enum members), and `<TypeName>` for any other default. It never sends source code, a file path, a docstring body or the `repr` of an object. A signature Python cannot read is `signature unavailable`.
+
+**Adding a tab.** A plugin calls `plugins.web.plugins:tab.add(owner, tab_id, label, builder)`:
+
+- `owner` is the plugin id and must be the calling plugin; another plugin's id is refused, logged and returns `False`.
+- `tab_id` is lower case letters, digits, `_` and `-`. `api`, `settings`, `commands` and `help` are reserved.
+- `label` is one line of text.
+- `builder` is a sync function with no arguments that returns a list of view body nodes made with `ViewBuilder`. It runs each time a client asks, so it shows the current data.
+
+Adding an id the plugin already has replaces that tab and keeps its place. `plugins.web.plugins:tab.remove(owner, tab_id)` removes one and returns whether it existed. A plugin's tabs go away when it unloads.
+
+**A failing tab.** Each tab is checked alone with `validate_view`, together with the tabs kept before it. A builder that raises, returns something other than a list, is a coroutine, or makes an invalid or oversize body is left out of `tabs` and logged as an error to the plugin and to `plugins.web.plugins`; the other tabs are still sent.
+
+**Live updates.** Adding, replacing or removing a tab pushes `web.plugins.state` (see [Topic](#topic)). A client re-sends `web.plugins.get` for every open Plugin window on each `web.plugins.state` update, so a window also re-fetches when a setting changes. The call counts refresh only on a re-fetch. See [ADR-0035](../decisions/0035-plugins-add-view-tabs-to-their-plugin-window-with-an-api-tab-from-core.md).
+
 ## Topic
 
-`web.plugins.state` is a data topic: subscribe to it and the snapshot is `{"plugins":[...],"settings":{plugin_id:{name:value}}}`, with the list entries as in `list` and the values of the visible, non-secret settings. An update with the whole snapshot follows when a plugin is loaded or unloaded and when one of those settings changes, whoever changes it.
+`web.plugins.state` is a data topic: subscribe to it and the snapshot is `{"plugins":[...],"settings":{plugin_id:{name:value}}}`, with the list entries as in `list` and the values of the visible, non-secret settings. An update with the whole snapshot follows when a plugin is loaded or unloaded and when one of those settings changes, whoever changes it, and when a plugin adds, replaces or removes a tab.
 
 ## Secret settings
 

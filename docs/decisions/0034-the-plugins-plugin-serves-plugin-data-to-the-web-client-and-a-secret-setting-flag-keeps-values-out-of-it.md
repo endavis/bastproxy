@@ -41,6 +41,7 @@ Rejected alternatives:
 
 - Issue #919: serve plugin settings, commands and help as data for the web client
 - Issue #1017: let settings declare their allowed values (`choices`) and send them to the web client
+- Issue #1019: let plugins add view tabs to their Plugin window, starting with an API tab
 
 ## Related Documentation
 

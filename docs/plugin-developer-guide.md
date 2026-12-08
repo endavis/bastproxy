@@ -868,4 +868,6 @@ To show output that is too long for the client, publish it as a page and reply w
 
 A `view` data provider can also add items to its window's menu in a web client with `ViewBuilder.menu_item` and `ViewBuilder.view(menu=...)`; `ViewBuilder.menu_item(label)` without a command makes a display-only item, and `ViewBuilder.view(badge="@RNOEXP")` shows a coloured badge in the title bar; see the [plugin cookbook](plugin-cookbook.md#i-want-to-show-a-view-in-a-web-client).
 
+A plugin can add a tab to its own window in the web client with `plugins.web.plugins:tab.add`; the builder function returns view body nodes. See the [plugin cookbook](plugin-cookbook.md#i-want-to-add-a-tab-to-my-plugins-window) and [Plugin tabs](web/plugins.md#plugin-tabs).
+
 Details: [web system](claude/web_system.md).
