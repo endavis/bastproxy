@@ -242,6 +242,7 @@ class Listeners:
                     host=ipv4_address,
                     port=listen_port,
                     shell=net_client.client_telnet_handler,
+                    # a client replying later is still offered the options (#1005)
                     connect_maxwait=0.5,
                     timeout=3600,
                     encoding="utf8",
@@ -266,6 +267,7 @@ class Listeners:
                     host=ipv6_address,
                     port=listen_port,
                     shell=net_client.client_telnet_handler,
+                    # a client replying later is still offered the options (#1005)
                     connect_maxwait=0.5,
                     timeout=3600,
                     encoding="utf8",
