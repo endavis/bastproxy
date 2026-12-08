@@ -32,6 +32,7 @@ A data provider sends plain data: `json` as it is, `table` as rows that a client
 - **Window menu (#958).** The root may carry `menu`, up to 32 items `{"label", "command", "args"?, "checked"?}` that a client adds to that window's menu. `command` and `args` follow the link rules and a click is a socket `call`, so no new server path and the view-only refusal applies. It is additive, so `v` stays 1. The menu is in the view, not in the provider's display hints, because hints are sent once per provider while a toggle's `checked` state changes with the data. An empty list is valid and clears earlier items. The validator, the schema and `ViewBuilder.menu_item` carry it. A menu item's `command` is optional (#969): without it the item is display-only, and `args` without `command` is refused.
 - **Title badge (#969).** The root may carry `badge`, a list of colour-only spans a client shows in the title bar; empty or missing means none. Additive, so `v` stays 1.
 - **Output links (#960).** A line of proxy output can carry links with the same `command` and `args` rules (`webview.validate_link`), beside its text and never in it. See [ADR-0030](0030-output-links-travel-beside-the-text-never-in-it.md).
+- **Details and copy (#1020).** A body node `details` (`summary` line, `body` nodes, optional `open`) is a collapsible section, and a span may carry `copy`, plain text of 1 to 4096 characters with no control character but newline, that a client puts on the clipboard on a click. A span has `link` or `copy`, never both. A copy runs nothing on the proxy, so view-only sessions may use it. Both are additive, so `v` stays 1; the validator, the schema, `ViewBuilder.details` and the `copy=` arguments carry them, and the examples include both.
 - **`/data` pages** show the view JSON after the same check. HTML rendering of a view is #922.
 
 ## Rationale
@@ -97,6 +98,7 @@ $ BASTPROXY_HOME=$PWD/tmp/bh uv run python tmp/agents/claude/bench-917.py
 - Issue #969: a view can show a title-bar badge and display-only menu items
 - Issue #926: a view provider's None snapshot is sent as no data
 - Issue #960: output lines can carry links
+- Issue #1020: views can hold collapsible details and a copy action
 
 ## Related Documentation
 

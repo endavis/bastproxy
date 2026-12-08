@@ -243,3 +243,28 @@ async def test_the_data_page_serves_no_hint(env: ViewEnv) -> None:
     assert route is not None
     result = await route.handler(Request("GET", "/data/test/caller/mobs"))
     assert "hint" not in str(result)
+
+
+def test_socket_fields_adds_hints_to_links_inside_details() -> None:
+    provider = Provider("mobs", TOPIC, "view")
+    view = BUILDER.view(
+        BUILDER.details(
+            "head",
+            BUILDER.text("go", link={"command": "x.goto", "args": "1"}),
+            BUILDER.details(
+                "inner", BUILDER.text("again", link={"command": "x.goto", "args": "2"})
+            ),
+        ),
+    )
+    data = socket_fields(provider, view, "#bp")["data"]
+    outer = data["body"][0]
+    assert outer["body"][0]["lines"][0]["spans"][0]["link"]["hint"] == "#bp.x.goto 1"
+    inner = outer["body"][1]
+    assert inner["body"][0]["lines"][0]["spans"][0]["link"]["hint"] == "#bp.x.goto 2"
+    assert "hint" not in str(view)
+
+
+def test_socket_fields_sends_a_copy_span_unchanged() -> None:
+    provider = Provider("mobs", TOPIC, "view")
+    view = BUILDER.view(BUILDER.details("head", BUILDER.text("a", copy="x\ny")))
+    assert socket_fields(provider, view, "#bp")["data"] == view

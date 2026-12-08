@@ -1,0 +1,132 @@
+{
+  "v": 1,
+  "type": "view",
+  "title": "Details",
+  "body": [
+    {
+      "type": "details",
+      "summary": {
+        "spans": [
+          {
+            "text": "Server status",
+            "fg": null,
+            "bg": null,
+            "bold": true
+          }
+        ]
+      },
+      "body": [
+        {
+          "type": "text",
+          "lines": [
+            {
+              "spans": [
+                {
+                  "text": "Uptime: 3 days",
+                  "fg": null,
+                  "bg": null,
+                  "bold": false
+                }
+              ]
+            },
+            {
+              "spans": [
+                {
+                  "text": "Clients: 2",
+                  "fg": null,
+                  "bg": null,
+                  "bold": false
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "open": true
+    },
+    {
+      "type": "details",
+      "summary": {
+        "spans": [
+          {
+            "text": "Settings",
+            "fg": null,
+            "bg": null,
+            "bold": false
+          }
+        ]
+      },
+      "body": [
+        {
+          "type": "text",
+          "lines": [
+            {
+              "spans": [
+                {
+                  "text": "Two settings are changed from their defaults.",
+                  "fg": null,
+                  "bg": null,
+                  "bold": false
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "details",
+          "summary": {
+            "spans": [
+              {
+                "text": "Changed settings",
+                "fg": null,
+                "bg": null,
+                "bold": false
+              }
+            ]
+          },
+          "body": [
+            {
+              "type": "text",
+              "lines": [
+                {
+                  "spans": [
+                    {
+                      "text": "port = 9999",
+                      "fg": null,
+                      "bg": null,
+                      "bold": false
+                    }
+                  ]
+                },
+                {
+                  "spans": [
+                    {
+                      "text": "host = localhost",
+                      "fg": null,
+                      "bg": null,
+                      "bold": false
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "details",
+      "summary": {
+        "spans": [
+          {
+            "text": "Empty section",
+            "fg": null,
+            "bg": null,
+            "bold": false
+          }
+        ]
+      },
+      "body": []
+    }
+  ]
+}

@@ -5,7 +5,7 @@
   "description": "The data of a view data provider: content and meaning only, the client owns layout, fonts and theme. Core also checks what this schema cannot say: one cell per column in every row, unique column ids and tab ids, and the limits (nesting depth, object count, size in bytes). Documented in docs/claude/web_system.md (Views) and ADR-0028.",
   "$defs": {
     "vspan": {
-      "description": "A run of text with one style: the fields of a socket span, plus optional italic, underline and a link. text holds no newline.",
+      "description": "A run of text with one style: the fields of a socket span, plus optional italic, underline, a link or a copy action (never both). text holds no newline.",
       "type": "object",
       "properties": {
         "text": {
@@ -42,6 +42,15 @@
         "link": {
           "$ref": "#/$defs/link"
         },
+        "copy": {
+          "description": "Text a client puts on the clipboard when the span is clicked. Plain text, newlines allowed, no other control character. It runs nothing on the proxy. Never with link.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "not": {
+            "pattern": "[\\u0000-\\u0009\\u000b-\\u001f\\u007f-\\u009f]"
+          }
+        },
         "countdown": {
           "description": "End time in epoch seconds. A client shows the time left in place of text, ticking locally, and shows text after the end. The validator also refuses NaN, which this schema cannot.",
           "type": "number",
@@ -68,7 +77,13 @@
           "countdown"
         ]
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "not": {
+        "required": [
+          "link",
+          "copy"
+        ]
+      }
     },
     "badgespan": {
       "description": "A span of a title badge: colour and bold only, no link, italic, underline or countdown. text holds no newline.",
@@ -364,6 +379,33 @@
       ],
       "additionalProperties": false
     },
+    "details": {
+      "description": "A collapsible section. summary is one line, always shown; body is shown when the section is expanded; open sets the initial state (default false).",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "details"
+        },
+        "summary": {
+          "$ref": "#/$defs/line"
+        },
+        "body": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/node"
+          }
+        },
+        "open": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "summary",
+        "body"
+      ],
+      "additionalProperties": false
+    },
     "node": {
       "description": "A body node. Core refuses an unknown type; a client skips one it does not know (a later version may add types).",
       "oneOf": [
@@ -375,6 +417,9 @@
         },
         {
           "$ref": "#/$defs/tabs"
+        },
+        {
+          "$ref": "#/$defs/details"
         }
       ]
     }

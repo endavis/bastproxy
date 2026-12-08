@@ -1,0 +1,41 @@
+{
+  "v": 1,
+  "type": "view",
+  "title": "Copy",
+  "body": [
+    {
+      "type": "text",
+      "lines": [
+        {
+          "spans": [
+            {
+              "text": "Address: ",
+              "fg": null,
+              "bg": null,
+              "bold": false
+            },
+            {
+              "text": "localhost:9999",
+              "fg": null,
+              "bg": null,
+              "bold": false,
+              "underline": true,
+              "copy": "localhost:9999"
+            }
+          ]
+        },
+        {
+          "spans": [
+            {
+              "text": "Sample config",
+              "fg": null,
+              "bg": null,
+              "bold": false,
+              "copy": "host = localhost\nport = 9999"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -36,12 +36,16 @@ MAX_MENU_LABEL = 64
 MAX_COLUMN_WIDTH = 1000
 COUNTDOWN_FORMATS = ("auto", "mm:ss", "h:mm:ss")
 MAX_COUNTDOWN_END = 253402300799  # 9999-12-31T23:59:59Z
+MAX_COPY_TEXT = 4096
 
 COLUMN_ID_RE = re.compile(r"[a-z0-9_]+")
 TAB_ID_RE = re.compile(r"[a-z0-9_-]+")
+# every control character (Unicode Cc) except a newline; the schema uses the same pattern text
+COPY_CONTROL_PATTERN = r"[\u0000-\u0009\u000b-\u001f\u007f-\u009f]"
+COPY_CONTROL_RE = re.compile(COPY_CONTROL_PATTERN)
 
 _SPAN_REQUIRED = ("text", "fg", "bg", "bold")
-_SPAN_OPTIONAL = ("italic", "underline", "link", "countdown", "format")
+_SPAN_OPTIONAL = ("italic", "underline", "link", "copy", "countdown", "format")
 _BADGE_OPTIONAL: tuple[str, ...] = ()
 
 SpansConverter = Callable[[str], list[dict[str, Any]]]
@@ -150,6 +154,20 @@ class _Walk:
         ):
             raise _fail(here, f"must be one line of text of 1 to {MAX_LINK_HINT} characters")
 
+    @staticmethod
+    def copy_text(value: object, path: str) -> None:
+        """Check the ``copy`` of a span: text, newlines allowed, no other control character."""
+        if (
+            not isinstance(value, str)
+            or not 0 < len(value) <= MAX_COPY_TEXT
+            or COPY_CONTROL_RE.search(value) is not None
+        ):
+            raise _fail(
+                path,
+                f"must be text of 1 to {MAX_COPY_TEXT} characters "
+                "with no control characters but newline",
+            )
+
     def link(self, value: object, path: str) -> None:
         link = self.obj(value, path, ("command",), ("args", "hint"))
         self.call_target(link, path)
@@ -203,6 +221,10 @@ class _Walk:
                     self.flag(span[key], _join(here, key))
             if "link" in span:
                 self.link(span["link"], _join(here, "link"))
+            if "copy" in span:
+                if "link" in span:
+                    raise _fail(_join(here, "copy"), "not allowed with link")
+                self.copy_text(span["copy"], _join(here, "copy"))
             if "countdown" in span:
                 self.end_time(span["countdown"], _join(here, "countdown"))
             if "format" in span:
@@ -284,6 +306,16 @@ class _Walk:
                 raise _fail(_join(here, "label"), "must be non-empty text")
             self.body(tab["body"], _join(here, "body"), depth + 1)
 
+    def details(self, value: dict[str, Any], path: str, depth: int) -> None:
+        node = self.obj(value, path, ("type", "summary", "body"), ("open",))
+        summary = self.obj(node["summary"], _join(path, "summary"), ("spans",), ("align",))
+        self.spans(summary["spans"], _join(path, "summary.spans"))
+        if "align" in summary:
+            self.align(summary["align"], _join(path, "summary.align"))
+        if "open" in node:
+            self.flag(node["open"], _join(path, "open"))
+        self.body(node["body"], _join(path, "body"), depth + 1)
+
     def node(self, value: object, path: str, depth: int) -> None:
         if depth > MAX_VIEW_DEPTH:
             raise _fail(path, f"nested deeper than {MAX_VIEW_DEPTH} levels")
@@ -297,6 +329,8 @@ class _Walk:
             self.table(value, path)
         elif kind == "tabs":
             self.tabs(value, path, depth)
+        elif kind == "details":
+            self.details(value, path, depth)
         else:
             raise _fail(path, f"unknown node type {str(kind)[:40]!r}")
 
@@ -401,8 +435,16 @@ class ViewBuilder:
         italic: bool = False,
         underline: bool = False,
         link: Mapping[str, Any] | None = None,
+        copy: str | None = None,  # reason: the format's key
     ) -> list[dict[str, Any]]:
-        """The spans of one line of text; the style flags and the link go on every span."""
+        """The spans of one line of text; the style flags, link and copy go on every span.
+
+        Raises:
+            ViewError: Both ``link`` and ``copy`` are given.
+
+        """
+        if link is not None and copy is not None:
+            raise _fail("spans.copy", "not allowed with link")
         found: list[dict[str, Any]] = []
         for source in self._to_spans(text):
             span = dict(source)
@@ -414,6 +456,8 @@ class ViewBuilder:
                 span["underline"] = True
             if link is not None:
                 span["link"] = self.link(link["command"], link.get("args"))
+            if copy is not None:
+                span["copy"] = copy
             found.append(span)
         return found
 
@@ -427,13 +471,16 @@ class ViewBuilder:
         italic: bool = False,
         underline: bool = False,
         link: Mapping[str, Any] | None = None,
+        copy: str | None = None,  # reason: the format's key
     ) -> dict[str, Any]:
         """One span that shows the time left until ``end`` (epoch seconds); ``text`` shows after.
 
         ``text`` is converted like any other and must give one span, which carries ``countdown``
         and ``format``.
         """
-        found = self.spans(text, bold=bold, italic=italic, underline=underline, link=link)
+        found = self.spans(
+            text, bold=bold, italic=italic, underline=underline, link=link, copy=copy
+        )
         if len(found) != 1:
             raise ViewError(f"countdown text must give one span, got {len(found)}")
         found[0]["countdown"] = end
@@ -455,10 +502,13 @@ class ViewBuilder:
         italic: bool = False,
         underline: bool = False,
         link: Mapping[str, Any] | None = None,
+        copy: str | None = None,  # reason: the format's key
     ) -> dict[str, Any]:
         """One line: ``text`` must hold no newline."""
         result: dict[str, Any] = {
-            "spans": self.spans(text, bold=bold, italic=italic, underline=underline, link=link)
+            "spans": self.spans(
+                text, bold=bold, italic=italic, underline=underline, link=link, copy=copy
+            )
         }
         if align is not None:
             result["align"] = align
@@ -472,10 +522,13 @@ class ViewBuilder:
         italic: bool = False,
         underline: bool = False,
         link: Mapping[str, Any] | None = None,
+        copy: str | None = None,  # reason: the format's key
     ) -> dict[str, Any]:
         """A text node; each argument is split at newlines into lines."""
         built = [
-            self.line(part, align, bold=bold, italic=italic, underline=underline, link=link)
+            self.line(
+                part, align, bold=bold, italic=italic, underline=underline, link=link, copy=copy
+            )
             for text in lines
             for part in (text.splitlines() or [""])
         ]
@@ -545,6 +598,26 @@ class ViewBuilder:
             "label": label,
             "body": [copy.deepcopy(dict(node)) for node in body],
         }
+
+    def details(
+        self,
+        summary: str | Mapping[str, Any],
+        *body: Mapping[str, Any],
+        open: bool = False,  # reason: the format's key
+    ) -> dict[str, Any]:
+        """A collapsible section: ``summary`` is always shown, ``body`` when it is expanded.
+
+        ``summary`` is text with ``@`` codes or a ``line`` result. ``open`` sets the initial
+        state and is sent only when true.
+        """
+        result: dict[str, Any] = {
+            "type": "details",
+            "summary": self._line_of(summary),
+            "body": [copy.deepcopy(dict(node)) for node in body],
+        }
+        if open:
+            result["open"] = True
+        return result
 
     @staticmethod
     def tabs(*tabs: Mapping[str, Any]) -> dict[str, Any]:
