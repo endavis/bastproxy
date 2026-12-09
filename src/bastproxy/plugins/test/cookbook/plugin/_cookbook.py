@@ -128,6 +128,12 @@ class CookbookPlugin(BasePlugin):
             text = f"*** {text} ***"
         elif style == "loud":
             text = text.upper()
+        self._count_visit()
+        # the status view shows the count, so tell the web clients it changed
+        if self.api("libs.api:api.exists")("plugins.core.web:web.provider.changed.raise"):
+            self.api("plugins.core.web:web.provider.changed.raise")(self.plugin_id, "status")
+        # adding the tab again makes open Plugin windows ask for its body again
+        self._add_tab()
         return CommandResult(True, [text])
 
     # I want to make output a web client can click

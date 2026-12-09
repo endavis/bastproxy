@@ -196,7 +196,7 @@ Details: [Events](plugin-developer-guide.md#events) and the [event system](claud
 
 ## I want to add a command
 
-A `_command_*` method that returns a `CommandResult`. Run it as `#bp.test.cookbook.greet Ann`.
+A `_command_*` method that returns a `CommandResult`. Run it as `#bp.test.cookbook.greet Ann`. The command also counts a visit (see "I want to keep data between restarts"), then tells web clients, so the status view and an open Visits tab show the new count.
 
 ```python
 from bastproxy.plugins.core.commands import AddArgument, AddParser, CommandResult
@@ -212,6 +212,12 @@ from bastproxy.plugins.core.commands import AddArgument, AddParser, CommandResul
             text = f"*** {text} ***"
         elif style == "loud":
             text = text.upper()
+        self._count_visit()
+        # the status view shows the count, so tell the web clients it changed
+        if self.api("libs.api:api.exists")("plugins.core.web:web.provider.changed.raise"):
+            self.api("plugins.core.web:web.provider.changed.raise")(self.plugin_id, "status")
+        # adding the tab again makes open Plugin windows ask for its body again
+        self._add_tab()
         return CommandResult(True, [text])
 ```
 

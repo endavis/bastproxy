@@ -425,3 +425,40 @@ def test_visits_tab_copy_span_copies_the_greet_command(tmp_path: Path) -> None:
     assert [span["text"] for span in copies] == ["#bp.test.cookbook.greet Ann"]
     assert copies[0]["copy"] == "#bp.test.cookbook.greet Ann"
     assert "link" not in copies[0]
+
+
+def test_greet_counts_a_visit_each_time(tmp_path: Path) -> None:
+    fake = Fake(tmp_path, {"plugins.core.commands:command.current.args.get": {"name": "Ann"}})
+    run(fake, "_command_greet")
+    assert fake.notes["visits"] == 1
+    run(fake, "_command_greet")
+    assert fake.notes["visits"] == 2
+
+
+def _greet_fake(tmp_path: Path, exists: bool) -> Fake:
+    return Fake(
+        tmp_path,
+        {
+            "plugins.core.commands:command.current.args.get": {"name": "Ann"},
+            "libs.api:api.exists": exists,
+        },
+    )
+
+
+def test_greet_refreshes_the_status_provider_and_the_tab(tmp_path: Path) -> None:
+    fake = _greet_fake(tmp_path, True)
+    run(fake, "_command_greet")
+    assert (
+        "plugins.core.web:web.provider.changed.raise",
+        (PLUGIN_ID, "status"),
+        {},
+    ) in fake.calls
+    assert "plugins.web.plugins:tab.add" in fake.names()
+
+
+def test_greet_makes_no_web_call_when_the_apis_are_missing(tmp_path: Path) -> None:
+    fake = _greet_fake(tmp_path, False)
+    run(fake, "_command_greet")
+    assert "plugins.core.web:web.provider.changed.raise" not in fake.names()
+    assert "plugins.web.plugins:tab.add" not in fake.names()
+    assert fake.notes["visits"] == 1
