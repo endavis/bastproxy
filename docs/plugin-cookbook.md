@@ -288,6 +288,8 @@ Details: [Writing a plugin](plugin-developer-guide.md#writing-a-plugin) and the 
 
 Register a command type with `hide_output=True`, queue it, and finish it when the last line of the reply arrives. `hide_end` closes the hiding window on that line. Only a command the queue sends is hidden; a command the user types never is.
 
+When the reply has no fixed last line but your plugin calls `command.finish` on its last line, pass `hide_close_on_text=True` instead of `hide_end`: after the finish, blank lines and the prompt stay hidden and the first line with text closes the window and is shown.
+
 ```python
     def _add_hidden_command(self) -> None:
         """Add a command type whose reply is hidden, and a trigger that ends it."""

@@ -40,6 +40,7 @@ class MudCmdType:
     hide_start: str | None = None
     hide_end: str | None = None
     hide_max: int = 500
+    hide_close_on_text: bool = False
 
 
 @dataclass(slots=True)
@@ -51,6 +52,7 @@ class HideWindow:
     start: re.Pattern[str]
     end: re.Pattern[str] | None
     max_lines: int
+    close_on_text: bool = False
     count: int = 0
     finished: bool = False
 
@@ -230,6 +232,14 @@ class MUDCmdsPlugin(BasePlugin):
                 command.finish, or at command.finish when no prompt has been seen.
             hide_max: line cap, an int of at least 1, 500 by default. Past it the
                 window closes, a warning is logged and the line is shown.
+            hide_close_on_text: bool, False by default. When True, and the window has
+                no hide_end, the first line with text after command.finish closes
+                the window and is shown; blank lines and the prompt line stay
+                hidden. Use it when the plugin calls command.finish on the last
+                line of the reply, so a line after it is not part of the reply.
+                Do not use it when the command finishes early and relies on the
+                prompt to close the window, as the lines left in the reply would
+                be shown. Ignored when hide_end is set.
 
         A regex that does not compile is logged as an error and nothing is added.
         An invalid hide_* value is logged as an error and nothing is added.
@@ -259,7 +269,10 @@ class MUDCmdsPlugin(BasePlugin):
         hide_start = kwargs.get("hide_start")
         hide_end = kwargs.get("hide_end")
         hide_max = kwargs.get("hide_max", 500)
-        if not self._valid_hide_args(cmdtype, hide_output, hide_start, hide_end, hide_max):
+        hide_close_on_text = kwargs.get("hide_close_on_text", False)
+        if not self._valid_hide_args(
+            cmdtype, hide_output, hide_start, hide_end, hide_max, hide_close_on_text
+        ):
             return
         owner = kwargs.get("owner") or self.api("libs.api:caller.owner.get")(
             ignore_owner_list=[self.plugin_id]
@@ -279,6 +292,7 @@ class MUDCmdsPlugin(BasePlugin):
                 hide_start=hide_start,
                 hide_end=hide_end,
                 hide_max=hide_max,
+                hide_close_on_text=hide_close_on_text,
             )
 
             self.api("plugins.core.events:event.add")(
@@ -306,7 +320,13 @@ class MUDCmdsPlugin(BasePlugin):
             )
 
     def _valid_hide_args(
-        self, cmdtype: str, hide_output: Any, hide_start: Any, hide_end: Any, hide_max: Any
+        self,
+        cmdtype: str,
+        hide_output: Any,
+        hide_start: Any,
+        hide_end: Any,
+        hide_max: Any,
+        hide_close_on_text: Any = False,
     ) -> bool:
         """Check the hide_* arguments of type.add, logging an error for a bad one."""
         logger = get_logger(self.plugin_id)
@@ -315,6 +335,14 @@ class MUDCmdsPlugin(BasePlugin):
                 "_api_type_add - command type %s has an invalid hide_output %r, it must be a bool",
                 cmdtype,
                 hide_output,
+            )
+            return False
+        if not isinstance(hide_close_on_text, bool):
+            logger.error(
+                "_api_type_add - command type %s has an invalid hide_close_on_text %r, "
+                "it must be a bool",
+                cmdtype,
+                hide_close_on_text,
             )
             return False
         for name, value in (("hide_start", hide_start), ("hide_end", hide_end)):
@@ -376,6 +404,16 @@ class MUDCmdsPlugin(BasePlugin):
                 return
             self._hide_armed = None
             self._hide_open = window = armed
+        if (
+            window.finished
+            and window.end is None
+            and window.close_on_text
+            and not is_prompt
+            and line.noansi.strip()
+        ):
+            # the reply ended at finish, so the first text line is not part of it
+            self._hide_open = None
+            return
         if window.count + 1 > window.max_lines:
             unclosed = (
                 "; the command finished but no prompt line closed the window, "
@@ -411,6 +449,7 @@ class MUDCmdsPlugin(BasePlugin):
             start=re.compile(ctype.hide_start or ctype.regex),
             end=re.compile(ctype.hide_end) if ctype.hide_end else None,
             max_lines=ctype.hide_max,
+            close_on_text=ctype.hide_close_on_text,
         )
 
     def _finish_hide(self, cmdt: QueuedCommand) -> None:

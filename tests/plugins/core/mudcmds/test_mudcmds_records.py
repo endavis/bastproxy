@@ -32,6 +32,7 @@ def test_mudcmdtype_fields_defaults_and_slots() -> None:
         "hide_start",
         "hide_end",
         "hide_max",
+        "hide_close_on_text",
     ]
     rec = MudCmdType(cmd="c", regex="^a$", ctype="t", owner=PID)
     assert rec.beforef is None

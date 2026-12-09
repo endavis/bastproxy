@@ -343,3 +343,104 @@ def test_cap_warning_unfinished_window_keeps_plain_text(
     messages = [r.getMessage() for r in caplog.records]
     assert any("t1" in m for m in messages)
     assert not any("no prompt line closed" in m for m in messages)
+
+
+def _reply_finished(stub: MagicMock) -> None:
+    """Open the window, hide a reply line, and finish on a non-prompt line."""
+    _queue(stub)
+    assert _feed(stub, "Name : x").send is False
+    assert _feed(stub, "last reply line").send is False
+    _finish(stub)
+
+
+def test_close_on_text_default_off_and_stored() -> None:
+    stub = _hide_stub()
+    assert stub.cmds["t1"].hide_close_on_text is False
+    stub = _hide_stub(hide_close_on_text=True)
+    assert stub.cmds["t1"].hide_close_on_text is True
+
+
+@pytest.mark.parametrize("value", ["yes", 1, None])
+def test_close_on_text_invalid_adds_nothing(value: Any, caplog: pytest.LogCaptureFixture) -> None:
+    stub, _ = _stub()
+    with caplog.at_level(logging.ERROR):
+        _add(stub, hide_close_on_text=value)
+    assert stub.cmds == {}
+    assert caplog.records
+
+
+def test_close_on_text_first_text_line_shown_and_closes() -> None:
+    stub = _hide_stub(hide_close_on_text=True)
+    stub._prompts_seen = True
+    _reply_finished(stub)
+    assert stub._hide_open is not None
+    assert _feed(stub, "").send is False
+    assert _feed(stub, "   ").send is False
+    assert _feed(stub, "Bob tells you hi").send is True
+    assert stub._hide_open is None
+    assert _feed(stub, "more text").send is True
+    assert _feed(stub, "<prompt>", prompt=True).send is True
+
+
+def test_close_on_text_blanks_and_prompt_hidden_then_closed() -> None:
+    stub = _hide_stub(hide_close_on_text=True)
+    stub._prompts_seen = True
+    _reply_finished(stub)
+    assert _feed(stub, "").send is False
+    assert _feed(stub, "<prompt>", prompt=True).send is False
+    assert stub._hide_open is None
+    assert _feed(stub, "after").send is True
+
+
+def test_close_on_text_prompt_after_text_is_shown() -> None:
+    stub = _hide_stub(hide_close_on_text=True)
+    stub._prompts_seen = True
+    _reply_finished(stub)
+    assert _feed(stub, "text").send is True
+    assert _feed(stub, "<prompt>", prompt=True).send is True
+
+
+def test_close_on_text_off_hides_text_until_prompt() -> None:
+    stub = _hide_stub()
+    stub._prompts_seen = True
+    _reply_finished(stub)
+    assert _feed(stub, "").send is False
+    assert _feed(stub, "Bob tells you hi").send is False
+    assert stub._hide_open is not None
+    assert _feed(stub, "<prompt>", prompt=True).send is False
+    assert stub._hide_open is None
+    assert _feed(stub, "after").send is True
+
+
+def test_close_on_text_finish_on_prompt_line_unchanged() -> None:
+    stub = _hide_stub(hide_close_on_text=True)
+    _queue(stub)
+    assert _feed(stub, "Name : x").send is False
+    stub._prompts_seen = True
+    assert _feed(stub, "<prompt>", prompt=True).send is False
+    _finish(stub)
+    assert stub._hide_open is None
+    assert _feed(stub, "after").send is True
+
+
+def test_close_on_text_hide_end_takes_precedence() -> None:
+    stub = _hide_stub(hide_close_on_text=True, hide_end="^End")
+    stub._prompts_seen = True
+    _reply_finished(stub)
+    assert _feed(stub, "still reply").send is False
+    assert _feed(stub, "End").send is False
+    assert _feed(stub, "after").send is True
+
+
+def test_close_on_text_hide_max_unchanged(caplog: pytest.LogCaptureFixture) -> None:
+    stub = _hide_stub(hide_close_on_text=True, hide_max=3)
+    stub._prompts_seen = True
+    _queue(stub)
+    assert _feed(stub, "Name : x").send is False
+    assert _feed(stub, "reply").send is False
+    _finish(stub)
+    assert _feed(stub, "").send is False
+    with caplog.at_level(logging.WARNING):
+        assert _feed(stub, "").send is True
+    assert stub._hide_open is None
+    assert any("cap" in r.getMessage() for r in caplog.records)

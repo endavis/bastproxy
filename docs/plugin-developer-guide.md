@@ -809,6 +809,12 @@ sends is hidden; a command the user types never is.
   unmarked prompt, such as a second prompt format like a battle prompt, does not close a finished
   window. The window then hides later lines until `hide_max`, and the cap warning says the command
   finished but no prompt closed the window.
+- `hide_close_on_text` (a bool, default `False`) makes a finished window with no `hide_end` close at
+  the first line with text instead of waiting for a prompt. Blank lines and the prompt line stay
+  hidden, and the line with text is shown. Use it when your plugin calls `command.finish` on the
+  last line of the reply, so whatever follows is not part of it. Do not use it when the command
+  finishes early and relies on the prompt to close the window: the rest of the reply would be
+  shown. It is ignored when `hide_end` is set.
 - `hide_max` (an int of at least 1, default 500) caps the hidden lines. Past it the window closes,
   a warning names the type, and the line is shown.
 - The window closes on a timeout, a disconnect, `type.remove`, plugin unload and `fixqueue`.
