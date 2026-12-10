@@ -824,3 +824,74 @@ def test_the_builder_refuses_a_bad_copy_in_a_view(builder: ViewBuilder) -> None:
         builder.view(builder.text("a", copy=""))
     with pytest.raises(ViewError, match="copy"):
         builder.view(builder.text("a", copy="a\x00"))
+
+
+# --- tab selected and span labels (#1043) ---
+
+
+def tabs_view(**changes: Any) -> dict[str, Any]:
+    node: dict[str, Any] = {"type": "tabs", "tabs": [tab("a"), tab("b")]}
+    node.update(changes)
+    return view(node)
+
+
+def labelled(label: Any) -> dict[str, Any]:
+    return view({"type": "tabs", "tabs": [{**tab("a"), "label": label}]})
+
+
+TABS_OK: list[tuple[str, dict[str, Any]]] = [
+    ("no selected", tabs_view()),
+    ("selected first", tabs_view(selected="a")),
+    ("selected second", tabs_view(selected="b")),
+    ("span label", labelled([span(text="Quest: ", fg=2), span(text="12m", bold=True)])),
+    ("span label with a link", labelled([span(link={"command": "c"})])),
+]
+
+TABS_BAD: list[tuple[str, dict[str, Any], str]] = [
+    ("selected unknown", tabs_view(selected="z"), "selected"),
+    ("selected empty", tabs_view(selected=""), "selected"),
+    ("selected number", tabs_view(selected=1), "selected"),
+    ("selected none", tabs_view(selected=None), "selected"),
+    ("selected without tabs", view({"type": "tabs", "tabs": [], "selected": "a"}), "selected"),
+    ("empty span label", labelled([]), "label"),
+    ("number label", labelled(5), "label"),
+    ("empty text label", labelled(""), "label"),
+    ("span label bad span", labelled([{"text": "x"}]), "label[0]"),
+    ("span label newline", labelled([span(text="a\nb")]), "label[0].text"),
+    ("span label not spans", labelled(["x"]), "label[0]"),
+]
+
+
+@pytest.mark.parametrize(("label", "data"), TABS_OK, ids=[b[0] for b in TABS_OK])
+def test_a_valid_tabs_view_passes(label: str, data: dict[str, Any]) -> None:
+    validate_view(data)
+
+
+@pytest.mark.parametrize(("label", "data", "where"), TABS_BAD, ids=[b[0] for b in TABS_BAD])
+def test_an_invalid_tabs_view_is_refused(label: str, data: dict[str, Any], where: str) -> None:
+    with pytest.raises(ViewError, match=re.escape(where)):
+        validate_view(data)
+
+
+def test_the_builder_sends_selected_only_when_set(builder: ViewBuilder) -> None:
+    assert "selected" not in builder.tabs(builder.tab("a", "A"))
+    assert builder.tabs(builder.tab("a", "A"), selected="a")["selected"] == "a"
+
+
+def test_the_builder_keeps_a_string_label_and_copies_span_labels(builder: ViewBuilder) -> None:
+    assert builder.tab("a", "A")["label"] == "A"
+    spans = builder.spans("@RHot")
+    made = builder.tab("a", spans)
+    assert made["label"] == spans
+    assert made["label"] is not spans
+
+
+def test_the_builder_refuses_a_selected_that_names_no_tab(builder: ViewBuilder) -> None:
+    node = builder.tabs(builder.tab("a", "A"), selected="b")
+    with pytest.raises(ViewError, match="selected"):
+        builder.view(node)
+
+
+def test_the_builder_accepts_span_labels_and_selected(builder: ViewBuilder) -> None:
+    node = builder.tabs(builder.tab("a", builder.spans("@RHot")), selected="a")
+    assert builder.view(node)["body"][0]["selected"] == "a"

@@ -341,8 +341,20 @@
           "pattern": "^[a-z0-9_-]+$"
         },
         "label": {
-          "type": "string",
-          "minLength": 1
+          "description": "The tab's text: plain text, or a list of spans to colour it.",
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/vspan"
+              }
+            }
+          ]
         },
         "body": {
           "type": "array",
@@ -371,6 +383,11 @@
           "items": {
             "$ref": "#/$defs/tab"
           }
+        },
+        "selected": {
+          "description": "The id of the tab a client shows; a client applies it when its value changes. It must be the id of one of this node's tabs. JSON Schema cannot express that, so the schema only types it and validate_view checks it.",
+          "type": "string",
+          "pattern": "^[a-z0-9_-]+$"
         }
       },
       "required": [

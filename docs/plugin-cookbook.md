@@ -401,6 +401,46 @@ Pass `header_rows=` to `builder.view` with a `header`. A client then draws the h
 
 Details: the [web system](claude/web_system.md#views).
 
+### I want a view whose tabs have coloured labels and a selected tab
+
+Give `builder.tab` a list of spans (from `builder.spans`, so `@` colour codes work) instead of text to colour its label, and pass `selected=` to `builder.tabs` with the id of the tab a client should show. `selected` must name one of the node's tabs, or `builder.view` raises `ViewError`. A client applies it when its value changes, so the user can still click another tab in between. Both fields are optional, and a client that does not know them shows the tabs as before. Run `#bp.test.cookbook.tabs two`, or `#bp.test.cookbook.tabs three "@RHot @Gtab"`, to change the selected tab and a label of this example.
+
+```python
+    @RegisterPluginHook("after_load", priority=60)
+    def _phook_cookbook_add_tabs_view(self) -> None:
+        """Publish the view with three tabs."""
+        self.api("plugins.core.web:web.provider.add")(
+            self.plugin_id, "tabs", self._tabs_snapshot, kind="view", title="Cookbook tabs"
+        )
+
+    @AddParser(description="select a tab of the cookbook tabs view and optionally relabel it")
+    @AddArgument("tab", help="the tab to select", choices=["one", "two", "three"])
+    @AddArgument("label", help="new label for the tab, with @ colour codes", nargs="?", default="")
+    def _command_tabs(self) -> CommandResult:
+        """Select a tab, change its label if one is given, and tell web clients."""
+        args = self.api("plugins.core.commands:command.current.args.get")()
+        self.tabs_selected = args["tab"]
+        if args["label"]:
+            self.tab_labels[args["tab"]] = args["label"]
+        self.api("plugins.core.web:web.provider.changed.raise")(self.plugin_id, "tabs")
+        return CommandResult(True, [f"The selected tab is now {self.tabs_selected}"])
+
+    def _tabs_snapshot(self) -> dict[str, Any]:
+        """Build the view; each label is spans, so it can carry colour."""
+        builder = ViewBuilder(self.api("plugins.core.colors:colorcode.to.spans"))
+        tabs = [
+            builder.tab(
+                name,
+                builder.spans(self.tab_labels[name]),
+                builder.text(f"This is the {name} tab."),
+            )
+            for name in ("one", "two", "three")
+        ]
+        return builder.view(builder.tabs(*tabs, selected=self.tabs_selected), title="Cookbook tabs")
+```
+
+Details: the [web system](claude/web_system.md#views).
+
 ### I want to add a tab to my plugin's window
 
 `plugins.web.plugins:tab.add` adds a view tab to your plugin's window in the web client, after the API tab. The builder returns body nodes and runs each time a client asks. The plugin that serves the tab loads on its own while the web client is on, so the example adds the tab again when it loads after yours, and does nothing when it is not there.

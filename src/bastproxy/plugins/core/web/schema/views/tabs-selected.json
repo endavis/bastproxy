@@ -1,0 +1,70 @@
+{
+  "v": 1,
+  "type": "view",
+  "body": [
+    {
+      "type": "tabs",
+      "selected": "quests",
+      "tabs": [
+        {
+          "type": "tab",
+          "id": "quests",
+          "label": [
+            {
+              "text": "Quest: ",
+              "fg": 10,
+              "bg": null,
+              "bold": false
+            },
+            {
+              "text": "12m",
+              "fg": 11,
+              "bg": null,
+              "bold": true
+            }
+          ],
+          "body": [
+            {
+              "type": "text",
+              "lines": [
+                {
+                  "spans": [
+                    {
+                      "text": "A quest is running.",
+                      "fg": null,
+                      "bg": null,
+                      "bold": false
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "tab",
+          "id": "campaigns",
+          "label": "Campaigns",
+          "body": [
+            {
+              "type": "text",
+              "lines": [
+                {
+                  "spans": [
+                    {
+                      "text": "No campaign.",
+                      "fg": null,
+                      "bg": null,
+                      "bold": false
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "title": "Tabs with a selected tab"
+}

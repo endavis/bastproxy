@@ -36,6 +36,8 @@ class CookbookPlugin(BasePlugin):
         self.last_vitals: dict[str, Any] = {}
         self.last_greeted = ""
         self.header_size = "short"
+        self.tabs_selected = "one"
+        self.tab_labels = {"one": "One", "two": "Two", "three": "Three"}
 
     # I want to react to a line the MUD sends
     @RegisterPluginHook("after_load")
@@ -266,6 +268,39 @@ class CookbookPlugin(BasePlugin):
             header=texts[self.header_size],
             header_rows=2,
         )
+
+    # I want a view whose tabs have coloured labels and a selected tab
+    @RegisterPluginHook("after_load", priority=60)
+    def _phook_cookbook_add_tabs_view(self) -> None:
+        """Publish the view with three tabs."""
+        self.api("plugins.core.web:web.provider.add")(
+            self.plugin_id, "tabs", self._tabs_snapshot, kind="view", title="Cookbook tabs"
+        )
+
+    @AddParser(description="select a tab of the cookbook tabs view and optionally relabel it")
+    @AddArgument("tab", help="the tab to select", choices=["one", "two", "three"])
+    @AddArgument("label", help="new label for the tab, with @ colour codes", nargs="?", default="")
+    def _command_tabs(self) -> CommandResult:
+        """Select a tab, change its label if one is given, and tell web clients."""
+        args = self.api("plugins.core.commands:command.current.args.get")()
+        self.tabs_selected = args["tab"]
+        if args["label"]:
+            self.tab_labels[args["tab"]] = args["label"]
+        self.api("plugins.core.web:web.provider.changed.raise")(self.plugin_id, "tabs")
+        return CommandResult(True, [f"The selected tab is now {self.tabs_selected}"])
+
+    def _tabs_snapshot(self) -> dict[str, Any]:
+        """Build the view; each label is spans, so it can carry colour."""
+        builder = ViewBuilder(self.api("plugins.core.colors:colorcode.to.spans"))
+        tabs = [
+            builder.tab(
+                name,
+                builder.spans(self.tab_labels[name]),
+                builder.text(f"This is the {name} tab."),
+            )
+            for name in ("one", "two", "three")
+        ]
+        return builder.view(builder.tabs(*tabs, selected=self.tabs_selected), title="Cookbook tabs")
 
     # I want to add a tab to my plugin's window
     @RegisterPluginHook("after_load")

@@ -33,6 +33,8 @@ class Fake:
         self.last_vitals: dict[str, Any] = {}
         self.last_greeted = ""
         self.header_size = "short"
+        self.tabs_selected = "one"
+        self.tab_labels = {"one": "One", "two": "Two", "three": "Three"}
 
     def api(self, name: str) -> Any:
         def call(*args: Any, **kwargs: Any) -> Any:
@@ -497,3 +499,46 @@ def test_header_command_sets_the_size_and_tells_web_clients(tmp_path: Path) -> N
         (PLUGIN_ID, "header"),
         {},
     )
+
+
+def test_tabs_provider_is_added_as_a_view(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    run(fake, "_phook_cookbook_add_tabs_view")
+    name, args, kwargs = fake.calls[0]
+    assert name == "plugins.core.web:web.provider.add"
+    assert args[:2] == (PLUGIN_ID, "tabs")
+    assert kwargs == {"kind": "view", "title": "Cookbook tabs"}
+
+
+def test_tabs_view_has_span_labels_and_the_selected_tab(tmp_path: Path) -> None:
+    fake = _view_fake(tmp_path)
+    fake.tabs_selected = "two"
+    fake.tab_labels["three"] = "@RHot"
+    result = run(fake, "_tabs_snapshot")
+    validate_view(result)
+    node = result["body"][0]
+    assert node["selected"] == "two"
+    assert [tab["id"] for tab in node["tabs"]] == ["one", "two", "three"]
+    assert all(isinstance(tab["label"], list) for tab in node["tabs"])
+
+
+def test_tabs_command_selects_relabels_and_tells_web_clients(tmp_path: Path) -> None:
+    returns = {"plugins.core.commands:command.current.args.get": {"tab": "three", "label": "@RX"}}
+    fake = Fake(tmp_path, returns)
+    result = run(fake, "_command_tabs")
+    assert result.success
+    assert fake.tabs_selected == "three"
+    assert fake.tab_labels["three"] == "@RX"
+    assert fake.calls[-1] == (
+        "plugins.core.web:web.provider.changed.raise",
+        (PLUGIN_ID, "tabs"),
+        {},
+    )
+
+
+def test_tabs_command_without_a_label_keeps_the_labels(tmp_path: Path) -> None:
+    returns = {"plugins.core.commands:command.current.args.get": {"tab": "two", "label": ""}}
+    fake = Fake(tmp_path, returns)
+    run(fake, "_command_tabs")
+    assert fake.tabs_selected == "two"
+    assert fake.tab_labels == {"one": "One", "two": "Two", "three": "Three"}
