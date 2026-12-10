@@ -286,6 +286,8 @@ Every option negotiation on the MUD link and on each client link makes a `Telnet
 
 **Link id.** telnetlib3 creates the `ClientConnection` only after negotiation, so the first negotiations come before a client uuid exists. The writer carries `link_id`: `"mud"` on the client side, a fresh uuid on the server side. `ClientConnection` adopts it as its `uuid`, so a client link's negotiation records, data logger and registered client share one id.
 
+**Network data log (#1034).** The same `_record` hook writes each negotiation to the network data log (`gmcp_*` and `negotiation_*` lines on `data.mud` or `data.client.<uuid>`), after the `Char.Login` redaction and in its own try/except, so a logging failure never reaches the parser or stops the record. See [Logging System](logging_system.md#network-data-log).
+
 **Not recorded.** Two-byte commands (GA, EOR, NOP): a prompt already shows as `NetworkDataLine.is_prompt`, and one record per prompt would push the negotiation records out of the pending cap. Raw wire bytes are out of scope ([ADR-0005](../decisions/0005-record-tracking-scope-change-contents-retention-and-cost.md) point 1); each record keeps only its own IAC sequence.
 
 **Retention.** The records are data records (`retention_root = False`). One made while a processing record is active joins its tree; otherwise it is a pending record under `MAX_PENDING`.

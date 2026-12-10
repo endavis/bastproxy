@@ -201,6 +201,7 @@ class SocketClient:
         self.bytes_received = 0
         self.mxp_enabled = False
         self.data_logger = logging.getLogger(f"data.client.{self.uuid}")
+        self.data_logger.info("%-12s : %s", "client_open", f"{self.conn_type} {addr}:{port}")
         self.queue: asyncio.Queue[NetworkDataLine] = asyncio.Queue(OUTPUT_QUEUE_LIMIT)
         self.task: asyncio.Task[None] | None = None
         # the buffered output sent before the live lines
@@ -285,6 +286,7 @@ class SocketClient:
                 return
             line.was_sent = True
             self.lines_sent += 1
+            self.data_logger.info("%-12s : %s", "client_write", line.line)
 
     def _mud_echo_off(self) -> bool:
         mud_connection = self.api("plugins.core.proxy:mud.connection.get")()

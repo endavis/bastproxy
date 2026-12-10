@@ -123,6 +123,7 @@ class ClientConnection:
         self.writer: TelnetWriterUnicode = writer
         self.telnet_server: TelnetServer | None = self.writer.protocol
         self.data_logger = logging.getLogger(f"data.client.{self.uuid}")
+        self.data_logger.info("%-12s : %s", "client_open", f"{conn_type} {addr}:{port}")
         self.max_lines_to_process = 15
         self.lines_sent: int = 0
         self.lines_received: int = 0

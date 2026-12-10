@@ -24,6 +24,7 @@ from bastproxy.plugins.core.log import get_toplevel
 from bastproxy.plugins.core.log.libs._custom_logger import (
     ARCHIVE_RETENTION_SETTING,
     DEFAULT_ARCHIVE_RETENTION_DAYS,
+    NETWORKDATA_GMCP_EXCLUDE_SETTING,
     NETWORKDATA_LOG_SETTING,
     archive_target,
     is_valid_type_name,
@@ -161,6 +162,14 @@ class LogPlugin(BasePlugin):
             bool,
             "write networkdata/networkdata.log, which holds the MUD and client traffic "
             "(passwords are masked, tells and channels are not)",
+        )
+        self.api("plugins.core.settings:setting.add")(
+            self.plugin_id,
+            NETWORKDATA_GMCP_EXCLUDE_SETTING,
+            "",
+            str,
+            "comma separated GMCP packages (for example Char.Vitals,Room.Info) left out of "
+            "networkdata.log; an empty list logs them all",
         )
 
     @AddAPI("log.level.color.get", description="get the color for a log level")

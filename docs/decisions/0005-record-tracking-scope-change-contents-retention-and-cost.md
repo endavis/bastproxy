@@ -128,6 +128,10 @@ The repo admin decided on 2026-11-09:
     - #237: enums;
     - #47 and #48: the lock and in-place mutations.
 
+## Amendment 2026-12-10 (#1034)
+
+Item 6 is now true for GMCP, telnet negotiation and web output: the network data log also holds `gmcp_*` and `negotiation_*` lines for the MUD and each client link, and `client_write` and `client_open` lines for web clients. It keeps the redaction (`Char.Login` is logged as `REDACTED`, input typed with echo off stays masked) and has a `networkdata_gmcp_exclude` setting for noisy packages. See [Logging System: Network data log](../claude/logging_system.md#network-data-log).
+
 ## Related Issues
 
 - #79 (this decision)
@@ -142,6 +146,7 @@ The repo admin decided on 2026-11-09:
 - #229 to #239 (the audit findings)
 - #241
 - #83 (telnet negotiation records; implementation in [Record System: Telnet negotiation records](../claude/record_system.md#telnet-negotiation-records))
+- #1034 (GMCP, negotiation and web traffic in the network data log; see [Logging System](../claude/logging_system.md#network-data-log))
 - #237 (enums; implements point 8 in [Record System](../claude/record_system.md#updates); message_type was removed in #43)
 
 ## Related Documentation

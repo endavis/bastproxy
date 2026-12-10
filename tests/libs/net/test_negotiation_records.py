@@ -3,7 +3,7 @@
 import asyncio
 import collections
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -31,6 +31,7 @@ from bastproxy.libs.net.mud import MudTelnetClient
 from bastproxy.libs.net.negotiation import RecordingTelnetWriter, parse_iac
 from bastproxy.libs.net.server import CustomTelnetServer, create_server
 from bastproxy.libs.records import RMANAGER, TelnetNegotiation
+from bastproxy.libs.records.enums import Direction
 
 IS = b"\x00"
 SEND = b"\x01"
@@ -480,3 +481,152 @@ def test_will_for_a_builtin_option_still_goes_to_telnetlib3() -> None:
     writer.handle_will(NAWS)
     writer.send_iac.assert_called_once_with(IAC + DO + NAWS)  # type: ignore[attr-defined]
     assert writer.remote_option.enabled(NAWS) is True
+
+
+# network data log (#1034) -------------------------------------------------
+
+
+class _Collect(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__(logging.DEBUG)
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
+@pytest.fixture
+def netlog() -> Iterator[Callable[[str], _Collect]]:
+    """Attach a collecting handler to a named data logger (it does not propagate in a run)."""
+    attached: list[tuple[logging.Logger, _Collect, int]] = []
+
+    def attach(name: str) -> _Collect:
+        target = logging.getLogger(name)
+        handler = _Collect()
+        attached.append((target, handler, target.level))
+        target.addHandler(handler)
+        target.setLevel(logging.INFO)
+        return handler
+
+    yield attach
+    for target, handler, level in attached:
+        target.removeHandler(handler)
+        target.setLevel(level)
+
+
+def _lines(handler: _Collect) -> list[str]:
+    return [r.getMessage() for r in handler.records]
+
+
+def _link_writer(link: str) -> RecordingTelnetWriter:
+    writer = _writer()
+    writer.link_id = link
+    return writer
+
+
+@pytest.mark.parametrize(
+    ("direction", "name"),
+    [(Direction.RECEIVED, "gmcp_from_mud"), (Direction.SENT, "gmcp_to_mud")],
+)
+def test_gmcp_on_the_mud_link_is_logged(
+    netlog: Callable[[str], _Collect], direction: Direction, name: str
+) -> None:
+    handler = netlog("data.mud")
+    payload = b'Test.Pkg {"a": 1}'
+    _writer()._record(direction, "SB", GMCP, payload, b"")
+    assert _lines(handler) == [f'{name:<12} : Test.Pkg {{"a": 1}}']
+    assert handler.records[0].gmcp_package == "Test.Pkg"  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    ("direction", "name"),
+    [(Direction.RECEIVED, "gmcp_from_client"), (Direction.SENT, "gmcp_to_client")],
+)
+def test_gmcp_on_a_client_link_is_logged(
+    netlog: Callable[[str], _Collect], direction: Direction, name: str
+) -> None:
+    handler = netlog("data.client.abc123")
+    mud = netlog("data.mud")
+    _link_writer("abc123")._record(direction, "SB", GMCP, b"Test.Pkg 1", b"")
+    assert _lines(handler) == [f"{name:<12} : Test.Pkg 1"]
+    assert mud.records == []
+
+
+def test_gmcp_login_is_logged_redacted(netlog: Callable[[str], _Collect]) -> None:
+    handler = netlog("data.mud")
+    body = b'Char.Login {"name": "madeupname", "credential": "madeupsecret"}'
+    _writer()._record(Direction.SENT, "SB", GMCP, body, b"")
+    assert len(handler.records) == 1
+    text = handler.records[0].getMessage()
+    assert "madeupsecret" not in text
+    assert "madeupname" not in text
+    assert "REDACTED" in text.upper()
+
+
+@pytest.mark.parametrize(
+    ("command", "option", "text"),
+    [
+        ("WILL", GMCP, "WILL GMCP"),
+        ("WONT", GMCP, "WONT GMCP"),
+        ("DO", ECHO, "DO ECHO"),
+        ("DONT", ECHO, "DONT ECHO"),
+    ],
+)
+def test_each_verb_is_logged(
+    netlog: Callable[[str], _Collect], command: str, option: bytes, text: str
+) -> None:
+    handler = netlog("data.mud")
+    _writer()._record(Direction.RECEIVED, command, option, b"", b"")
+    _writer()._record(Direction.SENT, command, option, b"", b"")
+    assert _lines(handler) == [
+        f"{'negotiation_from_mud':<12} : {text}",
+        f"{'negotiation_to_mud':<12} : {text}",
+    ]
+    assert not hasattr(handler.records[0], "gmcp_package")
+
+
+def test_negotiation_on_a_client_link(netlog: Callable[[str], _Collect]) -> None:
+    handler = netlog("data.client.link9")
+    _link_writer("link9")._record(Direction.SENT, "DO", NAWS, b"", b"")
+    _link_writer("link9")._record(Direction.RECEIVED, "WILL", NAWS, b"", b"")
+    assert _lines(handler) == [
+        f"{'negotiation_to_client':<12} : DO NAWS",
+        f"{'negotiation_from_client':<12} : WILL NAWS",
+    ]
+
+
+def test_other_sb_is_logged_and_truncated(netlog: Callable[[str], _Collect]) -> None:
+    handler = netlog("data.mud")
+    writer = _writer()
+    writer._record(Direction.RECEIVED, "SB", TTYPE, IS + b"xterm", b"")
+    writer._record(Direction.RECEIVED, "SB", TTYPE, b"A" * 300, b"")
+    short, long = _lines(handler)
+    assert short.endswith(f"SB TTYPE {(IS + b'xterm')!r}")
+    assert long.endswith(f"{(b'A' * 200)!r} ...")
+    assert "A" * 201 not in long
+
+
+def test_gmcp_with_bad_utf8_is_logged(netlog: Callable[[str], _Collect]) -> None:
+    handler = netlog("data.mud")
+    _writer()._record(Direction.RECEIVED, "SB", GMCP, b"Test.Pkg \xff", b"")
+    assert _lines(handler)[0].endswith("Test.Pkg �")
+
+
+def test_go_ahead_and_nop_never_reach_the_log(netlog: Callable[[str], _Collect]) -> None:
+    handler = netlog("data.mud")
+    writer = _writer()
+    for command, option, data, raw in parse_iac(IAC + b"\xf9" + IAC + b"\xf1"):
+        writer._record(Direction.RECEIVED, command, option, data, raw)
+    assert handler.records == []
+
+
+def test_a_logging_failure_does_not_break_negotiation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(_name: str | None = None) -> logging.Logger:
+        raise RuntimeError("no logger")
+
+    monkeypatch.setattr(neg_mod, "logging", MagicMock(getLogger=boom))
+    writer = _writer()
+    writer._record(Direction.RECEIVED, "DO", ECHO, b"", IAC + DO + ECHO)
+    assert ("received", "DO", "ECHO", b"") in _seen()

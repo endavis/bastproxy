@@ -1,7 +1,9 @@
 """A client socket as a proxy client: output as spans, input to the MUD (#844)."""
 
 import asyncio
+import contextlib
 import json
+import logging
 import types
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -900,3 +902,95 @@ async def test_logged_out_only_when_the_session_ended(
     sockets.closed(sock)  # type: ignore[arg-type]
     await _settle()
     assert client.logged_out is expected
+
+
+# network data log (#1034) ---------------------------------------------------
+
+
+class _Collect(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__(logging.DEBUG)
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.messages.append(record.getMessage())
+
+
+@contextlib.contextmanager
+def _collect(client: SocketClient) -> Iterator[_Collect]:
+    handler = _Collect()
+    client.data_logger.addHandler(handler)
+    client.data_logger.setLevel(logging.INFO)
+    try:
+        yield handler
+    finally:
+        client.data_logger.removeHandler(handler)
+
+
+async def test_client_open_is_logged(env: Env) -> None:
+    handler = _Collect()
+    original = logging.Logger.info
+
+    def spy(self: logging.Logger, msg: object, *args: Any, **kwargs: Any) -> None:
+        if self.name.startswith("data.client."):
+            handler.messages.append(str(msg) % args)
+        original(self, msg, *args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(logging.Logger, "info", spy)
+        sockets, _sock, _client = _open(env)
+    assert handler.messages == [f"{'client_open':<12} : websocket 1.2.3.4:99"]
+    sockets.close()
+
+
+async def test_live_output_is_logged_as_client_write(env: Env) -> None:
+    sockets, _sock, client = _open_with(None)
+    assert client.task is not None
+    client.task.cancel()
+    await _settle()
+    client.connected = True
+    client.send_to(_line("hello"))
+    with _collect(client) as handler:
+        await asyncio.wait_for(_run_writer(client), 0.1)
+    assert handler.messages == [f"{'client_write':<12} : hello"]
+    sockets.close()
+
+
+async def test_replay_is_not_logged_as_client_write(env: Env) -> None:
+    buffer = OutputBuffer(10)
+    buffer.add(_payload("old"))
+    sockets, _sock, client = _open_with(buffer)
+    assert client.task is not None
+    client.task.cancel()
+    await _settle()
+    client.connected = True
+    with _collect(client) as handler:
+        await asyncio.wait_for(_run_writer(client), 0.1)
+    assert handler.messages == []
+    sockets.close()
+
+
+async def test_a_failed_send_is_not_logged(env: Env) -> None:
+    sockets, sock, client = _open_with(None)
+    assert client.task is not None
+    client.task.cancel()
+    await _settle()
+    sock.open = False
+    client.connected = True
+    client.send_to(_line("lost"))
+    with _collect(client) as handler:
+        await asyncio.wait_for(_run_writer(client), 0.1)
+    assert handler.messages == []
+    sockets.close()
+
+
+async def test_input_is_logged_masked_while_echo_is_off(env: Env) -> None:
+    sockets, _sock, client = _open(env)
+    with _collect(client) as handler:
+        client.handle_input({"text": "visible"})
+        env.echo_off = True
+        client.handle_input({"text": "madeupsecret"})
+    assert len(handler.messages) == 2
+    assert handler.messages[0].endswith("visible")
+    assert "madeupsecret" not in handler.messages[1]
+    sockets.close()

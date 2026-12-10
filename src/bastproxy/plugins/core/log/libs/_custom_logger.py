@@ -232,6 +232,7 @@ ARCHIVE_DIR = "archive"
 DEFAULT_ARCHIVE_RETENTION_DAYS = 30
 ARCHIVE_RETENTION_SETTING = "archive_retention_days"
 NETWORKDATA_LOG_SETTING = "networkdata_log"
+NETWORKDATA_GMCP_EXCLUDE_SETTING = "networkdata_gmcp_exclude"
 LOG_PLUGIN_ID = "plugins.core.log"
 TYPE_FILES_DIR = "types"
 _SECONDS_PER_DAY = 86400
@@ -433,10 +434,38 @@ class ArchivingFileHandler(PrivateFileMixin, ArchivingMixin):
         self.archive = archive
 
 
+def parse_package_list(value: object) -> set[str]:
+    """The lower-cased package names in a comma separated setting; a non-str is empty."""
+    if not isinstance(value, str):
+        return set()
+    return {part.strip().lower() for part in value.split(",") if part.strip()}
+
+
 class NetworkDataFileHandler(ArchivingFileHandler):
-    """The network data log. The ``networkdata_log`` setting turns it off."""
+    """The network data log. The ``networkdata_log`` setting turns it off.
+
+    The ``networkdata_gmcp_exclude`` setting lists GMCP packages whose messages are left out.
+    """
+
+    def _gmcp_excluded(self, record: logging.LogRecord) -> bool:
+        """True when the record is a GMCP message whose package is in the exclude setting."""
+        package = getattr(record, "gmcp_package", None)
+        if not isinstance(package, str):
+            return False
+        try:
+            if not self.api("libs.api:api.exists")("plugins.core.settings:setting.get"):
+                return False
+            value = self.api("plugins.core.settings:setting.get")(
+                LOG_PLUGIN_ID, NETWORKDATA_GMCP_EXCLUDE_SETTING
+            )
+        except Exception:
+            traceback.print_exc(file=sys.stderr)
+            return False
+        return package.lower() in parse_package_list(value)
 
     def emit(self, record: logging.LogRecord) -> None:
+        if self._gmcp_excluded(record):
+            return
         try:
             if self.api("libs.api:api.exists")("plugins.core.settings:setting.get") and not (
                 self.api("plugins.core.settings:setting.get")(
