@@ -18,6 +18,7 @@ sequence as ``raw``.
 
 # Standard Library
 import collections
+import logging
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 from uuid import uuid4
@@ -50,6 +51,8 @@ from bastproxy.libs.records.rtypes.telnet import TelnetNegotiation
 logger = get_logger(__name__)
 
 MUD_LINK_ID = "mud"
+# how many bytes of a non-GMCP subnegotiation the network data log shows
+_LOG_SB_LIMIT = 200
 _VERBS: dict[bytes, str] = {DO: "DO", DONT: "DONT", WILL: "WILL", WONT: "WONT"}
 
 # (command, option, data, raw)
@@ -194,6 +197,36 @@ class RecordingTelnetWriter(TelnetWriterUnicode):
     # The MUD link uses it to start the TTYPE cycle again (#547).
     dont_callback: Callable[[bytes], None] | None = None
 
+    def _log_traffic(self, direction: Direction, command: str, option: bytes, data: bytes) -> None:
+        """Write the negotiation to the network data log: ``data.mud`` or ``data.client.<id>``.
+
+        GMCP is logged as ``gmcp_<from|to>_<mud|client> : <package> <json>``, everything else as
+        ``negotiation_...``. ``data`` is already redacted for a GMCP login. A failure here is
+        logged and never reaches the parser.
+        """
+        try:
+            on_mud = self.link_id == MUD_LINK_ID
+            where = "mud" if on_mud else "client"
+            way = "from" if direction == Direction.RECEIVED else "to"
+            target = "data.mud" if on_mud else f"data.client.{self.link_id}"
+            package: str | None = None
+            if command == "SB" and option == GMCP:
+                text = data.decode("utf-8", errors="replace")
+                package = text.split(" ", 1)[0]
+                name = f"gmcp_{way}_{where}"
+            else:
+                label = name_option(option)
+                text = f"{command} {label}"
+                if command == "SB":
+                    text += f" {data[:_LOG_SB_LIMIT]!r}"
+                    if len(data) > _LOG_SB_LIMIT:
+                        text += " ..."
+                name = f"negotiation_{way}_{where}"
+            extra = {"gmcp_package": package} if package is not None else None
+            logging.getLogger(target).info("%-12s : %s", name, text, extra=extra)
+        except Exception:
+            logger.exception("Could not log telnet %s %r", command, option)
+
     def _record(
         self, direction: Direction, command: str, option: bytes, data: bytes, raw: bytes
     ) -> None:
@@ -207,6 +240,7 @@ class RecordingTelnetWriter(TelnetWriterUnicode):
             if safe is not data:
                 data = safe
                 raw = IAC + SB + option + data.replace(IAC, IAC + IAC) + IAC + SE
+        self._log_traffic(direction, command, option, data)
         try:
             TelnetNegotiation(
                 command=command,

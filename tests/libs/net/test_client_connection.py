@@ -446,3 +446,23 @@ def test_listener_port_is_none_without_a_sockname() -> None:
     writer.get_extra_info.return_value = None
     conn = ClientConnection("127.0.0.1", "5555", "telnet", MagicMock(), writer)
     assert conn.listener_port is None
+
+
+def test_client_open_is_logged(fake_api: FakeApi) -> None:
+    seen: list[str] = []
+
+    class _Handler(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            seen.append(record.getMessage())
+
+    writer = _writer()
+    writer.link_id = "openlink1"
+    target = logging.getLogger("data.client.openlink1")
+    handler = _Handler()
+    target.addHandler(handler)
+    target.setLevel(logging.INFO)
+    try:
+        ClientConnection("127.0.0.1", "5555", "telnet", MagicMock(), writer)
+    finally:
+        target.removeHandler(handler)
+    assert seen == [f"{'client_open':<12} : telnet 127.0.0.1:5555"]
