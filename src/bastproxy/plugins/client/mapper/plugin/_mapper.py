@@ -197,6 +197,8 @@ class MapperPlugin(BasePlugin):
         self.current_room: str | None = None
         self.walk = Walk()
         self.goto_target: GotoTarget | None = None
+        # one id per goto, walk or resume; the callbacks get it in each step dict (#1040)
+        self._walk_id = 0
         self.requirement_callbacks: dict[str, Callable[[Any, dict[str, Any]], bool]] = {}
         self.movement_callbacks: dict[str, Callable[[list[dict[str, Any]]], list[str]]] = {}
         self.marker_callbacks: dict[str, Callable[[dict[str, Any]], list[str]]] = {}
@@ -1392,7 +1394,7 @@ class MapperPlugin(BasePlugin):
         default = [step.dir for step in steps]
         if callback := self._active(self.movement_callbacks):
             try:
-                result = callback([step.to_dict() for step in steps])
+                result = callback([{**step.to_dict(), "walk_id": self._walk_id} for step in steps])
                 if isinstance(result, list) and all(isinstance(c, str) for c in result):
                     return list(result)
                 raise TypeError("the movement callback must return a list of str")
@@ -1425,7 +1427,9 @@ class MapperPlugin(BasePlugin):
         The movement callback's output does not line up with steps, so the path is split
         into runs. A run starts at the first step and at each later step that has pre-step
         commands; it sends them, then the movement callback's output for the run's steps.
+        Every run shares one new ``walk_id``, which the callbacks get in each step dict.
         """
+        self._walk_id += 1
         commands: list[str] = []
         run: list[Exit] = []
         before: list[str] = []
@@ -1451,7 +1455,7 @@ class MapperPlugin(BasePlugin):
         if callback is None:
             return []
         try:
-            result = callback(step.to_dict())
+            result = callback({**step.to_dict(), "walk_id": self._walk_id})
             if isinstance(result, list) and all(isinstance(c, str) for c in result):
                 return list(result)
             raise TypeError("the step callback must return a list of str")
@@ -1609,6 +1613,7 @@ class MapperPlugin(BasePlugin):
             self._fail(target, "current room unknown")
             return False
         self.goto_target = None
+        self._walk_id += 1
         self.walk.unblock_all()
         self._begin_walk(target, start, "start", report, portals=portals, recalls=recalls)
         return True
@@ -1622,6 +1627,7 @@ class MapperPlugin(BasePlugin):
         if start is None:
             self._fail(target, "current room unknown")
             return False
+        self._walk_id += 1
         self.walk.unblock_all()
         self._begin_walk(
             target,
