@@ -360,6 +360,47 @@ To show a short coloured indicator in the title bar, pass `badge=` text with `@`
 
 Details: [Serving web pages](plugin-developer-guide.md#serving-web-pages) and the [web system](claude/web_system.md#views).
 
+### I want a view whose header keeps the same height
+
+Pass `header_rows=` to `builder.view` with a `header`. A client then draws the header as a band exactly that many text rows tall: it shows the band when the header text is empty, wraps the text inside it, and cuts text beyond the last row. Use it when the header text changes (a room name, say) and the window must not grow, shrink or gain a scroll bar. It needs a `header`, which may be an empty list. The field is optional, and a client that does not know it draws the header as before. Run `#bp.test.cookbook.header empty`, `short` or `long` to change the text of this example.
+
+```python
+    @RegisterPluginHook("after_load", priority=60)
+    def _phook_cookbook_add_header_view(self) -> None:
+        """Publish the view with a two row header."""
+        self.api("plugins.core.web:web.provider.add")(
+            self.plugin_id, "header", self._header_snapshot, kind="view", title="Cookbook header"
+        )
+
+    @AddParser(description="change the text in the header of the cookbook header view")
+    @AddArgument(
+        "size", help="how much text", default="short", nargs="?", choices=["empty", "short", "long"]
+    )
+    def _command_header(self) -> CommandResult:
+        """Change the header text and tell web clients."""
+        args = self.api("plugins.core.commands:command.current.args.get")()
+        self.header_size = args["size"]
+        self.api("plugins.core.web:web.provider.changed.raise")(self.plugin_id, "header")
+        return CommandResult(True, [f"The header text is now {self.header_size}"])
+
+    def _header_snapshot(self) -> dict[str, Any]:
+        """Build the view; its header is two rows tall, whatever the text."""
+        builder = ViewBuilder(self.api("plugins.core.colors:colorcode.to.spans"))
+        texts = {
+            "empty": [],
+            "short": ["Room"],
+            "long": ["A very long room name, " * 6],
+        }
+        return builder.view(
+            builder.text(f"The header text is {self.header_size}."),
+            title="Cookbook header",
+            header=texts[self.header_size],
+            header_rows=2,
+        )
+```
+
+Details: the [web system](claude/web_system.md#views).
+
 ### I want to add a tab to my plugin's window
 
 `plugins.web.plugins:tab.add` adds a view tab to your plugin's window in the web client, after the API tab. The builder returns body nodes and runs each time a client asks. The plugin that serves the tab loads on its own while the web client is on, so the example adds the tab again when it loads after yours, and does nothing when it is not there.

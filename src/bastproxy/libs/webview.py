@@ -359,7 +359,7 @@ def validate_view(data: object) -> None:
 
     """
     walk = _Walk()
-    optional = ("title", "badge", "header", "footer", "center", "menu")
+    optional = ("title", "badge", "header", "footer", "center", "menu", "header_rows")
     view = walk.obj(data, "", ("v", "type", "body"), optional)
     version = view["v"]
     if not isinstance(version, int) or isinstance(version, bool) or version != VIEW_VERSION:
@@ -372,6 +372,12 @@ def validate_view(data: object) -> None:
         walk.badge(view["badge"], "badge")
     if "center" in view:
         walk.flag(view["center"], "center")
+    if "header_rows" in view:
+        rows = view["header_rows"]
+        if not isinstance(rows, int) or isinstance(rows, bool) or rows < 1:
+            raise _fail("header_rows", "must be a whole number of 1 or more")
+        if "header" not in view:
+            raise _fail("header_rows", "needs header")
     if "menu" in view:
         walk.menu(view["menu"], "menu")
     for key in ("header", "footer"):
@@ -633,6 +639,7 @@ class ViewBuilder:
         center: bool = False,
         menu: Sequence[Mapping[str, Any]] | None = None,
         badge: str | None = None,
+        header_rows: int | None = None,
     ) -> dict[str, Any]:
         """The root of a view; ``header`` and ``footer`` are lines (text, or ``line`` results).
 
@@ -640,6 +647,8 @@ class ViewBuilder:
         ``menu`` is a list of ``menu_item`` results the client adds to the window's menu; an
         empty list is sent too, to clear earlier items. ``badge`` is text with ``@`` codes shown in
         the title bar; only colour and bold are kept, and None or empty sends no field.
+        ``header_rows`` (1 or more, needs ``header``) asks a client for a header area exactly that
+        many text rows tall: shown even when the header is empty, wrapped inside it, cut beyond it.
 
         Raises:
             ViewError: The result is not a valid view.
@@ -662,6 +671,8 @@ class ViewBuilder:
             ]
         if center:
             result["center"] = center
+        if header_rows is not None:
+            result["header_rows"] = header_rows
         if menu is not None:
             result["menu"] = [copy.deepcopy(dict(item)) for item in menu]
         validate_view(result)

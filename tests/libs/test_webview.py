@@ -395,6 +395,39 @@ def test_a_view_refuses_a_center_that_is_not_a_boolean(value: Any) -> None:
         validate_view(data)
 
 
+def test_header_rows_is_sent_only_when_set(builder: ViewBuilder) -> None:
+    assert "header_rows" not in builder.view(builder.text("a"), header=["h"])
+    result = builder.view(builder.text("a"), header=["h"], header_rows=2)
+    assert result["header_rows"] == 2
+
+
+def test_header_rows_is_accepted_with_an_empty_header(builder: ViewBuilder) -> None:
+    assert builder.view(builder.text("a"), header=[], header_rows=2)["header_rows"] == 2
+
+
+def test_a_view_accepts_header_rows_with_a_header() -> None:
+    data = view(header=[line()])
+    data["header_rows"] = 2
+    validate_view(data)
+
+
+@pytest.mark.parametrize("value", [0, -1, 1.5, "2", True, None])
+def test_a_view_refuses_header_rows_that_is_not_a_positive_int(value: Any) -> None:
+    data = view(header=[line()])
+    data["header_rows"] = value
+    with pytest.raises(ViewError, match="header_rows"):
+        validate_view(data)
+
+
+def test_a_view_refuses_header_rows_without_a_header(builder: ViewBuilder) -> None:
+    data = view()
+    data["header_rows"] = 2
+    with pytest.raises(ViewError, match="header_rows"):
+        validate_view(data)
+    with pytest.raises(ViewError, match="header_rows"):
+        builder.view(builder.text("a"), header_rows=2)
+
+
 # --- window menu (#958) ---
 
 
