@@ -32,6 +32,7 @@ class Fake:
         self.last_said: tuple[str, str] | None = None
         self.last_vitals: dict[str, Any] = {}
         self.last_greeted = ""
+        self.header_size = "short"
 
     def api(self, name: str) -> Any:
         def call(*args: Any, **kwargs: Any) -> Any:
@@ -462,3 +463,37 @@ def test_greet_makes_no_web_call_when_the_apis_are_missing(tmp_path: Path) -> No
     assert "plugins.core.web:web.provider.changed.raise" not in fake.names()
     assert "plugins.web.plugins:tab.add" not in fake.names()
     assert fake.notes["visits"] == 1
+
+
+def test_header_provider_is_added_as_a_view(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    run(fake, "_phook_cookbook_add_header_view")
+    name, args, kwargs = fake.calls[0]
+    assert name == "plugins.core.web:web.provider.add"
+    assert args[:2] == (PLUGIN_ID, "header")
+    assert kwargs == {"kind": "view", "title": "Cookbook header"}
+
+
+@pytest.mark.parametrize(("size", "lines"), [("empty", 0), ("short", 1), ("long", 1)])
+def test_header_view_asks_for_two_rows_whatever_the_text(
+    tmp_path: Path, size: str, lines: int
+) -> None:
+    fake = _view_fake(tmp_path)
+    fake.header_size = size
+    result = run(fake, "_header_snapshot")
+    validate_view(result)
+    assert result["header_rows"] == 2
+    assert len(result["header"]) == lines
+
+
+def test_header_command_sets_the_size_and_tells_web_clients(tmp_path: Path) -> None:
+    fake = Fake(tmp_path, {"plugins.core.commands:command.current.args.get": {"size": "long"}})
+    fake.header_size = "short"
+    result = run(fake, "_command_header")
+    assert result.success
+    assert fake.header_size == "long"
+    assert fake.calls[-1] == (
+        "plugins.core.web:web.provider.changed.raise",
+        (PLUGIN_ID, "header"),
+        {},
+    )

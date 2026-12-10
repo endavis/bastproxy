@@ -35,6 +35,7 @@ class CookbookPlugin(BasePlugin):
         self.last_said: tuple[str, str] | None = None
         self.last_vitals: dict[str, Any] = {}
         self.last_greeted = ""
+        self.header_size = "short"
 
     # I want to react to a line the MUD sends
     @RegisterPluginHook("after_load")
@@ -230,6 +231,40 @@ class CookbookPlugin(BasePlugin):
             title="Cookbook",
             menu=menu,
             badge=None if greeting == "Hello" else "@RCUSTOM",
+        )
+
+    # I want a view whose header keeps the same height
+    @RegisterPluginHook("after_load", priority=60)
+    def _phook_cookbook_add_header_view(self) -> None:
+        """Publish the view with a two row header."""
+        self.api("plugins.core.web:web.provider.add")(
+            self.plugin_id, "header", self._header_snapshot, kind="view", title="Cookbook header"
+        )
+
+    @AddParser(description="change the text in the header of the cookbook header view")
+    @AddArgument(
+        "size", help="how much text", default="short", nargs="?", choices=["empty", "short", "long"]
+    )
+    def _command_header(self) -> CommandResult:
+        """Change the header text and tell web clients."""
+        args = self.api("plugins.core.commands:command.current.args.get")()
+        self.header_size = args["size"]
+        self.api("plugins.core.web:web.provider.changed.raise")(self.plugin_id, "header")
+        return CommandResult(True, [f"The header text is now {self.header_size}"])
+
+    def _header_snapshot(self) -> dict[str, Any]:
+        """Build the view; its header is two rows tall, whatever the text."""
+        builder = ViewBuilder(self.api("plugins.core.colors:colorcode.to.spans"))
+        texts = {
+            "empty": [],
+            "short": ["Room"],
+            "long": ["A very long room name, " * 6],
+        }
+        return builder.view(
+            builder.text(f"The header text is {self.header_size}."),
+            title="Cookbook header",
+            header=texts[self.header_size],
+            header_rows=2,
         )
 
     # I want to add a tab to my plugin's window
