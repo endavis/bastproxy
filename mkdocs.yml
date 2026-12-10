@@ -204,6 +204,7 @@ nav:
       - "ADR-0033 Plugins publish named values that action conditions read with a state: prefix": decisions/0033-plugins-publish-named-values-that-action-conditions-read-with-a-state-prefix.md
       - ADR-0034 The plugins plugin serves plugin data to the web client and a secret setting flag keeps values out of it: decisions/0034-the-plugins-plugin-serves-plugin-data-to-the-web-client-and-a-secret-setting-flag-keeps-values-out-of-it.md
       - "ADR-0035 Plugins add view tabs to their Plugin window, with an API tab from core": decisions/0035-plugins-add-view-tabs-to-their-plugin-window-with-an-api-tab-from-core.md
+      - ADR-0036 Timers run anchored UTC time-of-day schedules and can catch up a missed fire: decisions/0036-timers-run-anchored-utc-time-of-day-schedules-and-can-catch-up-a-missed-fire.md
       - ADR-9001 uv: decisions/9001-use-uv-for-package-management.md
       - ADR-9002 doit: decisions/9002-use-doit-for-task-automation.md
       - ADR-9003 ruff: decisions/9003-use-ruff-for-linting-and-formatting.md

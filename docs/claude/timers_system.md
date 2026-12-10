@@ -31,7 +31,8 @@ class Timer(Callback):
         self.owner_id = plugin_id           # Owning plugin
         self.enabled = enabled              # Whether timer is active
         self.onetime = False                # Fire only once
-        self.time = ""                      # Time of day, "HHMM" in UTC (e.g., "1430")
+        self.time = ""                      # Anchor time of day, "HHMM" in UTC (e.g., "1430")
+        self.catchup = False                # Fire a missed slot once on the next add
         self.raised_count = 0               # Times fired
         self.last_fired_datetime = None     # When it last fired
         self.next_fire_datetime = ...       # Next fire time
@@ -68,8 +69,13 @@ self.api("plugins.core.timers:timer.add")(
 self.api("plugins.core.timers:timer.add")(
     "daily_backup",
     self.do_backup,
-    86400,                      # Required, but a time= timer fires daily
+    86400,                      # 86400 or more: once a day at the anchor
     time="0300",                # Fire at 03:00 UTC
+)
+
+# Anchored schedule: every 4 hours from 00:00 UTC
+self.api("plugins.core.timers:timer.add")(
+    "report", self.report, 14400, time="0000"
 )
 
 # One-time timer
@@ -82,7 +88,7 @@ self.api("plugins.core.timers:timer.add")(
 ```
 
 - **`seconds`** must be a number (not a bool), finite, and at least 1. Timers fire on whole-second slots, so sub-second intervals are not supported.
-- **Keyword arguments:** `onetime` (fire once, then remove), `time` ("HHMM", UTC), `enabled` (default `True`), `log` (log each fire, default `True`), `unique`, `plugin_id`.
+- **Keyword arguments:** `onetime` (fire once, then remove), `time` ("HHMM", UTC), `catchup`, `enabled` (default `True`), `log` (log each fire, default `True`), `unique`, `plugin_id`.
 - **Names are global.** Adding a timer under a name already in use replaces that timer (it is unscheduled first). With `unique=True` the add is refused instead and the existing timer is kept.
 
 ### 2. Timer Function
@@ -119,9 +125,35 @@ if self.api("plugins.core.timers:timer.exists")(timer_name):
 The timers plugin:
 1. Runs an async task that checks for due timers about five times a second
 2. Fires each due, enabled timer and records `last_fired_datetime`; an error in a timer is logged and the other timers still fire
-3. Calculates the next fire time: an interval timer fires at its previous due time plus `seconds` (fires missed while the proxy was busy are skipped, not replayed), and a `time=` timer fires at the same time of day the next day
+3. Calculates the next fire time: an interval timer fires at its previous due time plus `seconds` (fires missed while the proxy was busy are skipped, not replayed), and a `time=` timer fires on its anchored slots (see [Anchored Schedules](#anchored-schedules))
 4. Removes one-time timers after firing, and leaves a timer removed if its function removed or replaced it
 5. Tracks statistics
+
+## Anchored Schedules
+
+With `time="HHMM"` (UTC), the time is the anchor of each day's schedule and `seconds` is the step from it. `seconds` must then be an int of at least 1.
+
+- **Slots** are `anchor + k * seconds` for k >= 0 while they fall before the next day's anchor.
+- **Alignment rule:** when `seconds` does not divide a day, the last gap before the next anchor is the shorter one, and the next day starts again at the anchor. With `time="0300"` and `seconds=25200` the slots are 03:00, 10:00, 17:00, 00:00, then 03:00 again.
+- `seconds=86400` or more fires once a day at the anchor.
+- The next slot is always strictly after now; adding a timer exactly on a slot schedules the following one.
+- A timer without `time`, and a one-time timer, keep their interval behavior.
+
+### Catch-up
+
+`catchup=True` (needs `time`; refused with `onetime`) fires a slot missed while the proxy was down, once, when the timer is added again. However many slots were missed, it fires once, through the normal tick, and then returns to its schedule.
+
+- The last fire is stored in the timers plugin's `catchup.txt`, keyed `owner:name` (epoch seconds). A fire is recorded even if the function raises; a disabled timer does not record.
+- The first add has nothing stored, so it does not fire; it records the add time so a slot missed before the first fire is caught up on the next add.
+- A timer without `catchup` never touches the file.
+
+### Validation
+
+`timer.add` logs an error and returns `None` (an existing timer of that name is kept) when `time` is not 4 digits with HH 00-23 and MM 00-59, when `seconds` with `time` is not an int (a bool or float is refused) or is below 1, when `catchup` is not a bool, when `catchup` has no `time`, or when `catchup` is combined with `onetime`.
+
+### Clock changes
+
+The timers task polls every 0.2 s on whole seconds. If the clock moves backwards, nothing fires twice: scheduled timers wait until the clock passes their second again. A forward jump scans every skipped second, fires each due timer once and reschedules it past now, with a warning. The design is recorded in [ADR-0036](../decisions/0036-timers-run-anchored-utc-time-of-day-schedules-and-can-catch-up-a-missed-fire.md).
 
 ## Common APIs
 
@@ -182,7 +214,7 @@ def _phook_initialize(self):
     self.api("plugins.core.timers:timer.add")(
         "daily_backup",
         self.backup_database,
-        86400,                  # required; a time= timer fires daily
+        86400,                  # once a day at the anchor
         time="0300",            # 03:00 UTC
     )
 
@@ -258,7 +290,8 @@ def _eventcb_feature_changed(self):
 - `seconds`: Interval between fires
 - `enabled`: Whether timer is active
 - `onetime`: Fire only once
-- `time`: Specific time of day (optional)
+- `time`: Anchor time of day (optional)
+- `catchup`: Whether a missed slot fires once on the next add
 - `raised_count`: Number of times fired
 - `last_fired_datetime`: When the timer last fired (UTC, set when an enabled timer fires)
 - `next_fire_datetime`: When it will fire next (a disabled timer is still rescheduled)
