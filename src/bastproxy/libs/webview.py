@@ -288,7 +288,7 @@ class _Walk:
                 self.row(table[key], _join(path, key), count)
 
     def tabs(self, value: dict[str, Any], path: str, depth: int) -> None:
-        node = self.obj(value, path, ("type", "tabs"))
+        node = self.obj(value, path, ("type", "tabs"), ("selected",))
         seen: set[str] = set()
         for index, item in enumerate(self.items(node["tabs"], _join(path, "tabs"))):
             here = f"{_join(path, 'tabs')}[{index}]"
@@ -302,9 +302,17 @@ class _Walk:
                 raise _fail(_join(here, "id"), f"duplicate tab id {ident!r}")
             seen.add(ident)
             label = tab["label"]
-            if not isinstance(label, str) or not label:
-                raise _fail(_join(here, "label"), "must be non-empty text")
+            if isinstance(label, list):
+                if not label:
+                    raise _fail(_join(here, "label"), "must be text or a non-empty list of spans")
+                self.spans(label, _join(here, "label"))
+            elif not isinstance(label, str) or not label:
+                raise _fail(_join(here, "label"), "must be non-empty text or a list of spans")
             self.body(tab["body"], _join(here, "body"), depth + 1)
+        if "selected" in node and (
+            not isinstance(node["selected"], str) or node["selected"] not in seen
+        ):
+            raise _fail(_join(path, "selected"), "must be the id of one of the tabs")
 
     def details(self, value: dict[str, Any], path: str, depth: int) -> None:
         node = self.obj(value, path, ("type", "summary", "body"), ("open",))
@@ -595,13 +603,18 @@ class ViewBuilder:
 
     @staticmethod
     def tab(
-        id: str, label: str, *body: Mapping[str, Any]
-    ) -> dict[str, Any]:  # reason: the format's key
-        """One tab of a tabs node."""
+        id: str,  # reason: the format's key
+        label: str | Sequence[Mapping[str, Any]],
+        *body: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """One tab of a tabs node.
+
+        ``label`` is plain text, or a list of spans (``spans`` results) to colour it.
+        """
         return {
             "type": "tab",
             "id": id,
-            "label": label,
+            "label": label if isinstance(label, str) else [copy.deepcopy(dict(s)) for s in label],
             "body": [copy.deepcopy(dict(node)) for node in body],
         }
 
@@ -626,9 +639,19 @@ class ViewBuilder:
         return result
 
     @staticmethod
-    def tabs(*tabs: Mapping[str, Any]) -> dict[str, Any]:
-        """A tabs node."""
-        return {"type": "tabs", "tabs": [copy.deepcopy(dict(tab)) for tab in tabs]}
+    def tabs(*tabs: Mapping[str, Any], selected: str | None = None) -> dict[str, Any]:
+        """A tabs node; ``selected`` is the id of the tab a client should show.
+
+        A client applies it when its value changes. It must name one of ``tabs``, which
+        ``view`` checks.
+        """
+        result: dict[str, Any] = {
+            "type": "tabs",
+            "tabs": [copy.deepcopy(dict(tab)) for tab in tabs],
+        }
+        if selected is not None:
+            result["selected"] = selected
+        return result
 
     def view(
         self,

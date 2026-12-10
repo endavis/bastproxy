@@ -364,3 +364,37 @@ def test_an_invalid_header_rows_fails_the_schema_and_the_validator(extra: dict[s
     assert not CHECKER.is_valid(json.loads(json.dumps(data)))
     with pytest.raises(ViewError):
         validate_view(data)
+
+
+# --- tab selected and span labels (#1043) ---
+
+
+@pytest.mark.parametrize(
+    ("label", "data"), test_webview.TABS_OK, ids=[b[0] for b in test_webview.TABS_OK]
+)
+def test_a_valid_tabs_view_passes_the_schema(label: str, data: Any) -> None:
+    assert CHECKER.is_valid(data)
+
+
+# The schema cannot name the tabs of a node, so a selected that names no tab only fails the
+# validator; every other bad case fails both.
+SCHEMA_CANNOT_SEE = {"selected unknown", "selected without tabs"}
+
+
+@pytest.mark.parametrize(
+    ("label", "data", "_where"),
+    test_webview.TABS_BAD,
+    ids=[b[0] for b in test_webview.TABS_BAD],
+)
+def test_an_invalid_tabs_view_fails_the_validator_and_the_schema_where_it_can(
+    label: str, data: Any, _where: str
+) -> None:
+    with pytest.raises(ViewError):
+        validate_view(data)
+    assert CHECKER.is_valid(json.loads(json.dumps(data))) is (label in SCHEMA_CANNOT_SEE)
+
+
+def test_the_tabs_selected_example_ships() -> None:
+    found = examples()
+    assert found["tabs-selected.json"]["body"][0]["selected"] == "quests"
+    assert isinstance(found["tabs-selected.json"]["body"][0]["tabs"][0]["label"], list)
