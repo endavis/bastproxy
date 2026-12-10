@@ -339,3 +339,28 @@ def test_a_built_details_and_copy_view_passes_the_schema() -> None:
         builder.details("closed"),
     )
     assert list(CHECKER.iter_errors(result)) == []
+
+
+def test_a_cookbook_style_header_rows_view_passes_the_schema() -> None:
+    builder = ViewBuilder(colour_spans)
+    for header in ([], ["Room"], ["A long room name, " * 6]):
+        result = builder.view(builder.text("hi"), header=header, header_rows=2)
+        assert CHECKER.is_valid(json.loads(json.dumps(result)))
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"header": [], "header_rows": 0},
+        {"header": [], "header_rows": -1},
+        {"header": [], "header_rows": 1.5},
+        {"header": [], "header_rows": "2"},
+        {"header_rows": 2},
+    ],
+    ids=["zero", "negative", "float", "string", "no-header"],
+)
+def test_an_invalid_header_rows_fails_the_schema_and_the_validator(extra: dict[str, Any]) -> None:
+    data = test_webview.view(**extra)
+    assert not CHECKER.is_valid(json.loads(json.dumps(data)))
+    with pytest.raises(ViewError):
+        validate_view(data)

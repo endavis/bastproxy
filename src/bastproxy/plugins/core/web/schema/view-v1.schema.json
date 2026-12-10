@@ -457,6 +457,11 @@
     "center": {
       "type": "boolean"
     },
+    "header_rows": {
+      "description": "The header area is exactly this many text rows tall; needs header.",
+      "type": "integer",
+      "minimum": 1
+    },
     "menu": {
       "description": "Items the client adds to this window's menu; an empty list clears earlier items.",
       "type": "array",
@@ -477,5 +482,10 @@
     "type",
     "body"
   ],
+  "dependentRequired": {
+    "header_rows": [
+      "header"
+    ]
+  },
   "additionalProperties": false
 }
