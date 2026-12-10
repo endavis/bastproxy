@@ -148,6 +148,7 @@ def harness(tmp_path: Path) -> Iterator[Harness]:
     plugin.current_room = None
     plugin.walk = Walk()
     plugin.goto_target = None
+    plugin._walk_id = 0
     plugin.last_find = []
     plugin.last_find_next = 0
     plugin.requirement_callbacks = {}

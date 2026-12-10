@@ -1130,6 +1130,64 @@ def test_goto_commands_pre_step_on_later_step(test_map: Harness) -> None:
     assert p._goto_commands(_goto_steps(p)) == ["run n", "open n", "run n"]
 
 
+def test_goto_runs_share_one_walk_id_and_next_goto_differs(test_map: Harness) -> None:
+    """Every run of one goto carries one walk_id in both callbacks; the next goto has another."""
+    p = test_map.plugin
+    pre_ids: list[int] = []
+    move_ids: list[list[int]] = []
+
+    def pre(step: dict[str, Any]) -> list[str]:
+        pre_ids.append(step["walk_id"])
+        return ["open n"] if step["fromuid"] == "B" else []
+
+    def move(steps: list[dict[str, Any]]) -> list[str]:
+        move_ids.append([s["walk_id"] for s in steps])
+        return ["run " + "".join(s["dir"] for s in steps)]
+
+    p._api_walk_step_register("game", pre)
+    p._api_movement_register("game", move)
+    p._goto_commands(_goto_steps(p))
+    assert len(move_ids) == 2  # the door on B split the path into two runs
+    first = {i for ids in move_ids for i in ids} | set(pre_ids)
+    assert len(first) == 1
+    move_ids.clear()
+    pre_ids.clear()
+    p._goto_commands(_goto_steps(p))
+    second = {i for ids in move_ids for i in ids} | set(pre_ids)
+    assert len(second) == 1
+    assert first != second
+
+
+def test_walk_keeps_one_walk_id_and_restart_gets_a_new_one(test_map: Harness) -> None:
+    """A step by step walk keeps one walk_id for all its steps; a new walk and a resume differ."""
+    p = test_map.plugin
+    ids: list[int] = []
+    pre_ids: list[int] = []
+
+    def move(steps: list[dict[str, Any]]) -> list[str]:
+        ids.append(steps[0]["walk_id"])
+        return ["x"]
+
+    def pre(step: dict[str, Any]) -> list[str]:
+        pre_ids.append(step["walk_id"])
+        return []
+
+    p._api_movement_register("game", move)
+    p._api_walk_step_register("game", pre)
+    p._api_room_current_set("A")
+    p._api_walk_start("C")
+    p._api_room_current_set("B")
+    assert len(ids) == 2
+    assert len(set(ids)) == 1
+    assert pre_ids == ids
+    p._api_walk_start("C")
+    assert ids[-1] != ids[0]
+    again = ids[-1]
+    p._api_walk_clear()
+    p._api_walk_restart()
+    assert ids[-1] not in (again, ids[0])
+
+
 def test_goto_commands_callback_sees_every_step(test_map: Harness) -> None:
     """The pre-step callback is asked for each step in order."""
     p = test_map.plugin
