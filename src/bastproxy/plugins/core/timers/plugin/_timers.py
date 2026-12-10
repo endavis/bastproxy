@@ -10,13 +10,13 @@ import asyncio
 import datetime
 import logging
 import math
-import time
 from collections.abc import Callable
 from typing import Any, TypedDict
 
 from bastproxy.libs.api import API, AddAPI
 from bastproxy.libs.callback import Callback
 from bastproxy.libs.logger import get_logger, log_to
+from bastproxy.libs.persistentdict import PersistentDict
 
 # 3rd Party
 # Project
@@ -47,6 +47,39 @@ PluginTimerStats = TypedDict(
 )
 
 
+def _schedule_error(seconds: Any, kwargs: dict[str, Any]) -> str | None:
+    """Validate the anchored schedule and catch-up arguments of ``timer.add``.
+
+    Parameters:
+        seconds: The interval given to ``timer.add``, already known to be a number.
+        kwargs: The keyword arguments given to ``timer.add``.
+
+    Returns:
+        A message naming the problem, or None when the arguments are valid.
+    """
+    time_arg = kwargs.get("time")
+    catchup = kwargs.get("catchup", False)
+    if "time" in kwargs:
+        if (
+            not isinstance(time_arg, str)
+            or len(time_arg) != 4
+            or not time_arg.isascii()
+            or not time_arg.isdigit()
+            or int(time_arg[:2]) > 23
+            or int(time_arg[2:]) > 59
+        ):
+            return f"invalid time {time_arg!r} (need HHMM, HH 00-23, MM 00-59)"
+        if isinstance(seconds, bool) or not isinstance(seconds, int) or seconds < 1:
+            return f"invalid seconds {seconds!r} with time (need an int >= 1)"
+    if not isinstance(catchup, bool):
+        return f"invalid catchup {catchup!r} (need a bool)"
+    if catchup and "time" not in kwargs:
+        return "catchup needs time"
+    if catchup and kwargs.get("onetime"):
+        return "catchup cannot be used with onetime"
+    return None
+
+
 class Timer(Callback):
     """a class for a timer."""
 
@@ -71,8 +104,12 @@ class Timer(Callback):
         enabled (bool): True if the timer is enabled. Defaults to True.
         **kwargs (Optional): Additional keyword arguments
             onetime (bool): True if the timer is one-time only. Defaults to False.
-            time (str): Time of day as "HHMM" (UTC) when the timer should fire.
-                If not given, the timer fires according to the "seconds" value.
+            time (str): Time of day as "HHMM" (UTC) that anchors the schedule.
+                With it, the timer fires every "seconds" from each day's anchor
+                until the next day's anchor. If not given, the timer fires
+                every "seconds" from when it was added.
+            catchup (bool): True to fire once, when the timer is added again, a
+                slot that was missed while the proxy was down. Needs "time".
             log (bool): True if the timer should show up in the logs. Defaults to True.
         """
         super().__init__(name, plugin_id, func, enabled)
@@ -86,6 +123,8 @@ class Timer(Callback):
         self.time: str = ""
         if "time" in kwargs:
             self.time = kwargs["time"]
+
+        self.catchup: bool = bool(kwargs.get("catchup", False))
 
         self.log = True
         if "log" in kwargs:
@@ -106,6 +145,34 @@ class Timer(Callback):
             return self is other
         return super().__eq__(other)
 
+    def _latest_anchor(self, now: datetime.datetime) -> datetime.datetime:
+        """Return the latest anchor (``time`` today or yesterday, UTC) at or before ``now``."""
+        anchor = now.replace(
+            hour=int(self.time[:2]), minute=int(self.time[2:]), second=0, microsecond=0
+        )
+        if anchor > now:
+            anchor -= datetime.timedelta(days=1)
+        return anchor
+
+    def slot_after(self, now: datetime.datetime) -> datetime.datetime:
+        """Return the first anchored slot strictly after ``now``.
+
+        Slots are the anchor plus multiples of ``seconds`` until the next day's
+        anchor, so the last gap before that anchor may be the shorter one.
+        """
+        anchor = self._latest_anchor(now)
+        step = max(1, math.floor(self.seconds))
+        elapsed = math.floor((now - anchor).total_seconds())
+        candidate = anchor + datetime.timedelta(seconds=(elapsed // step + 1) * step)
+        return min(candidate, anchor + datetime.timedelta(days=1))
+
+    def latest_slot_at_or_before(self, now: datetime.datetime) -> datetime.datetime:
+        """Return the latest anchored slot at or before ``now``."""
+        anchor = self._latest_anchor(now)
+        step = max(1, math.floor(self.seconds))
+        elapsed = math.floor((now - anchor).total_seconds())
+        return anchor + datetime.timedelta(seconds=(elapsed // step) * step)
+
     def get_first_fire(self) -> datetime.datetime:
         """Gets the first fire time of the timer.
 
@@ -113,16 +180,11 @@ class Timer(Callback):
             datetime: First fire time of the timer.
         """
         now = datetime.datetime.now(datetime.UTC)
-        new_date = now + datetime.timedelta(seconds=self.seconds)
         if self.time:
-            hour_minute = time.strptime(self.time, "%H%M")
-            new_date = now.replace(hour=hour_minute.tm_hour, minute=hour_minute.tm_min, second=0)
-            while new_date < now:
-                new_date = new_date + datetime.timedelta(days=1)
-
-        else:
-            while new_date < now:
-                new_date = new_date + datetime.timedelta(seconds=self.seconds)
+            return self.slot_after(now)
+        new_date = now + datetime.timedelta(seconds=self.seconds)
+        while new_date < now:
+            new_date = new_date + datetime.timedelta(seconds=self.seconds)
 
         return new_date
 
@@ -132,7 +194,7 @@ class Timer(Callback):
         An interval timer fires at the previous due time plus ``seconds``, so a
         late run does not drift the schedule. Fires that were missed are
         skipped, not replayed: the result is always after ``now``. A timer with
-        ``time`` set fires at the same HH:MM (UTC) on the next day.
+        ``time`` set fires on the anchored slots (see ``slot_after``).
 
         Parameters:
             now: The current time; defaults to the current UTC time.
@@ -143,13 +205,7 @@ class Timer(Callback):
         if now is None:
             now = datetime.datetime.now(datetime.UTC)
         if self.time:
-            hour_minute = time.strptime(self.time, "%H%M")
-            next_fire = now.replace(
-                hour=hour_minute.tm_hour, minute=hour_minute.tm_min, second=0, microsecond=0
-            )
-            while next_fire <= now:
-                next_fire = next_fire + datetime.timedelta(days=1)
-            return next_fire
+            return self.slot_after(now)
         step = datetime.timedelta(seconds=self.seconds)
         next_fire = self.next_fire_datetime + step
         while next_fire <= now:
@@ -177,6 +233,15 @@ class TimersPlugin(BasePlugin):
         self.timer_lookup: dict[str, Timer] = {}
         self.overall_fire_count: int = 0
         self.time_last_checked: datetime.datetime = datetime.datetime.now(datetime.UTC)
+        # last fire (epoch seconds) of each catch-up timer, keyed "<owner_id>:<name>"
+        self.catchup_state: PersistentDict = PersistentDict(
+            self.plugin_id, self.plugin_info.data_directory / "catchup.txt", "c"
+        )
+
+    @RegisterPluginHook("save")
+    def _phook_timers_save(self) -> None:
+        """Save the catch-up state."""
+        self.catchup_state.sync()
 
     @RegisterPluginHook("after_load")
     def _phook_initialize(self) -> None:
@@ -398,7 +463,15 @@ class TimersPlugin(BasePlugin):
                                         timer: it is removed and the new one added
           @Yonetime@w   = True for a onetime timer, False otherwise
           @Yenabled@w   = True if enabled, False otherwise
-          @Ytime@w      = The time of day (HHMM, UTC) to fire this timer, e.g. 1300 is 13:00 UTC.
+          @Ytime@w      = The time of day (HHMM, UTC) that anchors the schedule, e.g. 1300
+                                        is 13:00 UTC. The timer fires at the anchor and every
+                                        @Yseconds@w after it until the next day's anchor (so the
+                                        last gap may be shorter). With @Ytime@w, @Yseconds@w
+                                        must be an int >= 1; 86400 fires once a day
+          @Ycatchup@w   = True to fire once, when the timer is added again, a slot
+                                        missed while the proxy was down (needs @Ytime@w,
+                                        not with @Yonetime@w). The first add only records
+                                        the time. Defaults to False
 
         returns the Timer that was added, or None if it was not added
         """
@@ -438,6 +511,16 @@ class TimersPlugin(BasePlugin):
             )
             return None
 
+        if schedule_error := _schedule_error(seconds, kwargs):
+            log_to(
+                [self.plugin_id, plugin_id],
+                logging.ERROR,
+                "_api_timer_add: timer %s has %s, not adding",
+                name,
+                schedule_error,
+            )
+            return None
+
         if "unique" in kwargs and kwargs["unique"] and name in self.timer_lookup:
             log_to(
                 [self.plugin_id, plugin_id],
@@ -458,8 +541,40 @@ class TimersPlugin(BasePlugin):
 
         timer = Timer(name, func, seconds, plugin_id, **kwargs)
         log_to([self.plugin_id, plugin_id], logging.DEBUG, "_api_timer_add: adding timer %s", name)
+        if kwargs.get("catchup"):
+            self._apply_catchup(timer)
         self._add_timer_internal(timer)
         return timer
+
+    @staticmethod
+    def _catchup_key(timer: Timer) -> str:
+        """Return the catch-up state key of a timer."""
+        return f"{timer.owner_id}:{timer.name}"
+
+    def _record_catchup_fire(self, timer: Timer) -> None:
+        """Record the current time as the last fire of a catch-up timer."""
+        self.catchup_state[self._catchup_key(timer)] = int(
+            datetime.datetime.now(datetime.UTC).timestamp()
+        )
+        self.catchup_state.sync()
+
+    def _apply_catchup(self, timer: Timer) -> None:
+        """Make a catch-up timer fire now when a slot was missed since its last fire.
+
+        With no stored fire the store is seeded with the current time and
+        nothing fires. Otherwise, when the latest slot at or before now is
+        later than the stored fire, the timer is set due this second so the
+        next check runs it; the fire then reschedules it onto its slots.
+        """
+        now = datetime.datetime.now(datetime.UTC)
+        key = self._catchup_key(timer)
+        stored = self.catchup_state.get(key)
+        if stored is None:
+            self.catchup_state[key] = int(now.timestamp())
+            self.catchup_state.sync()
+            return
+        if timer.enabled and timer.latest_slot_at_or_before(now).timestamp() > stored:
+            timer.next_fire_datetime = now.replace(microsecond=0)
 
     @AddAPI("timer.remove.for.plugin", description="remove all data for a plugin")
     def _api_timer_remove_for_plugin(self, name: str) -> None:
@@ -550,6 +665,8 @@ class TimersPlugin(BasePlugin):
         """
         if timer.enabled:
             timer.last_fired_datetime = datetime.datetime.now(datetime.UTC)
+            if getattr(timer, "catchup", False):
+                self._record_catchup_fire(timer)
             try:
                 timer.execute()
                 self.overall_fire_count = self.overall_fire_count + 1

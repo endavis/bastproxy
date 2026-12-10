@@ -47,9 +47,9 @@ def test_missed_fires_are_skipped_past_now(monkeypatch: pytest.MonkeyPatch) -> N
 
 def test_time_timer_fires_same_time_next_day(monkeypatch: pytest.MonkeyPatch) -> None:
     timer = _timer(monkeypatch, time="0300", seconds=60)
-    assert timer.next_fire_datetime == datetime.datetime(2030, 1, 2, 3, 0, tzinfo=datetime.UTC)
+    assert timer.next_fire_datetime == datetime.datetime(2030, 1, 1, 12, 1, tzinfo=datetime.UTC)
     fired_at = datetime.datetime(2030, 1, 2, 3, 0, 2, tzinfo=datetime.UTC)
-    assert timer.get_next_fire(fired_at) == datetime.datetime(2030, 1, 3, 3, 0, tzinfo=datetime.UTC)
+    assert timer.get_next_fire(fired_at) == datetime.datetime(2030, 1, 2, 3, 1, tzinfo=datetime.UTC)
 
 
 def _stub() -> Any:
