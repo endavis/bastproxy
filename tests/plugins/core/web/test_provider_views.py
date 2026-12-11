@@ -268,3 +268,15 @@ def test_socket_fields_sends_a_copy_span_unchanged() -> None:
     provider = Provider("mobs", TOPIC, "view")
     view = BUILDER.view(BUILDER.details("head", BUILDER.text("a", copy="x\ny")))
     assert socket_fields(provider, view, "#bp")["data"] == view
+
+
+def test_socket_fields_keeps_a_tooltip_beside_the_added_link_hint() -> None:
+    provider = Provider("mobs", TOPIC, "view")
+    view = BUILDER.view(
+        BUILDER.text("a", link={"command": "x.goto", "args": "1"}, tooltip="Go to room 1")
+    )
+    data = socket_fields(provider, view, "#bp")["data"]
+    span = data["body"][0]["lines"][0]["spans"][0]
+    assert span["tooltip"] == "Go to room 1"
+    assert span["link"]["hint"] == "#bp.x.goto 1"
+    assert "tooltip" not in view["body"][0]["lines"][0]["spans"][0]["link"]

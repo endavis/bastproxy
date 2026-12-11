@@ -895,3 +895,76 @@ def test_the_builder_refuses_a_selected_that_names_no_tab(builder: ViewBuilder) 
 def test_the_builder_accepts_span_labels_and_selected(builder: ViewBuilder) -> None:
     node = builder.tabs(builder.tab("a", builder.spans("@RHot")), selected="a")
     assert builder.view(node)["body"][0]["selected"] == "a"
+
+
+# --- span tooltip (#1060) ---
+
+TOOLTIP_OK: list[tuple[str, str]] = [
+    ("one char", "x"),
+    ("max length", "x" * webview.MAX_TOOLTIP_TEXT),
+    ("newline", "a\nb\n"),
+    ("non-ascii", "héllo ☃ \U0001f600"),
+]
+
+TOOLTIP_BAD: list[tuple[str, dict[str, Any]]] = [
+    ("empty", {"tooltip": ""}),
+    ("too long", {"tooltip": "x" * (webview.MAX_TOOLTIP_TEXT + 1)}),
+    ("not text", {"tooltip": 5}),
+    ("none", {"tooltip": None}),
+    ("list", {"tooltip": ["a"]}),
+    ("tab", {"tooltip": "a\tb"}),
+    ("carriage return", {"tooltip": "a\rb"}),
+    ("nul", {"tooltip": "a\x00b"}),
+    ("escape", {"tooltip": "a\x1bb"}),
+    ("delete", {"tooltip": "a\x7fb"}),
+    ("c1", {"tooltip": "a\x85b"}),
+]
+
+
+@pytest.mark.parametrize(("label", "text"), TOOLTIP_OK, ids=[b[0] for b in TOOLTIP_OK])
+def test_a_valid_tooltip_span_passes(label: str, text: str) -> None:
+    validate_view(copy_view(tooltip=text))
+
+
+@pytest.mark.parametrize(("label", "extra"), TOOLTIP_BAD, ids=[b[0] for b in TOOLTIP_BAD])
+def test_an_invalid_tooltip_is_refused_with_its_location(label: str, extra: dict[str, Any]) -> None:
+    with pytest.raises(ViewError) as caught:
+        validate_view(copy_view(**extra))
+    assert "body[0].lines[0].spans[0].tooltip" in str(caught.value)
+
+
+def test_a_tooltip_goes_with_link_copy_and_countdown() -> None:
+    validate_view(copy_view(tooltip="t", link={"command": "a.b"}))
+    validate_view(copy_view(tooltip="t", copy="x"))
+    validate_view(copy_view(tooltip="t", countdown=100, format="auto"))
+
+
+def test_a_tooltip_is_valid_in_a_table_header_and_a_row_cell() -> None:
+    node = table()
+    node["rows"] = [{"type": "row", "cells": [[span(tooltip="r")], [span()]]}]
+    node["header"] = {"type": "row", "cells": [[span(tooltip="h")], [span()]]}
+    validate_view(view(node))
+
+
+def test_a_badge_refuses_tooltip() -> None:
+    with pytest.raises(ViewError, match="unknown keys tooltip"):
+        validate_view(view(badge=[span(tooltip="x")]))
+
+
+def test_the_builder_puts_tooltip_on_every_span_kind(builder: ViewBuilder) -> None:
+    assert builder.spans("a", tooltip="c")[0]["tooltip"] == "c"
+    assert builder.line("a", tooltip="c")["spans"][0]["tooltip"] == "c"
+    node = builder.text("a", "b", tooltip="c")
+    assert [ln["spans"][0]["tooltip"] for ln in node["lines"]] == ["c", "c"]
+    assert builder.countdown(5, "t", tooltip="c")["tooltip"] == "c"
+    assert "tooltip" not in builder.spans("a")[0]
+    link = builder.link("a.b")
+    assert builder.spans("a", link=link, tooltip="c")[0]["tooltip"] == "c"
+    validate_view(builder.view(node))
+
+
+def test_the_builder_refuses_a_bad_tooltip(builder: ViewBuilder) -> None:
+    with pytest.raises(ViewError, match="tooltip"):
+        builder.spans("a", tooltip="")
+    with pytest.raises(ViewError, match="tooltip"):
+        builder.text("a", tooltip="a\tb")

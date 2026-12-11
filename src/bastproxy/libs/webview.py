@@ -37,6 +37,7 @@ MAX_COLUMN_WIDTH = 1000
 COUNTDOWN_FORMATS = ("auto", "mm:ss", "h:mm:ss")
 MAX_COUNTDOWN_END = 253402300799  # 9999-12-31T23:59:59Z
 MAX_COPY_TEXT = 4096
+MAX_TOOLTIP_TEXT = 1024
 
 COLUMN_ID_RE = re.compile(r"[a-z0-9_]+")
 TAB_ID_RE = re.compile(r"[a-z0-9_-]+")
@@ -45,7 +46,7 @@ COPY_CONTROL_PATTERN = r"[\u0000-\u0009\u000b-\u001f\u007f-\u009f]"
 COPY_CONTROL_RE = re.compile(COPY_CONTROL_PATTERN)
 
 _SPAN_REQUIRED = ("text", "fg", "bg", "bold")
-_SPAN_OPTIONAL = ("italic", "underline", "link", "copy", "countdown", "format")
+_SPAN_OPTIONAL = ("italic", "underline", "link", "copy", "tooltip", "countdown", "format")
 _BADGE_OPTIONAL: tuple[str, ...] = ()
 
 SpansConverter = Callable[[str], list[dict[str, Any]]]
@@ -168,6 +169,20 @@ class _Walk:
                 "with no control characters but newline",
             )
 
+    @staticmethod
+    def tooltip_text(value: object, path: str) -> None:
+        """Check the ``tooltip`` of a span: text, newlines allowed, no other control character."""
+        if (
+            not isinstance(value, str)
+            or not 0 < len(value) <= MAX_TOOLTIP_TEXT
+            or COPY_CONTROL_RE.search(value) is not None
+        ):
+            raise _fail(
+                path,
+                f"must be text of 1 to {MAX_TOOLTIP_TEXT} characters "
+                "with no control characters but newline",
+            )
+
     def link(self, value: object, path: str) -> None:
         link = self.obj(value, path, ("command",), ("args", "hint"))
         self.call_target(link, path)
@@ -225,6 +240,8 @@ class _Walk:
                 if "link" in span:
                     raise _fail(_join(here, "copy"), "not allowed with link")
                 self.copy_text(span["copy"], _join(here, "copy"))
+            if "tooltip" in span:
+                self.tooltip_text(span["tooltip"], _join(here, "tooltip"))
             if "countdown" in span:
                 self.end_time(span["countdown"], _join(here, "countdown"))
             if "format" in span:
@@ -450,8 +467,9 @@ class ViewBuilder:
         underline: bool = False,
         link: Mapping[str, Any] | None = None,
         copy: str | None = None,  # reason: the format's key
+        tooltip: str | None = None,
     ) -> list[dict[str, Any]]:
-        """The spans of one line of text; the style flags, link and copy go on every span.
+        """The spans of one line of text; the style flags, link, copy and tooltip go on every span.
 
         Raises:
             ViewError: Both ``link`` and ``copy`` are given.
@@ -472,6 +490,9 @@ class ViewBuilder:
                 span["link"] = self.link(link["command"], link.get("args"))
             if copy is not None:
                 span["copy"] = copy
+            if tooltip is not None:
+                _Walk.tooltip_text(tooltip, "spans.tooltip")
+                span["tooltip"] = tooltip
             found.append(span)
         return found
 
@@ -486,6 +507,7 @@ class ViewBuilder:
         underline: bool = False,
         link: Mapping[str, Any] | None = None,
         copy: str | None = None,  # reason: the format's key
+        tooltip: str | None = None,
     ) -> dict[str, Any]:
         """One span that shows the time left until ``end`` (epoch seconds); ``text`` shows after.
 
@@ -493,7 +515,13 @@ class ViewBuilder:
         and ``format``.
         """
         found = self.spans(
-            text, bold=bold, italic=italic, underline=underline, link=link, copy=copy
+            text,
+            bold=bold,
+            italic=italic,
+            underline=underline,
+            link=link,
+            copy=copy,
+            tooltip=tooltip,
         )
         if len(found) != 1:
             raise ViewError(f"countdown text must give one span, got {len(found)}")
@@ -517,11 +545,18 @@ class ViewBuilder:
         underline: bool = False,
         link: Mapping[str, Any] | None = None,
         copy: str | None = None,  # reason: the format's key
+        tooltip: str | None = None,
     ) -> dict[str, Any]:
         """One line: ``text`` must hold no newline."""
         result: dict[str, Any] = {
             "spans": self.spans(
-                text, bold=bold, italic=italic, underline=underline, link=link, copy=copy
+                text,
+                bold=bold,
+                italic=italic,
+                underline=underline,
+                link=link,
+                copy=copy,
+                tooltip=tooltip,
             )
         }
         if align is not None:
@@ -537,11 +572,19 @@ class ViewBuilder:
         underline: bool = False,
         link: Mapping[str, Any] | None = None,
         copy: str | None = None,  # reason: the format's key
+        tooltip: str | None = None,
     ) -> dict[str, Any]:
         """A text node; each argument is split at newlines into lines."""
         built = [
             self.line(
-                part, align, bold=bold, italic=italic, underline=underline, link=link, copy=copy
+                part,
+                align,
+                bold=bold,
+                italic=italic,
+                underline=underline,
+                link=link,
+                copy=copy,
+                tooltip=tooltip,
             )
             for text in lines
             for part in (text.splitlines() or [""])

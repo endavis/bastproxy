@@ -1,0 +1,40 @@
+{
+  "v": 1,
+  "type": "view",
+  "title": "Tooltip",
+  "body": [
+    {
+      "type": "text",
+      "lines": [
+        {
+          "spans": [
+            {
+              "text": "Hover here",
+              "fg": null,
+              "bg": null,
+              "bold": false,
+              "tooltip": "Explains this label\nin two lines"
+            },
+            {
+              "text": " or ",
+              "fg": null,
+              "bg": null,
+              "bold": false
+            },
+            {
+              "text": "run a command",
+              "fg": null,
+              "bg": null,
+              "bold": false,
+              "underline": true,
+              "link": {
+                "command": "#bp.example.run"
+              },
+              "tooltip": "Runs the example command"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

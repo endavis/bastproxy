@@ -5,7 +5,7 @@
   "description": "The data of a view data provider: content and meaning only, the client owns layout, fonts and theme. Core also checks what this schema cannot say: one cell per column in every row, unique column ids and tab ids, and the limits (nesting depth, object count, size in bytes). Documented in docs/claude/web_system.md (Views) and ADR-0028.",
   "$defs": {
     "vspan": {
-      "description": "A run of text with one style: the fields of a socket span, plus optional italic, underline, a link or a copy action (never both). text holds no newline.",
+      "description": "A run of text with one style: the fields of a socket span, plus optional italic, underline, a link or a copy action (never both), or hover text. text holds no newline.",
       "type": "object",
       "properties": {
         "text": {
@@ -47,6 +47,15 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
+          "not": {
+            "pattern": "[\\u0000-\\u0009\\u000b-\\u001f\\u007f-\\u009f]"
+          }
+        },
+        "tooltip": {
+          "description": "Hover text a client shows over the span. Plain text, newlines allowed, no other control character. It runs nothing. With a link, the client shows it with the link's hint (the command line the web plugin adds), which stays.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
           "not": {
             "pattern": "[\\u0000-\\u0009\\u000b-\\u001f\\u007f-\\u009f]"
           }
