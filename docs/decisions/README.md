@@ -187,3 +187,4 @@ The Issue contains the full discussion; the ADR summarizes the outcome.
 | [0034](0034-the-plugins-plugin-serves-plugin-data-to-the-web-client-and-a-secret-setting-flag-keeps-values-out-of-it.md) | The plugins plugin serves plugin data to the web client and a secret setting flag keeps values out of it | Accepted |
 | [0035](0035-plugins-add-view-tabs-to-their-plugin-window-with-an-api-tab-from-core.md) | Plugins add view tabs to their Plugin window, with an API tab from core | Accepted |
 | [0036](0036-timers-run-anchored-utc-time-of-day-schedules-and-can-catch-up-a-missed-fire.md) | Timers run anchored UTC time-of-day schedules and can catch up a missed fire | Accepted |
+| [0037](0037-plugins-send-notifications-through-notifysend-and-backends-register-with-pluginscorenotify.md) | Plugins send notifications through notify.send and backends register with plugins.core.notify | Accepted |

@@ -92,6 +92,7 @@ Configuration files are stored in `$BASTPROXY_HOME/data/plugins/`. Each plugin m
 - **help**: Guides to using the proxy (#bp.core.help.topic)
 - **log**: Handles changing and testing of logging configuration
 - **mudcmds**: Queue commands to the mud
+- **notify**: Send a notification through the registered backends
 - **pluginm**: Manage plugins
 - **proxy**: Control the proxy
 - **settings**: Plugin to handle settings
