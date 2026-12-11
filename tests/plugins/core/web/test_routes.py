@@ -237,6 +237,36 @@ async def test_an_unknown_path_is_404_with_or_without_a_session(env: Env) -> Non
         assert (await env.get(path, sid))[0] == 404
 
 
+async def test_an_index_route_slash_form_redirects_to_the_prefix(env: Env) -> None:
+    path = env.add(noop, "")
+    assert path == "/test/web"
+    sid = await env.login()
+    assert (await env.get(path, sid))[0] == 200
+    status, headers, _ = await env.get("/test/web/", sid)
+    assert status == 303
+    assert headers["location"] == "/test/web"
+    status, headers, _ = await env.get("/test/web/?a=1&b=x", sid)
+    assert status == 303
+    assert headers["location"] == "/test/web?a=1&b=x"
+
+
+async def test_an_index_route_slash_form_needs_a_session(env: Env) -> None:
+    env.add(noop, "")
+    status, headers, body = await env.get("/test/web/")
+    assert status == 401
+    assert "location" not in headers
+    assert "#bp.core.web.login" in body.decode()
+    assert (await env.get("/test/web/", "forged-session-id"))[0] == 401
+
+
+async def test_only_an_index_route_gets_the_slash_redirect(env: Env) -> None:
+    env.add(noop, "page")
+    sid = await env.login()
+    for path in ["/test/web/page/", "/test/other/", "/test/web/"]:
+        assert (await env.get(path, sid))[0] == 404
+    assert (await env.get("/", sid))[0] == 200
+
+
 async def test_post_to_a_route_is_405(env: Env) -> None:
     env.add(noop)
     sid = await env.login()

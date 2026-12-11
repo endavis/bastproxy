@@ -820,6 +820,15 @@ class RouteTable:
         """Return the route served at exactly this path."""
         return self._routes.get(path)
 
+    def index_for_slash(self, path: str) -> Route | None:
+        """Return the index route (empty subpath) that a trailing-slash path names, if any."""
+        if len(path) < 2 or not path.endswith("/"):
+            return None
+        route = self._routes.get(path[:-1])
+        if route is None or route.subpath != "":
+            return None
+        return route
+
     def by_owner(self) -> dict[str, list[Route]]:
         """The routes grouped by owner, each list pages first, then providers, by path."""
         grouped: dict[str, list[Route]] = {}
