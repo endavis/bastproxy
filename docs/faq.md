@@ -72,3 +72,28 @@ In a telnet client such as Mudlet, MUSHclient or TinTin++:
 
   Use `#bp.core.proxy.set mudwindowsize client` to go back to following the active client, or `off` for 80x25.
 - **Encoding.** Set the client's character encoding to UTF-8. With another encoding, one special character can be drawn as several characters and push the rest of the line out.
+
+## I want to connect a MUD client from another machine
+
+The proxy listens on `localhost` only, so a client on another machine cannot reach it. The old proxy bound every interface (`bind(("", port))`), so a setup that worked there needs one setting here. Set the address the IPv4 listener binds to, then restart the proxy (the setting asks for it):
+
+```text
+#bp.core.proxy.set ipv4address 0.0.0.0
+```
+
+`0.0.0.0` binds every IPv4 interface. To bind one interface, give its address instead, for example `192.168.1.10`. IPv6 is off by default; turn it on with `#bp.core.proxy.set ipv6 true` and set `ipv6address` the same way.
+
+The proxy password is the only protection for a MUD-client connection, and telnet is not encrypted. Bind a public interface only on a network you trust, or put the proxy behind a VPN or an SSH tunnel. The web listener has its own address settings, see [Web Server](web-server.md).
+
+## I used the old proxy and something behaves differently
+
+Four defaults changed from the old proxy (#780):
+
+| Area | Old proxy | Now | Why |
+| :--- | :--- | :--- | :--- |
+| Listen address | Every interface | `ipv4address` is `localhost`, IPv6 off. See above to open it. | A proxy that holds a MUD login should not be reachable from the network unless the owner chooses it. |
+| Timer `time="HHMM"` | Local time of the machine | UTC. A daily timer written for local time fires hours off; add the offset to the time. | Slots must stay fixed across restarts and daylight-saving changes. The owner decided against a local-time option, see [ADR-0036](decisions/0036-timers-run-anchored-utc-time-of-day-schedules-and-can-catch-up-a-missed-fire.md). |
+| `linelen` | 79 | 80 | The line length of proxy output now matches the standard 80-column terminal. A client that reports its window size gets its own width, see [Command System](claude/command_system.md). |
+| Plain aliases | A name was a regex matched at the start of the line, so `oa` also caught `oakleaf`, and an alias without a placeholder dropped the typed arguments | The name matches the first word exactly, and the arguments are appended | See [Aliases](client/aliases.md#changes-from-the-old-proxy). |
+
+To get the old line length back, run `#bp.core.proxy.set linelen 79`.
