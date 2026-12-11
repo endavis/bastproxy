@@ -35,6 +35,7 @@ from bastproxy.plugins.client.mapper.libs._graph import (
     MapGraph,
     find_path,
     requirement_key,
+    rooms_within,
     speedwalk,
 )
 from bastproxy.plugins.client.mapper.libs._pages import (
@@ -44,6 +45,7 @@ from bastproxy.plugins.client.mapper.libs._pages import (
     draw_area_svg,
     escape_rows,
     link_cell,
+    local_positions,
     page_rows,
     valid_color,
 )
@@ -69,6 +71,8 @@ from bastproxy.plugins.core.events import RegisterToEvent
 
 DEFAULT_MAX_DEPTH = 300
 FIND_LIMIT = 50
+DEFAULT_LOCAL_DEPTH = 10
+MAX_LOCAL_DEPTH = 50
 MAX_WEB_NAME = 200
 WEB_ROUTES: dict[str, str] = {
     "": "Areas",
@@ -265,6 +269,14 @@ class MapperPlugin(BasePlugin):
             validator=int_range(0, label="number of rooms"),
         )
         self.api("plugins.core.settings:setting.add")(
+            self.plugin_id,
+            "localdepth",
+            DEFAULT_LOCAL_DEPTH,
+            int,
+            "the most steps from the current room the local map includes",
+            validator=int_range(1, MAX_LOCAL_DEPTH, label="number of steps"),
+        )
+        self.api("plugins.core.settings:setting.add")(
             self.plugin_id, "shownotes", True, bool, "show a room's note when entering it"
         )
         self.api("plugins.core.settings:setting.add")(
@@ -304,7 +316,11 @@ class MapperPlugin(BasePlugin):
         """Offer the current room and area as data providers (#871); a refusal is logged."""
         add = self.api("plugins.core.web:web.provider.add")
         self.web_providers = set()
-        for name, snapshot in (("room", self._provider_room), ("area", self._provider_area)):
+        for name, snapshot in (
+            ("room", self._provider_room),
+            ("local", self._provider_local),
+            ("area", self._provider_area),
+        ):
             if add(self.plugin_id, name, snapshot):
                 self.web_providers.add(name)
         self.published_area = self._current_area()
@@ -375,6 +391,54 @@ class MapperPlugin(BasePlugin):
             ],
         }
 
+    async def _provider_local(self) -> dict[str, Any] | None:
+        """The rooms within ``localdepth`` steps of the current room, each with a position.
+
+        None when the current room is unknown or not stored. The layout runs in a worker
+        thread on a frozen graph; the store read and the marker callback stay on the loop.
+        """
+        current = self.current_room
+        if current is None or not self.graph.has_room(current):
+            return None
+        depth = int(self._setting("localdepth"))
+        steps = rooms_within(self.graph, current, depth)
+        stored = self.store.get_rooms(list(steps))
+        rooms = [stored[uid] for uid in steps if uid in stored]
+        if not any(room["uid"] == current for room in rooms):
+            return None
+        markers = {room["uid"]: self._room_markers(room) for room in rooms}
+        view = self.graph.freeze()
+        positions, layout = await asyncio.to_thread(local_positions, rooms, view, current)
+        items: list[dict[str, Any]] = []
+        for room in rooms:
+            uid = room["uid"]
+            x, y, z = positions[uid]
+            items.append(
+                {
+                    "uid": uid,
+                    "name": room["name"],
+                    "area": room["area"],
+                    "terrain": room["terrain"],
+                    "x": room["x"],
+                    "y": room["y"],
+                    "z": room["z"],
+                    "flags": list(room["flags"]),
+                    "markers": markers[uid],
+                    "exits": [
+                        {
+                            "dir": e.dir,
+                            "touid": e.touid,
+                            "unexplored": e.touid == UNKNOWN_UID,
+                        }
+                        for e in view.exits_from(uid)
+                    ],
+                    "steps": steps[uid],
+                    "pos": {"x": x, "y": y, "z": z},
+                }
+            )
+        items.sort(key=lambda item: (item["steps"], item["uid"]))
+        return {"uid": current, "depth": depth, "layout": layout, "rooms": items}
+
     def _current_area(self) -> tuple[str, str] | None:
         """The uid and name of the area of the current room, or None."""
         if self.current_room is None:
@@ -404,9 +468,10 @@ class MapperPlugin(BasePlugin):
             self.api("plugins.core.web:web.provider.changed.raise")(self.plugin_id, name)
 
     def _current_changed(self, *, room: bool = True) -> None:
-        """The current room's data changed: raise ``room``, and ``area`` when it differs."""
+        """The current room changed: raise ``room`` and ``local``, and ``area`` when it differs."""
         if room:
             self._provider_changed("room")
+            self._provider_changed("local")
         area = self._current_area()
         if area != self.published_area:
             self.published_area = area
@@ -1162,6 +1227,11 @@ class MapperPlugin(BasePlugin):
                 exc_info=True,
             )
             return []
+
+    @RegisterToEvent(event_name="ev_{plugin_id}_var_localdepth_modified")
+    def _eventcb_localdepth_modified(self) -> None:
+        """The local map depth changed, so the local map the clients show is stale."""
+        self._provider_changed("local")
 
     @RegisterToEvent(event_name="ev_plugin_unloaded")
     def _eventcb_plugin_unloaded(self) -> None:

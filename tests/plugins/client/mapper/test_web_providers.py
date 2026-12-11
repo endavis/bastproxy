@@ -79,7 +79,7 @@ def test_both_providers_are_json_and_owned_by_the_plugin(providers: Providers) -
         assert route.provider is not None
         assert route.provider.kind == "json"
         assert route.provider.topic == f"client.mapper.{name}"
-    assert providers.harness.plugin.web_providers == {"room", "area"}
+    assert providers.harness.plugin.web_providers == {"room", "local", "area"}
 
 
 def test_a_refused_provider_is_never_raised(harness: Harness) -> None:
@@ -170,7 +170,7 @@ def test_a_move_in_the_same_area_raises_room_only(providers: Providers) -> None:
     plugin._api_room_current_set("1")
     providers.take()
     plugin._api_room_current_set("2")
-    assert providers.take() == ["room"]
+    assert providers.take() == ["room", "local"]
 
 
 def test_a_move_to_another_area_raises_both(providers: Providers) -> None:
@@ -179,7 +179,7 @@ def test_a_move_to_another_area_raises_both(providers: Providers) -> None:
     plugin._api_room_current_set("1")
     providers.take()
     plugin._api_room_current_set("3")
-    assert providers.take() == ["room", "area"]
+    assert providers.take() == ["room", "local", "area"]
 
 
 def test_the_same_room_again_raises_room_only(providers: Providers) -> None:
@@ -188,15 +188,15 @@ def test_the_same_room_again_raises_room_only(providers: Providers) -> None:
     plugin._api_room_current_set("1")
     providers.take()
     plugin._api_room_current_set("1")
-    assert providers.take() == ["room"]
+    assert providers.take() == ["room", "local"]
 
 
 def test_set_then_add_on_an_unstored_room(providers: Providers) -> None:
     plugin = providers.harness.plugin
     plugin._api_room_current_set("5")
-    assert providers.take() == ["room"]
+    assert providers.take() == ["room", "local"]
     plugin._api_room_add({"uid": "5", "name": "New", "area": "ar"})
-    assert providers.take() == ["room", "area"]
+    assert providers.take() == ["room", "local", "area"]
     assert providers.snapshot("room")["name"] == "New"
 
 
@@ -219,13 +219,13 @@ def test_writes_to_the_current_room_raise_room(providers: Providers) -> None:
     plugin._api_room_current_set("1")
     providers.take()
     plugin._api_room_flag_add("1", "x")
-    assert providers.take() == ["room"]
+    assert providers.take() == ["room", "local"]
     plugin._api_room_flag_remove("1", "x")
-    assert providers.take() == ["room"]
+    assert providers.take() == ["room", "local"]
     plugin._api_exit_add("1", "s", "3")
-    assert providers.take() == ["room"]
+    assert providers.take() == ["room", "local"]
     plugin._api_exit_remove("1", "s")
-    assert providers.take() == ["room"]
+    assert providers.take() == ["room", "local"]
 
 
 def test_removing_the_current_room_raises_room_and_area(providers: Providers) -> None:
@@ -234,7 +234,7 @@ def test_removing_the_current_room_raises_room_and_area(providers: Providers) ->
     plugin._api_room_current_set("1")
     providers.take()
     plugin._api_room_remove("1")
-    assert providers.take() == ["room", "area"]
+    assert providers.take() == ["room", "local", "area"]
     assert providers.snapshot("room") is None
 
 
@@ -256,7 +256,7 @@ def test_removing_the_current_area_raises_both(providers: Providers) -> None:
     plugin._api_room_current_set("1")
     providers.take()
     plugin._api_area_remove("ar")
-    assert providers.take() == ["room", "area"]
+    assert providers.take() == ["room", "local", "area"]
 
 
 def test_a_batch_that_changes_the_map_raises_room(providers: Providers) -> None:

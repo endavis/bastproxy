@@ -59,6 +59,7 @@ class Harness:
             "shownotes": True,
             "reroute": True,
             "find_limit": 50,
+            "localdepth": 10,
         }
         self.args: dict[str, Any] = {}
         self.state: dict[str, Any] = {}

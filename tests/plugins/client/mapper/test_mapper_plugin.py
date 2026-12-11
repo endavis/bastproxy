@@ -406,7 +406,7 @@ def test_after_load_creates_database(tmp_path: Path) -> None:
     p._phook_initialize()
     assert created == [((OWNER, DB_NAME, TABLES), {"version": DB_VERSION})]
     assert len(TABLES) == 5
-    assert len(added) == len(EVENTS) + 4
+    assert len(added) == len(EVENTS) + 5
     assert {"maxdepth", "shownotes", "reroute", "find_limit"} <= set(added)
     assert p.store.db is db
 
@@ -1542,3 +1542,33 @@ def test_disconnect_withdraws_the_published_room(test_map: Harness) -> None:
     test_map.plugin._api_room_current_set("B")
     test_map.plugin._eventcb_disconnect()
     assert test_map.state == {}
+
+
+def test_localdepth_setting_is_added() -> None:
+    """after_load adds localdepth, default 10, only 1 to 50 steps allowed (#1051)."""
+    p: Any = object.__new__(MapperPlugin)
+    p.plugin_id = OWNER
+    db = MagicMock()
+    db.select.return_value = []
+    kwargs: dict[str, dict[str, Any]] = {}
+    defaults: dict[str, Any] = {}
+
+    def add_setting(_pid: str, name: str, default: Any, *_a: Any, **k: Any) -> None:
+        kwargs[name] = k
+        defaults[name] = default
+
+    p.api = FakeApi(
+        {
+            "plugins.core.sqldb:database.add": lambda *a, **k: db,
+            "plugins.core.events:event.add": lambda *a, **k: None,
+            "plugins.core.settings:setting.add": add_setting,
+        }
+    )
+    p._phook_initialize()
+    assert defaults["localdepth"] == 10
+    validator = kwargs["localdepth"]["validator"]
+    assert validator(1) == ""
+    assert validator(50) == ""
+    assert validator(0) != ""
+    assert validator(51) != ""
+    assert validator(True) != ""
