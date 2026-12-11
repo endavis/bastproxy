@@ -702,3 +702,38 @@ def draw_area_svg(
         + "".join(parts)
         + "</svg>"
     )
+
+
+def _fits_exits(stored: Mapping[str, tuple[int, int, int]], graph: MapGraph) -> bool:
+    """Check that the stored cells agree with every compass exit between two of the rooms.
+
+    An exit fits when both rooms are on the same z and the signs of the x and y difference
+    equal the exit vector. Up, down and custom exits are not checked.
+    """
+    for uid, (x, y, z) in stored.items():
+        for exit_ in graph.exits_from(uid):
+            vector = VECTORS.get(exit_.dir)
+            other = stored.get(exit_.touid)
+            if vector is None or other is None:
+                continue
+            ox, oy, oz = other
+            if oz != z or (ox > x) - (ox < x) != vector[0] or (oy > y) - (oy < y) != vector[1]:
+                return False
+    return True
+
+
+def local_positions(
+    rooms: Sequence[Mapping[str, Any]], graph: MapGraph, current: str
+) -> tuple[dict[str, tuple[int, int, int]], str]:
+    """Return ``({uid: (x, y, z)}, layout)`` for the local map, ``current`` at the origin.
+
+    The layout is ``"stored"`` when the stored coordinates spread the rooms and fit every
+    compass exit between them, else ``"exits"``, laid out from the exits (``_exit_layout``).
+    """
+    stored = _stored_positions(rooms)
+    layout = "stored"
+    if stored is None or not _fits_exits(stored, graph):
+        stored = _exit_layout(rooms, graph, current)
+        layout = "exits"
+    ox, oy, oz = stored.get(current, (0, 0, 0))
+    return {uid: (x - ox, y - oy, z - oz) for uid, (x, y, z) in stored.items()}, layout

@@ -237,6 +237,31 @@ class MapGraph:
         }
 
 
+def rooms_within(graph: MapGraph, start: str, depth: int) -> dict[str, int]:
+    """Return ``{uid: steps}`` for the rooms within ``depth`` steps of ``start``, breadth first.
+
+    Only stored exits to stored rooms are walked, whatever their requirement and area;
+    an exit to an unexplored or unstored room is skipped. An unstored ``start`` gives ``{}``.
+    """
+    if not graph.has_room(start):
+        return {}
+    steps = {start: 0}
+    frontier = [start]
+    for step in range(1, depth + 1):
+        following: list[str] = []
+        for uid in frontier:
+            for exit_ in graph.exits_from(uid):
+                target = exit_.touid
+                if target == UNKNOWN_UID or target in steps or not graph.has_room(target):
+                    continue
+                steps[target] = step
+                following.append(target)
+        frontier = following
+        if not frontier:
+            break
+    return steps
+
+
 def find_path(
     graph: MapGraph,
     start: str,

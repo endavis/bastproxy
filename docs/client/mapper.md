@@ -105,14 +105,15 @@ Errors are checked in this order: `bad_request` (`uid` is not a text of 1 to 200
 
 ## Data providers
 
-The mapper offers two JSON data providers through the web plugin, so a web client can follow the character without reading the map. They are served at `/data/client/mapper/room` and `/data/client/mapper/area` (topics `client.mapper.room` and `client.mapper.area`), need the web session like the pages, and send an update to listeners when they change.
+The mapper offers three JSON data providers through the web plugin, so a web client can follow the character without reading the map. They are served at `/data/client/mapper/room`, `/data/client/mapper/local` and `/data/client/mapper/area` (topics `client.mapper.room`, `client.mapper.local` and `client.mapper.area`), need the web session like the pages, and send an update to listeners when they change.
 
 | Provider | Fields |
 | :--- | :--- |
 | `room` | The current room: `uid`, `name`, `area`, `terrain`, `x`, `y`, `z`, `flags`, `markers` (from the game adapter's marker callback) and `exits`, a list of `{dir, touid, unexplored}`. It is `null` when the current room is not known or not stored. |
+| `local` | The rooms within `localdepth` steps of the current room: `uid` (the current room), `depth`, `layout` and `rooms`. The walk follows stored exits across areas and ignores their requirements; exits to unexplored or unstored rooms are skipped. Each room has the fields of `room` plus `steps` and `pos` (`{x, y, z}`, relative to the current room, which is at 0,0,0). `rooms` is sorted by `steps`, then `uid`. `layout` is `stored` when the rooms' stored coordinates are all set, do not collide and agree with the compass exits between the rooms (same `z`, the right side on `x` and `y`); otherwise it is `exits`, and the positions are laid out from the exits. It is `null` when the current room is not known or not stored. |
 | `area` | The area of the current room: `uid`, `name` and `url`, the area map page without a room (`/client/mapper/area?uid=<area>`). It is `null` when there is no current room or the room has no area. |
 
-`room` is updated on every room change: arriving in a room (also the same one again), and writing the current room, its flags or its exits, or removing it. `area` is updated only when the area of the current room changes, or the current area is renamed or removed, so a client does not refetch the map on every step. Writes to other rooms update nothing.
+`room` and `local` are updated on every room change (and `local` also when `localdepth` is changed): arriving in a room (also the same one again), and writing the current room, its flags or its exits, or removing it. `area` is updated only when the area of the current room changes, or the current area is renamed or removed, so a client does not refetch the map on every step. Writes to other rooms update nothing.
 
 To open the map with the current room selected, take the `url` of `area` and add `&room=<uid>` with the `uid` from `room`; refetch the page when `room` is updated.
 
@@ -130,6 +131,9 @@ Set with `#bp.client.mapper.set <name> <value>`.
 | `shownotes` | True | show a room's note when entering it |
 | `reroute` | True | find a new path when a walk ends up elsewhere or an exit is blocked |
 | `find_limit` | 50 | the most rooms `find` lists, 0 for no limit |
+| `localdepth` | 10 | the most steps from the current room the `local` provider includes (1 to 50) |
+
+`localdepth` defaults to 10, not to the 300 of MUSHclient's `SCAN` (`aardmapper.lua:166`). MUSHclient clips what it draws to its window; the `local` provider sends every room in range to every subscribed client on each move, so the range is capped at 50 and kept small by default.
 
 ## Changes from the old plugin
 
