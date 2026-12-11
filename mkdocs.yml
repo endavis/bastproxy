@@ -104,6 +104,7 @@ nav:
   - Plugin Developer Guide: plugin-developer-guide.md
   - Plugin Cookbook: plugin-cookbook.md
   - Web Server: web-server.md
+  - Notifications: notify.md
   - Web Features:
       - Layouts: web/layouts.md
       - Plugins: web/plugins.md
@@ -112,6 +113,7 @@ nav:
       - Aliases: client/aliases.md
       - Loop: client/loop.md
       - Mapper: client/mapper.md
+      - ntfy: client/ntfy.md
       - Substitutes: client/substitutes.md
       - Variables: client/variables.md
   - Architecture:
@@ -205,6 +207,7 @@ nav:
       - ADR-0034 The plugins plugin serves plugin data to the web client and a secret setting flag keeps values out of it: decisions/0034-the-plugins-plugin-serves-plugin-data-to-the-web-client-and-a-secret-setting-flag-keeps-values-out-of-it.md
       - "ADR-0035 Plugins add view tabs to their Plugin window, with an API tab from core": decisions/0035-plugins-add-view-tabs-to-their-plugin-window-with-an-api-tab-from-core.md
       - ADR-0036 Timers run anchored UTC time-of-day schedules and can catch up a missed fire: decisions/0036-timers-run-anchored-utc-time-of-day-schedules-and-can-catch-up-a-missed-fire.md
+      - ADR-0037 Plugins send notifications through notify.send and backends register with plugins.core.notify: decisions/0037-plugins-send-notifications-through-notifysend-and-backends-register-with-pluginscorenotify.md
       - ADR-9001 uv: decisions/9001-use-uv-for-package-management.md
       - ADR-9002 doit: decisions/9002-use-doit-for-task-automation.md
       - ADR-9003 ruff: decisions/9003-use-ruff-for-linting-and-formatting.md

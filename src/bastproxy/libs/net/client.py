@@ -56,7 +56,12 @@ if TYPE_CHECKING:
 # Project
 from bastproxy.libs.api import API
 from bastproxy.libs.asynch import TaskItem
-from bastproxy.libs.logger import echo_off_placeholder, get_logger, input_placeholder
+from bastproxy.libs.logger import (
+    echo_off_placeholder,
+    get_logger,
+    input_placeholder,
+    redact_typed_setting,
+)
 from bastproxy.libs.net import mxp, telnet
 from bastproxy.libs.net.address import format_address, local_port
 from bastproxy.libs.net.naws import WINDOW_SIZE
@@ -512,7 +517,7 @@ class ClientConnection:
             elif echo_off:
                 logged_inp = echo_off_placeholder(inp)
             else:
-                logged_inp = inp
+                logged_inp = redact_typed_setting(inp)
             logger.debug("client_read - Raw received data in client_read : %s", logged_inp)
             logger.debug("client_read - inp type = %s", type(inp))
             self.data_logger.info("%-12s : %s", "client_read", logged_inp)

@@ -21,6 +21,8 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Mapper System](claude/mapper_system.md) - How the mapper plugin stores the map, finds paths and walks them, and what a game plugin adapter does
 - [Migration Guide](template/migration.md) - Migrate existing Python projects to use this template
 - [New Project Setup](template/new-project.md) - Create a new Python project from this template
+- [Notifications](notify.md) - How plugins send a notification through notify.send, and how a backend such as ntfy registers to deliver it
+- [ntfy](client/ntfy.md) - Get phone notifications from the proxy by publishing to an ntfy topic
 - [Substitutes](client/substitutes.md) - Rewrite text in MUD output before it reaches the client, keeping colour, with plain or regex matching
 - [Template Management](template/manage.md) - Unified interface for creating projects, checking updates, and syncing
 - [Template Tools Reference](template/tools-reference.md) - Complete reference for all template tools in tools/pyproject_template/
@@ -70,6 +72,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [ADR-0034: The plugins plugin serves plugin data to the web client and a secret setting flag keeps values out of it](decisions/0034-the-plugins-plugin-serves-plugin-data-to-the-web-client-and-a-secret-setting-flag-keeps-values-out-of-it.md) - plugins.web.plugins serves the plugin list, one plugin's help, settings and commands, and setting changes over socket requests and a data topic, and a secret flag on a setting keeps its value out of that data.
 - [ADR-0035: Plugins add view tabs to their Plugin window, with an API tab from core](decisions/0035-plugins-add-view-tabs-to-their-plugin-window-with-an-api-tab-from-core.md) - Plugins add view tabs to their Plugin window with plugins.web.plugins tab.add, web.plugins.get sends them with an API tab from core first, and the state topic pushes changes.
 - [ADR-0036: Timers run anchored UTC time-of-day schedules and can catch up a missed fire](decisions/0036-timers-run-anchored-utc-time-of-day-schedules-and-can-catch-up-a-missed-fire.md) - Timers keep one asyncio clock with no per-second event, anchor time= schedules to UTC slots, and can opt in to firing a missed slot once on the next add.
+- [ADR-0037: Plugins send notifications through notify.send and backends register with plugins.core.notify](decisions/0037-plugins-send-notifications-through-notifysend-and-backends-register-with-pluginscorenotify.md) - Callers use one notify.send API, backends register a blocking send function with plugins.core.notify, each runs in its own worker thread, and a failure is logged without the credential and never raised to the caller.
 - [ADR-9001: Use uv for package management](decisions/9001-use-uv-for-package-management.md) - Use uv for dependency management, virtual environments and package installation
 - [ADR-9002: Use doit for task automation](decisions/9002-use-doit-for-task-automation.md) - Use doit as the task runner for testing, linting, building and other routine operations
 - [ADR-9003: Use ruff for linting and formatting](decisions/9003-use-ruff-for-linting-and-formatting.md) - Use ruff as the one tool for linting and formatting, in place of flake8, black and isort
@@ -137,6 +140,8 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Mapper](client/mapper.md) - Find rooms, show paths and walk to a room with the mapper plugin, which game plugins feed with rooms and exits
 - [Mapper System](claude/mapper_system.md) - How the mapper plugin stores the map, finds paths and walks them, and what a game plugin adapter does
 - [Network Layer Analysis and Findings](claude/network_system_findings.md) - Audit of the network layer and its use of telnetlib3 - private API, deprecations, reimplemented features, patches, the 5.0.2 release, test coverage, the status of the open network issues and patterns, with defects and a patterns review
+- [Notifications](notify.md) - How plugins send a notification through notify.send, and how a backend such as ntfy registers to deliver it
+- [ntfy](client/ntfy.md) - Get phone notifications from the proxy by publishing to an ntfy topic
 - [Optional Extensions](development/extensions.md) - Additional tools and extensions for testing, security, and more
 - [Per-Stack Rule Files](development/ai/rule-files.md) - How to author, load and mirror the short self-check rule files in .claude/rules/
 - [Plugin Cookbook](plugin-cookbook.md) - Short working examples for the things a plugin author wants to do, each linked to the developer guide and the architecture page that hold the detail
@@ -250,6 +255,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [ADR-0034: The plugins plugin serves plugin data to the web client and a secret setting flag keeps values out of it](decisions/0034-the-plugins-plugin-serves-plugin-data-to-the-web-client-and-a-secret-setting-flag-keeps-values-out-of-it.md) - plugins.web.plugins serves the plugin list, one plugin's help, settings and commands, and setting changes over socket requests and a data topic, and a secret flag on a setting keeps its value out of that data.
 - [ADR-0035: Plugins add view tabs to their Plugin window, with an API tab from core](decisions/0035-plugins-add-view-tabs-to-their-plugin-window-with-an-api-tab-from-core.md) - Plugins add view tabs to their Plugin window with plugins.web.plugins tab.add, web.plugins.get sends them with an API tab from core first, and the state topic pushes changes.
 - [ADR-0036: Timers run anchored UTC time-of-day schedules and can catch up a missed fire](decisions/0036-timers-run-anchored-utc-time-of-day-schedules-and-can-catch-up-a-missed-fire.md) - Timers keep one asyncio clock with no per-second event, anchor time= schedules to UTC slots, and can opt in to firing a missed slot once on the next add.
+- [ADR-0037: Plugins send notifications through notify.send and backends register with plugins.core.notify](decisions/0037-plugins-send-notifications-through-notifysend-and-backends-register-with-pluginscorenotify.md) - Callers use one notify.send API, backends register a blocking send function with plugins.core.notify, each runs in its own worker thread, and a failure is logged without the credential and never raised to the caller.
 - [ADR-9001: Use uv for package management](decisions/9001-use-uv-for-package-management.md) - Use uv for dependency management, virtual environments and package installation
 - [ADR-9002: Use doit for task automation](decisions/9002-use-doit-for-task-automation.md) - Use doit as the task runner for testing, linting, building and other routine operations
 - [ADR-9003: Use ruff for linting and formatting](decisions/9003-use-ruff-for-linting-and-formatting.md) - Use ruff as the one tool for linting and formatting, in place of flake8, black and isort
@@ -323,6 +329,8 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Migration Guide](template/migration.md) - Migrate existing Python projects to use this template
 - [Network Layer Analysis and Findings](claude/network_system_findings.md) - Audit of the network layer and its use of telnetlib3 - private API, deprecations, reimplemented features, patches, the 5.0.2 release, test coverage, the status of the open network issues and patterns, with defects and a patterns review
 - [New Project Setup](template/new-project.md) - Create a new Python project from this template
+- [Notifications](notify.md) - How plugins send a notification through notify.send, and how a backend such as ntfy registers to deliver it
+- [ntfy](client/ntfy.md) - Get phone notifications from the proxy by publishing to an ntfy topic
 - [Optional Extensions](development/extensions.md) - Additional tools and extensions for testing, security, and more
 - [Per-Stack Rule Files](development/ai/rule-files.md) - How to author, load and mirror the short self-check rule files in .claude/rules/
 - [Plugin Cookbook](plugin-cookbook.md) - Short working examples for the things a plugin author wants to do, each linked to the developer guide and the architecture page that hold the detail

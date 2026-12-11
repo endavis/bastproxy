@@ -994,3 +994,16 @@ async def test_input_is_logged_masked_while_echo_is_off(env: Env) -> None:
     assert handler.messages[0].endswith("visible")
     assert "madeupsecret" not in handler.messages[1]
     sockets.close()
+
+
+async def test_input_for_a_secret_setting_is_logged_masked(env: Env) -> None:
+    from bastproxy.libs.logger import register_secret_setting
+
+    register_secret_setting("webtoken")
+    sockets, _sock, client = _open(env)
+    with _collect(client) as handler:
+        client.handle_input({"text": "#bp.client.ntfy.set webtoken tk_WEB_do_not_log"})
+    assert len(handler.messages) == 1
+    assert "tk_WEB_do_not_log" not in handler.messages[0]
+    assert handler.messages[0].endswith("#bp.client.ntfy.set webtoken ********")
+    sockets.close()
