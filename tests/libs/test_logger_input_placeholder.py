@@ -22,3 +22,35 @@ def test_echo_off_placeholder_strips_the_line_ending() -> None:
 
     assert echo_off_placeholder("abcd\r\n") == "<input while echo is off, 4 chars>"
     assert echo_off_placeholder(b"abcd") == "<input while echo is off, 4 chars>"
+
+
+def test_mask_secret_input_hides_the_value_of_a_secret_setting() -> None:
+    from bastproxy.libs.logger import mask_secret_input, register_secret_setting
+
+    register_secret_setting("tk_masktest")
+    secret = "tk_VALUE_do_not_log"
+    assert (
+        mask_secret_input(f"#bp.client.x.set tk_masktest {secret}\r\n")
+        == "#bp.client.x.set tk_masktest ********"
+    )
+    assert (
+        mask_secret_input(f"#bp.core.settings.pset tk_masktest {secret} -p plugins.client.x")
+        == "#bp.core.settings.pset tk_masktest ********"
+    )
+    assert (
+        mask_secret_input(f"#bp.client.x.set -p plugins.client.x tk_masktest {secret}")
+        == "#bp.client.x.set -p plugins.client.x tk_masktest ********"
+    )
+
+
+def test_mask_secret_input_leaves_other_lines_alone() -> None:
+    from bastproxy.libs.logger import mask_secret_input, register_secret_setting
+
+    register_secret_setting("tk_masktest")
+    for line in (
+        "#bp.client.x.set other value",
+        "#bp.client.x.set tk_masktest",
+        "say tk_masktest value",
+        "#bp.client.x.list tk_masktest value",
+    ):
+        assert mask_secret_input(line) == line

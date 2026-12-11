@@ -46,7 +46,7 @@ To use your own server or a token:
 | :--- | :--- | :--- |
 | `server` | `https://ntfy.sh` | The ntfy server URL: http or https, with no user name or password. |
 | `topic` | empty | The topic to publish to, 1 to 64 letters, digits, `-` or `_`. Nothing is sent until it is set. |
-| `token` | empty | An access token, sent as a Bearer header. It is masked as `********` everywhere and never logged. |
+| `token` | empty | An access token, sent as a Bearer header. It is masked as `********` in command output, the log files and the web client's settings view (which shows it as not viewable), and the `set` line you type is logged with the value masked. The proxy keeps it in the plugin's `settingvalues.txt` in your `BASTPROXY_HOME`, like the proxy passwords, so protect that directory. |
 | `priority` | `3` | The priority of a notification that gives none, 1 (min) to 5 (max). |
 
 ## Commands

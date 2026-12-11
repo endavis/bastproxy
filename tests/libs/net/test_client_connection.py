@@ -466,3 +466,23 @@ def test_client_open_is_logged(fake_api: FakeApi) -> None:
     finally:
         target.removeHandler(handler)
     assert seen == [f"{'client_open':<12} : telnet 127.0.0.1:5555"]
+
+
+async def test_client_read_masks_the_value_of_a_secret_setting(
+    fake_api: FakeApi,
+    sent: list[list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from bastproxy.libs.logger import register_secret_setting
+
+    register_secret_setting("clienttoken")
+    fake_api.values["plugins.core.proxy:mud.connection.get"] = _EchoMud(False)
+    monkeypatch.setattr(client_mod, "ProcessDataToMud", lambda *_a, **_k: lambda: None)
+    conn, _ = _conn()
+    conn.state["logged in"] = True
+    caplog.set_level(logging.DEBUG)
+    await _read_lines(conn, ["#bp.client.ntfy.set clienttoken tk_CLIENT_do_not_log\r\n"])
+    assert all("tk_CLIENT_do_not_log" not in r.getMessage() for r in caplog.records)
+    data = [r.getMessage() for r in caplog.records if r.name == f"data.client.{conn.uuid}"]
+    assert any("clienttoken ********" in m for m in data)
