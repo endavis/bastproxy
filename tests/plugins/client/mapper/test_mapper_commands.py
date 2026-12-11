@@ -926,3 +926,80 @@ def test_goto_command_calls_the_api(test_map: Harness) -> None:
     assert result.success is True
     assert "finding a path to C" in _text(result)
     assert calls == [("C", True, True)]
+
+
+def test_goto_command_raises_goto_started(test_map: Harness) -> None:
+    """The goto command raises goto_started once, with the target, start, walk_id and steps."""
+    p = test_map.plugin
+    _goto_setup(test_map)
+    test_map.events.clear()
+    assert _run(test_map, "goto", uid="C").success is True
+    assert test_map.names().count("goto_started") == 1
+    event = test_map.event("goto_started")
+    assert event == {"target": "C", "start": "A", "walk_id": p._walk_id, "step_count": 2}
+
+
+def test_goto_start_api_raises_goto_started(test_map: Harness) -> None:
+    """goto.start raises goto_started, also when a plugin sends the steps itself."""
+    p = test_map.plugin
+    p.current_room = "A"
+    p._api_movement_register("g", lambda steps: [])
+    test_map.events.clear()
+    assert p._api_goto_start("B") is True
+    assert test_map.event("goto_started") == {
+        "target": "B",
+        "start": "A",
+        "walk_id": p._walk_id,
+        "step_count": 1,
+    }
+
+
+def test_resume_raises_goto_started_with_a_new_walk_id(test_map: Harness) -> None:
+    """resume restarting a goto raises goto_started from the new room with a new walk_id."""
+    p = test_map.plugin
+    _goto_setup(test_map)
+    assert _run(test_map, "goto", uid="C").success is True
+    first = test_map.event("goto_started")["walk_id"]
+    p._api_room_current_set("B")
+    test_map.events.clear()
+    assert _run(test_map, "resume").success is True
+    assert test_map.names().count("goto_started") == 1
+    event = test_map.event("goto_started")
+    assert (event["target"], event["start"], event["step_count"]) == ("C", "B", 1)
+    assert event["walk_id"] != first
+
+
+def test_goto_started_not_raised_when_no_path(test_map: Harness) -> None:
+    """No path raises no goto_started."""
+    _goto_setup(test_map)
+    test_map.events.clear()
+    assert _run(test_map, "goto", uid="nowhere").success is True
+    assert "goto_started" not in test_map.names()
+
+
+def test_goto_started_not_raised_when_already_there(test_map: Harness) -> None:
+    """A goto to the current room raises no goto_started."""
+    _goto_setup(test_map)
+    test_map.events.clear()
+    assert _run(test_map, "goto", uid="A").success is True
+    assert "goto_started" not in test_map.names()
+
+
+def test_goto_started_not_raised_when_moved_during_search(test_map: Harness) -> None:
+    """A character that moved during the search gets no path and no goto_started."""
+    p = test_map.plugin
+    _goto_setup(test_map)
+    test_map.events.clear()
+    result = type("R", (), {"steps": [object()]})()
+    p._goto_found("B", "C", True, True, result, None)
+    assert "goto_started" not in test_map.names()
+    assert test_map.mud == []
+
+
+def test_goto_started_not_raised_when_the_search_failed(test_map: Harness) -> None:
+    """A failed search raises no goto_started."""
+    p = test_map.plugin
+    _goto_setup(test_map)
+    test_map.events.clear()
+    p._goto_found("A", "C", True, True, None, RuntimeError("boom"))
+    assert "goto_started" not in test_map.names()
