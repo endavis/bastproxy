@@ -47,6 +47,7 @@ from bastproxy.plugins.client.mapper.libs._pages import (
     link_cell,
     local_positions,
     page_rows,
+    terrain_color,
     valid_color,
 )
 from bastproxy.plugins.client.mapper.libs._requests import MapperRequests
@@ -437,7 +438,18 @@ class MapperPlugin(BasePlugin):
                 }
             )
         items.sort(key=lambda item: (item["steps"], item["uid"]))
-        return {"uid": current, "depth": depth, "layout": layout, "rooms": items}
+        terrain_colors = self._active(self.terrain_color_maps)
+        colors = {
+            terrain: terrain_color(terrain, terrain_colors)
+            for terrain in sorted({item["terrain"] for item in items})
+        }
+        return {
+            "uid": current,
+            "depth": depth,
+            "layout": layout,
+            "colors": colors,
+            "rooms": items,
+        }
 
     def _current_area(self) -> tuple[str, str] | None:
         """The uid and name of the area of the current room, or None."""
