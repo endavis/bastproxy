@@ -6,7 +6,12 @@ from typing import Any
 import pytest
 
 from bastproxy.plugins.core.web.libs._store import ProviderListeners, RouteTable
-from bastproxy.plugins.core.web.libs._subscribe import Subscriptions
+from bastproxy.plugins.core.web.libs._subscribe import (
+    Subscriptions,
+    TopicAnnouncer,
+    package_list,
+    topic_fields,
+)
 from bastproxy.plugins.core.web.libs._ws import SocketHub
 
 OWNER = "plugins.test.caller"
@@ -309,3 +314,70 @@ async def test_a_json_provider_with_an_unavailable_key_is_unchanged(env: Env) ->
     assert connection.sent == [
         {"v": 1, "type": "snapshot", "topic": TOPIC, "data": {"unavailable": "m"}}
     ]
+
+
+# ---- the topic list announcement (#1047)
+
+
+def test_package_list_handles_none_a_failure_and_a_bad_type(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def boom() -> Any:
+        raise RuntimeError("no")
+
+    assert package_list(None) == []
+    assert package_list(lambda: [{"name": "p", "version": "1"}]) == [{"name": "p", "version": "1"}]
+    with caplog.at_level("ERROR"):
+        assert package_list(boom) == []
+        assert package_list(lambda: "x") == []
+    assert len(caplog.records) == 2
+
+
+def test_topic_fields_leave_out_empty_hints_and_packages() -> None:
+    routes = RouteTable()
+    assert topic_fields(routes) == {"topics": []}
+    routes.add_provider(OWNER, "mobs", lambda: [], None, "json", None, str, title="Mobs")
+    fields = topic_fields(routes, lambda: [{"name": "p", "version": "1"}])
+    assert fields["topics"] == [TOPIC]
+    assert fields["topic_hints"] == {TOPIC: {"title": "Mobs"}}
+    assert fields["packages"] == [{"name": "p", "version": "1"}]
+
+
+async def test_a_burst_of_changes_sends_one_topics_message(env: Env) -> None:
+    announcer = TopicAnnouncer(env.hub, lambda: env.routes)
+    first, second = env.connect(), env.connect()
+    announcer.changed()
+    announcer.changed()
+    announcer.changed()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    for connection in (first, second):
+        assert connection.sent == [{"v": 1, "type": "topics", "topics": [TOPIC]}]
+    announcer.changed()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert len(first.sent) == 2
+
+
+async def test_nothing_is_sent_without_sockets_or_after_close(env: Env) -> None:
+    announcer = TopicAnnouncer(env.hub, lambda: env.routes)
+    announcer.changed()
+    connection = env.connect()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert connection.sent == []
+    announcer.changed()
+    announcer.close()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert connection.sent == []
+    announcer.changed()
+    await asyncio.sleep(0)
+    assert connection.sent == []
+
+
+def test_changed_without_a_running_loop_sends_nothing(env: Env) -> None:
+    announcer = TopicAnnouncer(env.hub, lambda: env.routes)
+    connection = env.connect()
+    announcer.changed()
+    assert connection.sent == []

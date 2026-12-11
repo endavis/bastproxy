@@ -169,7 +169,9 @@ async def test_unload_and_route_remove_send_topic_removed(stub: Any) -> None:
     WebPlugin._eventcb_plugin_unloaded(stub)
     removed = {(await _recv(conn))["topic"] for _ in range(2)}
     assert removed == {"test.caller.mobs", "test.caller.other"}
+    assert (await _recv(conn))["type"] == "topics"
     add(stub, "again")
+    assert (await _recv(conn))["type"] == "topics"
     await _send(conn, "subscribe", topic="test.caller.again")
     await _recv(conn)
     assert WebPlugin._api_web_route_remove(stub, OWNER) == 1
@@ -179,6 +181,7 @@ async def test_unload_and_route_remove_send_topic_removed(stub: Any) -> None:
         "topic_removed",
         "test.caller.again",
     )
+    assert (await _recv(conn))["type"] == "topics"
     await conn.close()
 
 
@@ -222,3 +225,68 @@ def test_a_view_provider_with_columns_is_refused_and_logged(
     with caplog.at_level(logging.ERROR):
         assert add(stub, kind="view", columns=columns) is None
     assert any("web provider 'mobs' refused" in r.getMessage() for r in caplog.records)
+
+
+# ---- the topic list is announced when providers come and go (#1047)
+
+
+async def _quiet(conn: Any) -> None:
+    """Assert nothing more arrives on the socket."""
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.3):
+            await conn.recv()
+
+
+async def test_adding_and_replacing_a_provider_announces_the_topics(stub: Any) -> None:
+    conn = await _socket(stub)
+    assert (await _recv(conn))["topics"] == []
+    add(stub, "mobs", title="Mobs")
+    message = await _recv(conn)
+    assert message["type"] == "topics"
+    assert message["topics"] == ["test.caller.mobs"]
+    assert message["topic_hints"] == {"test.caller.mobs": {"title": "Mobs"}}
+    add(stub, "mobs", title="Renamed")
+    message = await _recv(conn)
+    assert message["topic_hints"] == {"test.caller.mobs": {"title": "Renamed"}}
+    await conn.close()
+
+
+async def test_removing_providers_announces_the_topics(stub: Any) -> None:
+    add(stub, "mobs")
+    conn = await _socket(stub)
+    await _recv(conn)
+    assert WebPlugin._api_web_route_remove(stub, OWNER) == 1
+    message = await _recv(conn)
+    assert (message["type"], message["topics"]) == ("topics", [])
+    await conn.close()
+
+
+async def test_unloading_the_owner_announces_the_topics(stub: Any) -> None:
+    add(stub, "mobs")
+    conn = await _socket(stub)
+    await _recv(conn)
+    stub.unloaded = OWNER
+    WebPlugin._eventcb_plugin_unloaded(stub)
+    message = await _recv(conn)
+    assert (message["type"], message["topics"]) == ("topics", [])
+    await conn.close()
+
+
+async def test_a_burst_of_adds_sends_one_topics_message(stub: Any) -> None:
+    conn = await _socket(stub)
+    await _recv(conn)
+    for name in ("a", "b", "c"):
+        add(stub, name)
+    message = await _recv(conn)
+    assert message["topics"] == ["test.caller.a", "test.caller.b", "test.caller.c"]
+    await _quiet(conn)
+    await conn.close()
+
+
+async def test_a_refused_add_and_a_plain_route_removal_send_nothing(stub: Any) -> None:
+    conn = await _socket(stub)
+    await _recv(conn)
+    assert add(stub, kind="table") is None
+    assert WebPlugin._api_web_route_remove(stub, OWNER) == 0
+    await _quiet(conn)
+    await conn.close()
