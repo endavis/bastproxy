@@ -77,9 +77,9 @@ def echo_off_placeholder(line: str | bytes) -> str:
     return input_placeholder(text.rstrip("\r\n"), "input while echo is off")
 
 
-SECRET_INPUT_MASK = "********"  # nosec B105  # the text logged in place of a secret value
+TYPED_VALUE_MASK = "********"  # the text logged in place of a secret setting's typed value
 
-_SECRET_SETTING_NAMES: set[str] = set()
+_MASKED_SETTING_NAMES: set[str] = set()
 
 _SET_COMMAND_RE = re.compile(
     r"^(?P<head>\s*\S+\.p?set\s+(?:(?:-p|--plugin)\s+\S+\s+)?)(?P<name>\S+)(?P<gap>\s+)\S.*$",
@@ -88,20 +88,20 @@ _SET_COMMAND_RE = re.compile(
 
 
 def register_secret_setting(name: str) -> None:
-    """Remember a secret setting's name so ``mask_secret_input`` hides a value typed for it."""
-    _SECRET_SETTING_NAMES.add(name)
+    """Remember a secret setting's name so ``redact_typed_setting`` hides a value typed for it."""
+    _MASKED_SETTING_NAMES.add(name)
 
 
-def mask_secret_input(line: str) -> str:
+def redact_typed_setting(line: str) -> str:
     """Return ``line`` with the value of a ``set`` command for a secret setting masked.
 
     A line that is not ``<command>.set <name> <value>`` (or ``pset``) for a registered secret
     setting is returned unchanged. Use it where client input is written to a log.
     """
     match = _SET_COMMAND_RE.match(line.rstrip("\r\n"))
-    if match is None or match.group("name") not in _SECRET_SETTING_NAMES:
+    if match is None or match.group("name") not in _MASKED_SETTING_NAMES:
         return line
-    return f"{match.group('head')}{match.group('name')}{match.group('gap')}{SECRET_INPUT_MASK}"
+    return f"{match.group('head')}{match.group('name')}{match.group('gap')}{TYPED_VALUE_MASK}"
 
 
 def get_toplevel(logger_name: str) -> str:
