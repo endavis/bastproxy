@@ -38,10 +38,12 @@ Rejected alternatives:
 ## Related Issues
 
 - Issue #918: store named web client layouts on the proxy
+- Issue #1052: the mapper adds `goto`, `walkto`, `stop`, `room` and `note` requests
 
 ## Related Documentation
 
 - [Web System: Socket requests](../claude/web_system.md#socket-requests)
 - [Web layouts](../web/layouts.md)
+- [Mapper web requests](../client/mapper.md#web-requests)
 - [ADR-0027](0027-optional-web-features-live-in-pluginsweb-and-reach-the-server-through-pluginscoreweb-apis.md): feature plugins reach the server through core APIs; this adds one for the client socket
 - [ADR-0025](0025-the-web-plugin-serves-pages-and-a-client-websocket-from-one-listener-with-shared-sessions-and-data-providers.md): the client socket

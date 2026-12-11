@@ -74,7 +74,7 @@ A `goto` that sends a path with steps raises the `ev_plugins.client.mapper_goto_
 
 ## Web pages
 
-When the web server is enabled (see the [web server](../web-server.md) page) and you are logged in, the mapper serves four pages under `/client/mapper`. They are read only. The index at `/` lists Areas and Find rooms; the area map and room pages are reached by links, because they need `?uid=`.
+When the web server is enabled (see the [web server](../web-server.md) page) and you are logged in, the mapper serves four pages under `/client/mapper`. They are read only; a web client acts on the map through the [web requests](#web-requests). The index at `/` lists Areas and Find rooms; the area map and room pages are reached by links, because they need `?uid=`.
 
 | Page | What it shows |
 | :--- | :--- |
@@ -86,6 +86,22 @@ When the web server is enabled (see the [web server](../web-server.md) page) and
 An unknown area or room gives a 404 page and a missing `uid` a 400 page.
 
 #871 renamed the area map and room pages to `areamap` and `roominfo` so the providers could take the names `area` and `room`. #877 serves providers under `/data/`, which restores the page URLs `/client/mapper/area` and `/client/mapper/room`; `areamap` and `roominfo` no longer exist.
+
+## Web requests
+
+A web client logged in with the full password (not the view password) can make five socket requests, sent as `{"type":"request","name":"client.mapper.<name>","data":{...}}` (see the [web server](../web-server.md) page). A view-only session is refused with `view_only` and nothing runs. A reply is `{ok: true, data}` or `{ok: false, code, message}`.
+
+| Request | Data | Reply `data` |
+| :--- | :--- | :--- |
+| `goto` | `uid` | `{uid, message}`; starts `#bp.client.mapper.goto` |
+| `walkto` | `uid`, optional `portals` (bool, default true; false is `-n`) | `{uid, message}`; starts `walkto` |
+| `stop` | none | `{stopped: [lines]}` |
+| `room` | `uid` | the room with `exits` and `markers`; each exit has `unexplored` and the target room's `name` (null when unexplored or not stored) |
+| `note` | `uid`, optional `text` | no `text` reads `{uid, note}`; a text of up to 2000 characters sets it; `""` removes it, `{uid, note: null, removed}` |
+
+Errors are checked in this order: `bad_request` (`uid` is not a text of 1 to 200 characters, `portals` is not a bool, `text` is not a text or is over 2000 characters), `unknown_room`, then, for `goto` and `walkto`, `no_current_room`. `stop` answers `nothing_to_stop` when there is nothing to stop.
+
+`goto` and `walkto` do what the commands do, and every connected client sees the usual mapper messages (`going to ...`), not only the one that asked. One difference: the commands accept an unknown `uid` and later say `no path`; the requests refuse it at once with `unknown_room`. MUD-specific actions are not part of core.
 
 ## Data providers
 
