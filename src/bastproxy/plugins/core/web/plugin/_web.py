@@ -42,7 +42,7 @@ from bastproxy.plugins.core.web.libs._store import (
     RouteTable,
     SessionStore,
 )
-from bastproxy.plugins.core.web.libs._subscribe import Subscriptions
+from bastproxy.plugins.core.web.libs._subscribe import Subscriptions, TopicAnnouncer
 from bastproxy.plugins.core.web.libs._tls import (
     CertManager,
     all_loopback,
@@ -85,6 +85,12 @@ class WebPlugin(BasePlugin):
             lambda: self.routes,
             self.provider_listeners,
             prefix=lambda: link_prefix(self.api),
+        )
+        # lazy lookups: self.routes is replaced when the plugin reloads
+        self.topic_announcer = TopicAnnouncer(
+            self.server.sockets,
+            lambda: self.routes,
+            lambda: self.api("libs.plugins.loader:package.version.list")(),
         )
         self.output_buffer = OutputBuffer()
         # a lazy lookup: self.output_buffer is replaced when the plugin reloads
@@ -296,6 +302,7 @@ class WebPlugin(BasePlugin):
         """Stop the listener before the base hook raises the unloaded events."""
         self._generation += 1
         self.subscriptions.close()
+        self.topic_announcer.close()
         self.command_calls.close()
         self.server.close()
         self.api("libs.asynch:task.add")(self.server.wait_closed(), f"{self.plugin_id}:close")
@@ -591,7 +598,8 @@ class WebPlugin(BasePlugin):
         @Ykind@w       = ``json``, ``table`` or ``view``
         @Yevent@w      = an event name; when it is raised, listeners are told the data changed
         @Ytitle@w      = the page heading, ``<title>`` and index entry; defaults to the topic
-        @Yhints@w      = display hints sent to socket clients in ``hello.topic_hints``; the
+        @Yhints@w      = display hints sent to socket clients in ``hello.topic_hints`` and, when
+                         providers are added or removed, ``topics.topic_hints``; the
                          ``title`` is sent even when there are no hints; core
                          only checks and passes them on. Keys: ``title`` (text; defaults to
                          ``title``), ``fields`` (list of ``{name, label}`` to show, the rest
@@ -613,6 +621,8 @@ class WebPlugin(BasePlugin):
             ),
         )
         self._sync_provider_events(before)
+        if topic is not None:
+            self.topic_announcer.changed()
         return topic
 
     @AddAPI(
@@ -678,6 +688,8 @@ class WebPlugin(BasePlugin):
         removed = self.routes.remove(owner)
         self._sync_provider_events(before)
         self.subscriptions.removed(topics)
+        if topics:
+            self.topic_announcer.changed()
         return removed
 
     @RegisterToEvent(event_name="ev_plugin_unloaded")

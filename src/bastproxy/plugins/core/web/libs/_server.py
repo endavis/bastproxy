@@ -57,6 +57,7 @@ from ._render import (
     render_table_page,
 )
 from ._store import CLIENT_SEGMENT, LoginTokens, PageStore, Route, RouteTable, SessionStore
+from ._subscribe import topic_fields
 from ._table import FILTER_PREFIX, TABLE_KEYS, parse_table_query
 from ._tls import LOGGER_NAME, CertManager, is_loopback
 from ._ws import (
@@ -169,38 +170,14 @@ class WebApp:
         ``view_only`` tells the client whether its session may only look, so it can hide
         write actions instead of probing for them.
         """
-        extra: dict[str, Any] = {}
-        hints = self.routes.topic_hints()
-        if hints:
-            extra["topic_hints"] = hints
-        packages = self._package_list()
-        if packages:
-            extra["packages"] = packages
         return envelope(
             "hello",
             protocol=PROTOCOL_VERSION,
             proxy=self._proxy_version,
             connection=connection_id,
-            topics=self.routes.topics(),
             view_only=view_only,
-            **extra,
+            **topic_fields(self.routes, self._packages),
         )
-
-    def _package_list(self) -> list[dict[str, str]]:
-        """The plugin package versions for ``hello``; empty when none or the lookup fails."""
-        if self._packages is None:
-            return []
-        try:
-            packages: Any = self._packages()
-        except Exception:
-            get_logger(LOGGER_NAME).exception("could not list the plugin package versions")
-            return []
-        if not isinstance(packages, list):
-            get_logger(LOGGER_NAME).error(
-                "the plugin package versions are not a list: %r", type(packages)
-            )
-            return []
-        return packages
 
     async def dispatch(self, request: Request) -> Response:
         """Answer one request.

@@ -25,6 +25,33 @@ CANRELOAD = False
 DEBOUNCE = 0.1
 
 
+def package_list(packages: Callable[[], Any] | None) -> list[dict[str, str]]:
+    """The plugin package versions for the client; empty when none or the lookup fails."""
+    if packages is None:
+        return []
+    try:
+        found: Any = packages()
+    except Exception:
+        get_logger(LOGGER_NAME).exception("could not list the plugin package versions")
+        return []
+    if not isinstance(found, list):
+        get_logger(LOGGER_NAME).error("the plugin package versions are not a list: %r", type(found))
+        return []
+    return found
+
+
+def topic_fields(routes: RouteTable, packages: Callable[[], Any] | None = None) -> dict[str, Any]:
+    """The topic fields shared by ``hello`` and ``topics``: topics, hints and packages."""
+    fields: dict[str, Any] = {"topics": routes.topics()}
+    hints = routes.topic_hints()
+    if hints:
+        fields["topic_hints"] = hints
+    found = package_list(packages)
+    if found:
+        fields["packages"] = found
+    return fields
+
+
 class Subscriptions:
     """Sends a provider's snapshot to the sockets that follow its topic, debounced.
 
@@ -162,3 +189,46 @@ class Subscriptions:
         topic = message.get("topic")
         if isinstance(topic, str):
             connection.subscriptions.discard(topic)
+
+
+class TopicAnnouncer:
+    """Tells every connected socket the topic list when providers come or go.
+
+    Several changes in one loop turn (a plugin adding many providers) send one message.
+    """
+
+    def __init__(
+        self,
+        hub: SocketHub,
+        routes: Callable[[], RouteTable],
+        packages: Callable[[], Any] | None = None,
+    ) -> None:
+        self._hub = hub
+        self._routes = routes
+        self._packages = packages
+        self._pending: asyncio.Handle | None = None
+        self._closed = False
+
+    def close(self) -> None:
+        """Cancel a pending announcement and send no more."""
+        self._closed = True
+        if self._pending is not None:
+            self._pending.cancel()
+            self._pending = None
+
+    def changed(self) -> None:
+        """The topic list changed: schedule one announcement."""
+        if self._closed or self._pending is not None or self._hub.count() == 0:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            get_logger(LOGGER_NAME).debug("no event loop to announce the topics")
+            return
+        self._pending = loop.call_soon(self._send)
+
+    def _send(self) -> None:
+        self._pending = None
+        message = envelope("topics", **topic_fields(self._routes(), self._packages))
+        for connection in self._hub.connections():
+            connection.send(message)

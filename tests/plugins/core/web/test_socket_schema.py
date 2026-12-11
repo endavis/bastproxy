@@ -34,7 +34,17 @@ from .schema_check import errors, is_valid, load_schema
 SCHEMA = load_schema()
 DEFS: dict[str, Any] = SCHEMA["$defs"]
 LIBS = Path(_ws.__file__).parent
-SERVER_TYPES = {"hello", "output", "replay", "snapshot", "update", "result", "response", "error"}
+SERVER_TYPES = {
+    "hello",
+    "topics",
+    "output",
+    "replay",
+    "snapshot",
+    "update",
+    "result",
+    "response",
+    "error",
+}
 CLIENT_TYPES = {"input", "cols", "subscribe", "unsubscribe", "call", "request"}
 OWNER = "plugins.test.caller"
 TOPIC = "test.caller.mobs"
@@ -599,6 +609,13 @@ async def test_the_server_refuses_the_malformed_handler_messages() -> None:
 @pytest.mark.parametrize(
     "message",
     [
+        {"v": 1, "type": "topics"},
+        {"v": 1, "type": "topics", "topics": "a.b"},
+        {"v": 1, "type": "topics", "topics": [1]},
+        {"v": 1, "type": "topics", "topics": [], "extra": 1},
+        {"v": 1, "type": "topics", "topics": [], "packages": [{"name": "p"}]},
+        {"v": 2, "type": "topics", "topics": []},
+        {"type": "topics", "topics": []},
         {"v": 1, "type": "hello", "protocol": 1, "proxy": "1", "connection": "c"},
         {"v": 1, "type": "hello", "protocol": 2, "proxy": "1", "connection": "c", "topics": []},
         {"v": 1, "type": "output", "spans": [{"text": "x"}], "prompt": False, "record": "r"},
@@ -657,6 +674,14 @@ def test_a_valid_sample_of_each_server_type_passes() -> None:
             "connection": "c",
             "topics": ["a.b"],
             "view_only": False,
+        },
+        {"v": 1, "type": "topics", "topics": ["a.b"]},
+        {
+            "v": 1,
+            "type": "topics",
+            "topics": [],
+            "topic_hints": {"a.b": {"title": "AB"}},
+            "packages": [{"name": "p", "version": "1"}],
         },
         {"v": 1, "type": "output", "spans": [span], "prompt": True, "record": "r"},
         {"v": 1, "type": "snapshot", "topic": "t", "data": None},
@@ -918,3 +943,22 @@ def test_webapp_hello_survives_a_bad_package_callable(caplog: pytest.LogCaptureF
     for packages in (boom, lambda: None, lambda: "x"):
         app = WebApp(PageStore(), proxy_version="1", packages=packages)  # type: ignore[arg-type]
         assert "packages" not in app.hello("c")
+
+
+async def test_a_live_announcer_message_is_valid(live: Live) -> None:
+    from bastproxy.plugins.core.web.libs._subscribe import TopicAnnouncer
+
+    app_hub = live.server.sockets
+    routes = RouteTable()
+    routes.add_provider(
+        OWNER, "hinted", lambda: [], None, "json", None, str, title="Hinted", hints={"empty": "x"}
+    )
+    announcer = TopicAnnouncer(app_hub, lambda: routes, lambda: [{"name": "p", "version": "1"}])
+    async with await live.open() as conn:
+        await receive(conn)
+        announcer.changed()
+        message = await receive(conn)
+    assert message["type"] == "topics"
+    assert message["topics"] == ["test.caller.hinted"]
+    assert message["packages"] == [{"name": "p", "version": "1"}]
+    assert_valid(message)

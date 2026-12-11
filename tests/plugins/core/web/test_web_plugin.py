@@ -20,7 +20,7 @@ from bastproxy.plugins.core.web.libs._store import (
     RouteTable,
     SessionStore,
 )
-from bastproxy.plugins.core.web.libs._subscribe import Subscriptions
+from bastproxy.plugins.core.web.libs._subscribe import Subscriptions, TopicAnnouncer
 from bastproxy.plugins.core.web.plugin._web import WebPlugin
 
 from .conftest import MakeCert, get_request, http_get, needs_openssl, to_html
@@ -146,6 +146,9 @@ class _Stub:
         self.server = WebServer()
         self.subscriptions = Subscriptions(
             self.server.sockets, lambda: self.routes, self.provider_listeners
+        )
+        self.topic_announcer = TopicAnnouncer(
+            self.server.sockets, lambda: self.routes, lambda: self.packages
         )
         self.command_calls = Calls(self.server.sockets, lambda *_a: {}, lambda text: [])
         self.cert: Any = None

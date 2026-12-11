@@ -239,6 +239,9 @@
           "$ref": "#/$defs/hello"
         },
         {
+          "$ref": "#/$defs/topics"
+        },
+        {
           "$ref": "#/$defs/output"
         },
         {
@@ -326,7 +329,41 @@
           "$ref": "#/$defs/topicHints"
         },
         "packages": {
-          "description": "The plugin packages with loaded plugins, sorted by name; left out of hello when there are none. A client may list them, for example in an About dialog.",
+          "description": "The plugin packages with loaded plugins, sorted by name; left out of hello and topics when there are none. A client may list them, for example in an About dialog.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/package"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "topics": {
+      "description": "Sent to every connected socket when providers are added or removed: the full topic list, replacing the one from hello. Several changes in one burst send one message. After a topic_removed error it tells the client the new list. Fields left out mean empty. The schema version stays 1; copies of an older schema must add this type.",
+      "type": "object",
+      "required": [
+        "v",
+        "type",
+        "topics"
+      ],
+      "properties": {
+        "v": {
+          "$ref": "#/$defs/version"
+        },
+        "type": {
+          "const": "topics"
+        },
+        "topics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "topic_hints": {
+          "$ref": "#/$defs/topicHints"
+        },
+        "packages": {
+          "description": "The plugin packages with loaded plugins, sorted by name; left out when there are none.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/package"
@@ -363,7 +400,7 @@
       "additionalProperties": false
     },
     "topicHints": {
-      "description": "Display hints by topic, only for topics whose provider set hints or a title; left out of hello when no provider has any. Core passes them on without reading them.",
+      "description": "Display hints by topic, only for topics whose provider set hints or a title; left out of hello and topics when no provider has any. Core passes them on without reading them.",
       "type": "object",
       "additionalProperties": {
         "$ref": "#/$defs/providerHints"
