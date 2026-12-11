@@ -257,3 +257,37 @@ def test_changing_localdepth_raises_local(harness: Harness) -> None:
     raised = _watch(harness)
     harness.plugin._eventcb_localdepth_modified()
     assert raised == ["local"]
+
+
+def test_local_colors_use_the_adapter_colour(harness: Harness) -> None:
+    _seed(harness)
+    harness.plugin._api_terrain_color_register("game", {"road": "#0a0"})
+    harness.plugin.current_room = "r1"
+    assert _local(harness)["colors"]["road"] == "#0a0"
+
+
+def test_local_colors_fall_back_to_the_palette(harness: Harness) -> None:
+    from bastproxy.plugins.client.mapper.libs._pages import FALLBACK_PALETTE, terrain_color
+
+    _seed(harness)
+    harness.plugin.current_room = "r1"
+    color = _local(harness)["colors"]["road"]
+    assert color == terrain_color("road")
+    assert color in FALLBACK_PALETTE
+
+
+def test_local_colors_cover_the_empty_terrain(harness: Harness) -> None:
+    from bastproxy.plugins.client.mapper.libs._pages import EMPTY_TERRAIN
+
+    _seed(harness)
+    harness.plugin.current_room = "r1"
+    colors = _local(harness)["colors"]
+    assert colors[""] == EMPTY_TERRAIN == "#222"
+
+
+def test_local_colors_keys_are_the_room_terrains(harness: Harness) -> None:
+    _seed(harness)
+    harness.plugin._api_room_add({"uid": "r2", "name": "Court", "area": "one", "terrain": "wood"})
+    harness.plugin.current_room = "r1"
+    data = _local(harness)
+    assert set(data["colors"]) == {r["terrain"] for r in data["rooms"]} == {"road", "wood", ""}
