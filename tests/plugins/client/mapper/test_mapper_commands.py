@@ -109,6 +109,36 @@ def test_goto(test_map: Harness) -> None:
     assert "no path to nowhere" in _sent(test_map)
 
 
+def test_goto_steps_sent_by_a_plugin(test_map: Harness) -> None:
+    """goto says how many steps a plugin sent itself, never 'already there' (#1045)."""
+    test_map.plugin.current_room = "A"
+    test_map.plugin._api_movement_register("g", lambda steps: [])
+    assert _run(test_map, "goto", uid="C").success is True
+    sent = _sent(test_map)
+    assert "going to C: 2 steps, sent by a plugin" in sent
+    assert "already there" not in sent
+    assert test_map.plugin.goto_target == GotoTarget("C", True, True)
+
+
+def test_goto_one_step_sent_by_a_plugin(test_map: Harness) -> None:
+    """A one-step path says '1 step', singular."""
+    test_map.plugin.current_room = "A"
+    test_map.plugin._api_movement_register("g", lambda steps: [])
+    assert _run(test_map, "goto", uid="B").success is True
+    sent = _sent(test_map)
+    assert "going to B: 1 step, sent by a plugin" in sent
+    assert "already there" not in sent
+
+
+def test_goto_current_room_is_already_there(test_map: Harness) -> None:
+    """goto to the room the character is in still says 'already there'."""
+    test_map.plugin.current_room = "A"
+    test_map.plugin._api_movement_register("g", lambda steps: [])
+    assert _run(test_map, "goto", uid="A").success is True
+    assert "going to A: already there" in _sent(test_map)
+    assert test_map.plugin.goto_target is None
+
+
 def test_goto_opens_a_door_the_callback_knows(test_map: Harness) -> None:
     """goto sends the pre-step callback's commands before the first move."""
     test_map.plugin.current_room = "A"

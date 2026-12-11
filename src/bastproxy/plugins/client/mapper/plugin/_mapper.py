@@ -1899,7 +1899,14 @@ class MapperPlugin(BasePlugin):
             commands = self._goto_commands(result.steps)
             self.goto_target = GotoTarget(uid, portals, recalls) if result.steps else None
             self._send_commands(commands)
-            self._tell([f"going to {uid}: {', '.join(commands) or 'already there'}"])
+            if commands:
+                summary = ", ".join(commands)
+            elif result.steps:
+                count = len(result.steps)
+                summary = f"{count} {'step' if count == 1 else 'steps'}, sent by a plugin"
+            else:
+                summary = "already there"
+            self._tell([f"going to {uid}: {summary}"])
 
     @AddParser(description="walk to a room one step at a time")
     @AddArgument("uid", help="the room uid")
