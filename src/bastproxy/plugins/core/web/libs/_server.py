@@ -219,6 +219,13 @@ class WebApp:
             if not self._has_session(request):
                 return self._unauthorized()
             return await self._call_handler(route, request)
+        elif (index := self.routes.index_for_slash(path)) is not None:
+            if not self._has_session(request):
+                return self._unauthorized()
+            location = index.path
+            if request.query:
+                location += "?" + urllib.parse.urlencode(request.query)
+            return redirect(location)
         return message_response(HTTPStatus.NOT_FOUND)
 
     async def _client(self, request: Request, rest: str) -> Response:
