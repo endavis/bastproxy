@@ -37,9 +37,15 @@ Rejected alternatives:
 - A scheduler that sleeps until the next due time: a clock change or a new earlier timer must wake it, and the sleep length hides the missed-second handling the poll gets for free.
 - The monotonic clock: it does not survive a restart and does not follow the time of day, so it cannot anchor a schedule or compute a missed slot.
 
+## Consequences
+
+- The old proxy read `time="HHMM"` as the machine's local time (`getnext` in the timers module of the old proxy). A timer ported from it fires at a different hour unless the UTC offset is added.
+- No local-time option will be added. The owner decided this in #780: a local time of day moves with daylight saving, which would break the stable slots that make a missed slot computable.
+
 ## Related Issues
 
 - Issue #1036: let timers run anchored time-of-day schedules and catch up a missed fire
+- Issue #780: document the defaults that changed from the old proxy
 - Issue #793: feat: decide on a per-second global timer event
 
 ## Related Documentation

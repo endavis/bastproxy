@@ -59,6 +59,14 @@ A re-sent expansion takes the alias line's place. In `stand|port x`, where `port
 - Lines typed with echo off (such as a password).
 - Lines that are not I/O lines.
 
+## Changes from the old proxy
+
+- The old proxy treated an alias name as a regular expression matched at the start of the line, so an alias `oa` also caught `oakleaf`. A name now matches the first word exactly.
+- In the old proxy an alias without a placeholder dropped the typed arguments: `oa` set to `open all` sent `open all` for `oa door`. The arguments are now appended, so `oa door` sends `open all door`. Use `%1` to `%9` or `%*` to put them elsewhere.
+- The old `{1}` style placeholders are not read. Use `%1`.
+
+The exact match and the appended arguments are improvements the owner kept on purpose (#780). See [ADR-0017](../decisions/0017-user-aliases-expand-the-first-word-on-the-input-path-at-priority-55.md).
+
 ## Recursion limit
 
 One typed line goes through at most 10 expansions, counted across chains and re-sends. An alias that expands to itself stops there: the line is not sent, a warning is logged with the alias name and the client gets `alias <name>: expansion stopped after 10 levels`.

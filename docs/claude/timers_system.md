@@ -299,7 +299,7 @@ def _eventcb_feature_changed(self):
 
 ## Notes
 
-- All times are in UTC, including `time="HHMM"`
+- All times are in UTC, including `time="HHMM"`. The old proxy read `time="HHMM"` as the machine's local time, so a daily timer written for it fires hours off here. Timers stay UTC only and there is no local-time option (owner decision, #780): add the offset to the time
 - Timers do not survive a plugin reload: they are removed when the plugin unloads, so add them again when the plugin loads
 - One-time timers are automatically removed after firing
 - Disabled timers don't fire but remain registered
