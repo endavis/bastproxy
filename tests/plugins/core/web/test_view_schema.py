@@ -398,3 +398,47 @@ def test_the_tabs_selected_example_ships() -> None:
     found = examples()
     assert found["tabs-selected.json"]["body"][0]["selected"] == "quests"
     assert isinstance(found["tabs-selected.json"]["body"][0]["tabs"][0]["label"], list)
+
+
+# --- span tooltip (#1060) ---
+
+
+def test_the_tooltip_example_ships() -> None:
+    found = examples()
+    assert "tooltip.json" in found
+    assert '"tooltip"' in json.dumps(found["tooltip.json"])
+
+
+def test_the_tooltip_constants_equal_the_code() -> None:
+    tooltip_schema = SCHEMA["$defs"]["vspan"]["properties"]["tooltip"]
+    assert tooltip_schema["minLength"] == 1
+    assert tooltip_schema["maxLength"] == webview.MAX_TOOLTIP_TEXT
+    assert tooltip_schema["not"]["pattern"] == webview.COPY_CONTROL_PATTERN
+    assert "tooltip" not in SCHEMA["$defs"]["badgespan"]["properties"]
+
+
+@pytest.mark.parametrize(
+    ("label", "text"), test_webview.TOOLTIP_OK, ids=[b[0] for b in test_webview.TOOLTIP_OK]
+)
+def test_a_valid_tooltip_span_passes_the_schema(label: str, text: str) -> None:
+    assert CHECKER.is_valid(test_webview.copy_view(tooltip=text))
+
+
+@pytest.mark.parametrize(
+    ("label", "extra"), test_webview.TOOLTIP_BAD, ids=[b[0] for b in test_webview.TOOLTIP_BAD]
+)
+def test_an_invalid_tooltip_fails_the_schema_and_the_validator(
+    label: str, extra: dict[str, Any]
+) -> None:
+    data = test_webview.copy_view(**extra)
+    assert not CHECKER.is_valid(json.loads(json.dumps(data)))
+    with pytest.raises(ViewError):
+        validate_view(data)
+
+
+def test_a_tooltip_with_a_link_passes_the_schema() -> None:
+    assert CHECKER.is_valid(test_webview.copy_view(tooltip="t", link={"command": "a.b"}))
+
+
+def test_a_badge_with_a_tooltip_fails_the_schema() -> None:
+    assert not CHECKER.is_valid(test_webview.view(badge=[test_webview.span(tooltip="x")]))
