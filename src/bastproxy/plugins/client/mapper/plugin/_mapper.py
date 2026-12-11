@@ -115,6 +115,15 @@ EVENTS: dict[str, tuple[str, dict[str, str]]] = {
         "a walk started",
         {"target": "the target room uid", "steps": "the steps, as dicts"},
     ),
+    "goto_started": (
+        "a goto sent its path, from the goto command, goto.start or resume",
+        {
+            "target": "the target room uid",
+            "start": "the room the path starts from",
+            "walk_id": "the walk_id of the goto's steps",
+            "step_count": "the number of steps in the path",
+        },
+    ),
     "walk_step": (
         "a walk step was sent",
         {"index": "the step number", "step": "the step dict", "commands": "the commands sent"},
@@ -1869,8 +1878,8 @@ class MapperPlugin(BasePlugin):
         When it ends, the mapper sends the whole path to the MUD through the pre-step and
         movement callbacks and tells the client ``going to <uid>: <commands>`` (or ``no
         path to <uid>``, ``not going to <uid>: you moved during the search``, ``the path
-        search to <uid> failed``). It raises no event. A path with steps stores the goto
-        target for ``resume`` with these options, and the call first clears an earlier
+        search to <uid> failed``). A path with steps raises ``goto_started`` and stores the
+        goto target for ``resume`` with these options; the call first clears an earlier
         goto target.
         """
         self.goto_target = None
@@ -1899,6 +1908,14 @@ class MapperPlugin(BasePlugin):
             commands = self._goto_commands(result.steps)
             self.goto_target = GotoTarget(uid, portals, recalls) if result.steps else None
             self._send_commands(commands)
+            if result.steps:
+                self._raise(
+                    "goto_started",
+                    target=uid,
+                    start=start,
+                    walk_id=self._walk_id,
+                    step_count=len(result.steps),
+                )
             if commands:
                 summary = ", ".join(commands)
             elif result.steps:

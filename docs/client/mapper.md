@@ -70,6 +70,8 @@ Doors: when the MUD refuses a step because a door is closed, a game plugin can h
 
 `goto` still sends the path at once, so it cannot react to the MUD. A refused move in the middle cannot be retried or rerouted, and the reroute limit does not apply. A `goto` whose path has steps stores its target, with the portal and recall options it used; `resume` searches from where you are and sends the rest at once, and `stop` forgets the target. The target is cleared when you reach it, when you start a `walkto` or `next`, or when you run `goto` again, and it survives a MUD disconnect. A `goto` newer than a stopped walk wins `resume`; the `walk.restart` API still restarts the walk. Use `walkto` when the path may meet a door the game plugin does not know about.
 
+A `goto` that sends a path with steps raises the `ev_plugins.client.mapper_goto_started` event with `target`, `start` (the room the path begins in), `walk_id` and `step_count`, so a plugin can react to a goto that another plugin started. It is raised for the `goto` command, the `goto.start` API and `resume` when it restarts a goto, once per goto that sends a path. It is not raised for no path, for already being in the target room, or when you moved during the search. The other mapper events are in the [mapper system](../claude/mapper_system.md#events) page.
+
 ## Web pages
 
 When the web server is enabled (see the [web server](../web-server.md) page) and you are logged in, the mapper serves four pages under `/client/mapper`. They are read only. The index at `/` lists Areas and Find rooms; the area map and room pages are reached by links, because they need `?uid=`.
