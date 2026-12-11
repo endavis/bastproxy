@@ -47,6 +47,7 @@ from bastproxy.plugins.client.mapper.libs._pages import (
     page_rows,
     valid_color,
 )
+from bastproxy.plugins.client.mapper.libs._requests import MapperRequests
 from bastproxy.plugins.client.mapper.libs._schema import (
     DB_NAME,
     DB_VERSION,
@@ -307,6 +308,45 @@ class MapperPlugin(BasePlugin):
             if add(self.plugin_id, name, snapshot):
                 self.web_providers.add(name)
         self.published_area = self._current_area()
+
+    @RegisterPluginHook("after_load", priority=60)
+    def _phook_add_web_requests(self) -> None:
+        """Add the goto, walkto, stop, room and note requests to the web plugin (#1052)."""
+        add = self.api("plugins.core.web:web.request.add")
+        requests = MapperRequests(
+            current_room=lambda: self.current_room,
+            room_exists=lambda uid: self.store.get_room(uid) is not None,
+            goto_start=self._api_goto_start,
+            walk_start=lambda uid, portals: self._start_walk(
+                uid, True, portals=portals, recalls=portals
+            ),
+            stop_lines=self._stop_lines,
+            room_details=self._request_room,
+            note_get=self._api_room_note_get,
+            note_set=self._api_room_note_set,
+            note_remove=self._api_room_note_remove,
+        )
+        for name, (handler, view_only) in requests.table().items():
+            add(self.plugin_id, name, handler, view_only=view_only)
+
+    def _request_room(self, uid: str) -> dict[str, Any] | None:
+        """A room for the room request: ``room.get`` plus markers and richer exits."""
+        room: dict[str, Any] | None = self._api_room_get(uid)
+        if room is None:
+            return None
+        targets = self.store.get_rooms(
+            [e["touid"] for e in room["exits"] if e["touid"] != UNKNOWN_UID]
+        )
+        room["markers"] = self._room_markers(room)
+        room["exits"] = [
+            {
+                **e,
+                "unexplored": e["touid"] == UNKNOWN_UID,
+                "name": target["name"] if (target := targets.get(e["touid"])) else None,
+            }
+            for e in room["exits"]
+        ]
+        return room
 
     def _provider_room(self) -> dict[str, Any] | None:
         """The room the character is in, or None when it is unknown or not stored."""
@@ -1990,9 +2030,8 @@ class MapperPlugin(BasePlugin):
                 return CommandResult(True, [f"finding a path to {target}"])
         return CommandResult(False, ["there is nothing to resume"])
 
-    @AddParser(description="stop the walk and forget the goto target")
-    def _command_stop(self) -> CommandResult:
-        """Stop the walk and clear the goto target."""
+    def _stop_lines(self) -> list[str]:
+        """Stop the walk and clear the goto target; the lines say what was stopped."""
         lines: list[str] = []
         goto = self.goto_target
         if self._api_walk_clear("stopped"):
@@ -2000,6 +2039,12 @@ class MapperPlugin(BasePlugin):
         if goto is not None:
             self.goto_target = None
             lines.append(f"goto to {goto.target} cleared")
+        return lines
+
+    @AddParser(description="stop the walk and forget the goto target")
+    def _command_stop(self) -> CommandResult:
+        """Stop the walk and clear the goto target."""
+        lines = self._stop_lines()
         if lines:
             return CommandResult(True, lines)
         return CommandResult(False, ["there is nothing to stop"])

@@ -108,6 +108,10 @@ Walks (`walk.start`, `walk.restart` and reroutes) and the commands `find`, `goto
 - **SQL.** `find` builds its statement from fixed fragments (`SEARCH_COLUMNS`) and binds every value; `%`, `_` and `\` in a search text match literally.
 - The pure builders are in `src/bastproxy/plugins/client/mapper/libs/_pages.py`, the queries in `MapStore.area_counts`, `get_rooms` and `search_rooms`.
 
+## Web requests
+
+An `after_load` hook (priority 60), `_phook_add_web_requests`, registers `goto`, `walkto`, `stop`, `room` and `note` with `web.request.add`, all with `view_only=False`, so core refuses a view-only session and the mapper checks nothing itself. The handlers are `MapperRequests` in `src/bastproxy/plugins/client/mapper/libs/_requests.py`, which takes callables (bound plugin methods) and not the plugin, like `LayoutRequests`. `goto` calls `_api_goto_start` and `walkto` calls `_start_walk(uid, True, portals=p, recalls=p)`, so messages go to all clients through `_tell`; the request context holds only the socket id, so the requester cannot be targeted. `stop` uses `_stop_lines`, shared with `_command_stop`; `room` uses `_request_room`. Validation order: `uid` (`bad_request`), room exists (`unknown_room`), current room (`no_current_room`). See [ADR-0029](../decisions/0029-plugins-add-named-socket-requests-through-webrequestadd.md) and the [mapper page](../client/mapper.md#web-requests).
+
 ## Data providers
 
 An `after_load` hook (priority 60) registers two `json` providers with `web.provider.add`, `room` (`_provider_room`) and `area` (`_provider_area`), and keeps the accepted names in `web_providers`; only those are ever raised with `web.provider.changed.raise`. The snapshots are read from `current_room` and the store on each request; the room's markers come from the marker callback (a failing one gives none). The `area` `url` is `web_paths["area"]` with `?uid=<quoted area uid>`, without `room=`.
