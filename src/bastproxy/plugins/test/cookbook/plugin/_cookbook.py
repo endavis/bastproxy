@@ -37,6 +37,7 @@ class CookbookPlugin(BasePlugin):
         self.last_greeted = ""
         self.header_size = "short"
         self.tabs_selected = "one"
+        self.tab_opened = ""
         self.tab_labels = {"one": "One", "two": "Two", "three": "Three"}
 
     # I want to react to a line the MUD sends
@@ -300,7 +301,20 @@ class CookbookPlugin(BasePlugin):
             )
             for name in ("one", "two", "three")
         ]
-        return builder.view(builder.tabs(*tabs, selected=self.tabs_selected), title="Cookbook tabs")
+        return builder.view(
+            builder.tabs(*tabs, selected=self.tabs_selected),
+            title="Cookbook tabs",
+            footer=[f"Last opened: {self.tab_opened or 'none'}"],
+        )
+
+    @RegisterToEvent(event_name="ev_plugins.core.web_tab_selected")
+    def _eventcb_tab_selected(self) -> None:
+        """Remember the tab a web client opened in this plugin's tabs view, and show it."""
+        record = self.api("plugins.core.events:event.current.record.get")()
+        if record["owner"] != self.plugin_id or record["name"] != "tabs":
+            return
+        self.tab_opened = record["tab"]
+        self.api("plugins.core.web:web.provider.changed.raise")(self.plugin_id, "tabs")
 
     # I want to add a tab to my plugin's window
     @RegisterPluginHook("after_load")

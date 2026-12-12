@@ -364,6 +364,30 @@ class _Walk:
             self.node(item, f"{path}[{index}]", depth)
 
 
+def tab_ids(view: object) -> frozenset[str]:
+    """The id of every tab in a view, in any ``tabs`` node, nested ones too.
+
+    Reads a checked view but does not trust it: ``None`` or anything that is not a view
+    gives an empty set.
+    """
+    found: set[str] = set()
+    pending: list[Any] = [view.get("body") if isinstance(view, dict) else None]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, list):
+            pending.extend(item)
+        elif isinstance(item, dict):
+            if item.get("type") == "tabs" and isinstance(item.get("tabs"), list):
+                for tab in item["tabs"]:
+                    if isinstance(tab, dict):
+                        if isinstance(tab.get("id"), str):
+                            found.add(tab["id"])
+                        pending.append(tab.get("body"))
+            elif item.get("type") == "details":
+                pending.append(item.get("body"))
+    return frozenset(found)
+
+
 def validate_link(value: object) -> None:
     """Check that ``value`` is a valid link: a ``command`` and optional ``args``.
 

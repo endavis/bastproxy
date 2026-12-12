@@ -33,6 +33,7 @@ A data provider sends plain data: `json` as it is, `table` as rows that a client
 - **Title badge (#969).** The root may carry `badge`, a list of colour-only spans a client shows in the title bar; empty or missing means none. Additive, so `v` stays 1.
 - **Output links (#960).** A line of proxy output can carry links with the same `command` and `args` rules (`webview.validate_link`), beside its text and never in it. See [ADR-0030](0030-output-links-travel-beside-the-text-never-in-it.md).
 - **Span tooltip (#1060).** A span may carry `tooltip`, hover text of 1 to 1024 characters with no control character but newline. Core sends it as given; on a link span the client combines it with the link `hint`, which stays the command line. Additive, so `v` stays 1; the validator, the schema, the `tooltip=` arguments of `ViewBuilder` and the `tooltip.json` example carry it.
+- **Tab selection (#1066).** Views flow to the client only, so the client reports the tab the user opens with one `tab_selected` message (`topic`, `tab`). Core checks the topic is a followed view and the tab is in the last view it sent, then raises one global event, `ev_plugins.core.web_tab_selected`, naming the view's provider and the client. Protocol `v` stays 1 and the view format is unchanged; see [Web system](../claude/web_system.md#views).
 - **Details and copy (#1020).** A body node `details` (`summary` line, `body` nodes, optional `open`) is a collapsible section, and a span may carry `copy`, plain text of 1 to 4096 characters with no control character but newline, that a client puts on the clipboard on a click. A span has `link` or `copy`, never both. A copy runs nothing on the proxy, so view-only sessions may use it. Both are additive, so `v` stays 1; the validator, the schema, `ViewBuilder.details` and the `copy=` arguments carry them, and the examples include both.
 - **`/data` pages** show the view JSON after the same check. HTML rendering of a view is #922.
 
@@ -101,6 +102,7 @@ $ BASTPROXY_HOME=$PWD/tmp/bh uv run python tmp/agents/claude/bench-917.py
 - Issue #960: output lines can carry links
 - Issue #1020: views can hold collapsible details and a copy action
 - Issue #1060: a view span can carry hover text
+- Issue #1066: a web client tells the view provider which tab the user selected
 
 ## Related Documentation
 

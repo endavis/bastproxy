@@ -381,3 +381,70 @@ def test_changed_without_a_running_loop_sends_nothing(env: Env) -> None:
     connection = env.connect()
     announcer.changed()
     assert connection.sent == []
+
+
+def _tabs_view(*ids: str) -> dict[str, Any]:
+    tabs = [{"type": "tab", "id": i, "label": i, "body": []} for i in ids]
+    return {"v": 1, "type": "view", "body": [{"type": "tabs", "tabs": tabs}]}
+
+
+class ViewEnv(Env):
+    """An Env whose provider is a view, to check which tabs the last view had (#1066)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.routes.add_provider(OWNER, "tabbed", self.snapshot, None, "view", None, str)
+        self.data = _tabs_view("one", "two")
+
+
+VIEW_TOPIC = "test.caller.tabbed"
+
+
+async def test_the_tabs_of_the_last_view_are_remembered() -> None:
+    env = ViewEnv()
+    connection = env.connect()
+    assert env.subs.tabs_for(VIEW_TOPIC) is None
+    await env.send(connection, "subscribe", topic=VIEW_TOPIC)
+    assert env.subs.tabs_for(VIEW_TOPIC) == frozenset({"one", "two"})
+    env.data = _tabs_view("three")
+    env.listeners.notify(VIEW_TOPIC)
+    await env.settle()
+    assert env.subs.tabs_for(VIEW_TOPIC) == frozenset({"three"})
+    env.subs.close()
+
+
+async def test_a_failed_snapshot_keeps_the_previous_tabs() -> None:
+    env = ViewEnv()
+    connection = env.connect()
+    await env.send(connection, "subscribe", topic=VIEW_TOPIC)
+    env.data = RuntimeError("boom")
+    env.listeners.notify(VIEW_TOPIC)
+    await env.settle()
+    assert env.subs.tabs_for(VIEW_TOPIC) == frozenset({"one", "two"})
+    env.subs.close()
+
+
+async def test_a_none_view_has_no_tabs() -> None:
+    env = ViewEnv()
+    env.data = None
+    connection = env.connect()
+    await env.send(connection, "subscribe", topic=VIEW_TOPIC)
+    assert env.subs.tabs_for(VIEW_TOPIC) == frozenset()
+    env.subs.close()
+
+
+async def test_a_json_provider_keeps_no_tabs(env: Env) -> None:
+    connection = env.connect()
+    await env.send(connection, "subscribe", topic=TOPIC)
+    assert env.subs.tabs_for(TOPIC) is None
+
+
+async def test_removed_and_close_drop_the_tabs() -> None:
+    env = ViewEnv()
+    connection = env.connect()
+    await env.send(connection, "subscribe", topic=VIEW_TOPIC)
+    env.subs.removed([VIEW_TOPIC])
+    assert env.subs.tabs_for(VIEW_TOPIC) is None
+    await env.send(connection, "subscribe", topic=VIEW_TOPIC)
+    env.subs.close()
+    assert env.subs.tabs_for(VIEW_TOPIC) is None

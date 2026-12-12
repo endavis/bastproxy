@@ -436,10 +436,31 @@ Give `builder.tab` a list of spans (from `builder.spans`, so `@` colour codes wo
             )
             for name in ("one", "two", "three")
         ]
-        return builder.view(builder.tabs(*tabs, selected=self.tabs_selected), title="Cookbook tabs")
+        return builder.view(
+            builder.tabs(*tabs, selected=self.tabs_selected),
+            title="Cookbook tabs",
+            footer=[f"Last opened: {self.tab_opened or 'none'}"],
+        )
 ```
 
 Details: the [web system](claude/web_system.md#views).
+
+### I want to know which tab the user opened in my view
+
+When the user picks a tab in a view, the web client reports it and core raises the global event `ev_plugins.core.web_tab_selected` with `owner` (your plugin id), `name` (the provider name), `topic`, `tab` (the tab id), `client_id`, `connection` and `view_only`. Register for it and ignore the reports that name another view, as an event for any view reaches every listener. Core checks that the topic is a view the client follows and that the tab is in the last view sent, so a report naming anything else never raises it. Each report names its client; with several clients, tell them apart by `connection`. This example keeps the last opened tab and shows it in the footer of its tabs view (the footer line in the example above).
+
+```python
+    @RegisterToEvent(event_name="ev_plugins.core.web_tab_selected")
+    def _eventcb_tab_selected(self) -> None:
+        """Remember the tab a web client opened in this plugin's tabs view, and show it."""
+        record = self.api("plugins.core.events:event.current.record.get")()
+        if record["owner"] != self.plugin_id or record["name"] != "tabs":
+            return
+        self.tab_opened = record["tab"]
+        self.api("plugins.core.web:web.provider.changed.raise")(self.plugin_id, "tabs")
+```
+
+Details: the [web system](claude/web_system.md#views) and the [socket protocol](web-server.md#client-socket).
 
 ### I want to add a tab to my plugin's window
 

@@ -968,3 +968,32 @@ def test_the_builder_refuses_a_bad_tooltip(builder: ViewBuilder) -> None:
         builder.spans("a", tooltip="")
     with pytest.raises(ViewError, match="tooltip"):
         builder.text("a", tooltip="a\tb")
+
+
+def _tab(ident: str, *body: dict[str, Any]) -> dict[str, Any]:
+    return {"type": "tab", "id": ident, "label": ident, "body": list(body)}
+
+
+def _view(*body: dict[str, Any]) -> dict[str, Any]:
+    return {"v": 1, "type": "view", "body": list(body)}
+
+
+def test_tab_ids_lists_the_tabs_of_a_flat_node() -> None:
+    node = {"type": "tabs", "tabs": [_tab("a"), _tab("b-1")]}
+    assert webview.tab_ids(_view(node)) == frozenset({"a", "b-1"})
+
+
+def test_tab_ids_walks_nested_tabs_and_details() -> None:
+    inner = {"type": "tabs", "tabs": [_tab("inner")]}
+    details = {"type": "details", "summary": {"spans": []}, "body": [inner]}
+    outer = {"type": "tabs", "tabs": [_tab("outer", details), _tab("other")]}
+    assert webview.tab_ids(_view(outer)) == frozenset({"outer", "other", "inner"})
+
+
+def test_tab_ids_is_empty_without_tabs() -> None:
+    assert webview.tab_ids(_view({"type": "text", "lines": []})) == frozenset()
+
+
+@pytest.mark.parametrize("value", [None, 5, "x", [], {}, {"body": 3}, {"body": [None, 4]}])
+def test_tab_ids_is_safe_on_anything_that_is_not_a_view(value: Any) -> None:
+    assert webview.tab_ids(value) == frozenset()

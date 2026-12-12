@@ -43,6 +43,7 @@ from bastproxy.plugins.core.web.libs._store import (
     SessionStore,
 )
 from bastproxy.plugins.core.web.libs._subscribe import Subscriptions, TopicAnnouncer
+from bastproxy.plugins.core.web.libs._tabselect import TabSelections
 from bastproxy.plugins.core.web.libs._tls import (
     CertManager,
     all_loopback,
@@ -50,7 +51,7 @@ from bastproxy.plugins.core.web.libs._tls import (
     parse_bind_addresses,
     validate_bind_address,
 )
-from bastproxy.plugins.core.web.libs._ws import CLOSE_SESSION_ENDED
+from bastproxy.plugins.core.web.libs._ws import CLOSE_SESSION_ENDED, SocketConnection
 
 
 def _login_reply(plugin: Any, *, view_only: bool) -> tuple[bool, list[str]]:
@@ -63,6 +64,10 @@ def _login_reply(plugin: Any, *, view_only: bool) -> tuple[bool, list[str]]:
     log_to([plugin.plugin_id], logging.DEBUG, "%s token %s issued", kind, token[:6])
     label = "View-only login link" if view_only else "Login link"
     return True, [f"{label}: {escape(f'{plugin._base_url()}/login/{token}')}"]
+
+
+# raised when a web client reports the tab the user selected in a view (#1066)
+TAB_SELECTED_EVENT = "ev_plugins.core.web_tab_selected"
 
 
 class WebPlugin(BasePlugin):
@@ -103,6 +108,15 @@ class WebPlugin(BasePlugin):
         self.requests = RequestTable()
         # a lazy lookup: self.requests is replaced when the plugin reloads
         self.socket_requests = Requests(self.server.sockets, lambda: self.requests)
+        # lazy lookups: self.routes and self.subscriptions are replaced when the plugin reloads
+        self.tab_selections = TabSelections(
+            self.server.sockets,
+            lambda: self.routes,
+            lambda: self.subscriptions,
+            lambda owner, name, topic, tab, connection: self._raise_tab_selected(
+                owner, name, topic, tab, connection
+            ),
+        )
         self.cert: CertManager | None = None
         self._generation = 0
         self._restart_sequence = 0
@@ -191,6 +205,41 @@ class WebPlugin(BasePlugin):
             int,
             "how many recent MUD output lines a web client gets when it connects, 0 is off",
             validator=int_range(0, 20000, label="lines"),
+        )
+
+    @RegisterPluginHook("after_load")
+    def _phook_add_tab_selected_event(self) -> None:
+        """Describe the event raised when a client selects a tab of a view."""
+        self.api("plugins.core.events:event.add")(
+            TAB_SELECTED_EVENT,
+            self.plugin_id,
+            description=["a web client reported the tab the user selected in a view"],
+            arg_descriptions={
+                "owner": "the plugin id of the view's provider",
+                "name": "the provider name of the view",
+                "topic": "the topic of the view",
+                "tab": "the id of the selected tab",
+                "client_id": "the id of the client that reported it, or None",
+                "connection": "the id of the socket that reported it",
+                "view_only": "True when the session is view-only",
+            },
+        )
+
+    def _raise_tab_selected(
+        self, owner: str, name: str, topic: str, tab: str, connection: SocketConnection
+    ) -> None:
+        """Raise the tab selected event for a checked report."""
+        self.api("plugins.core.events:event.raise")(
+            TAB_SELECTED_EVENT,
+            event_args={
+                "owner": owner,
+                "name": name,
+                "topic": topic,
+                "tab": tab,
+                "client_id": connection.client_id,
+                "connection": connection.id,
+                "view_only": connection.view_only,
+            },
         )
 
     def _apply_replay_lines(self) -> None:
@@ -304,6 +353,7 @@ class WebPlugin(BasePlugin):
         self.subscriptions.close()
         self.topic_announcer.close()
         self.command_calls.close()
+        self.tab_selections.close()
         self.server.close()
         self.api("libs.asynch:task.add")(self.server.wait_closed(), f"{self.plugin_id}:close")
 

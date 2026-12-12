@@ -27,6 +27,7 @@ from bastproxy.plugins.core.web.libs._store import (
     SessionStore,
 )
 from bastproxy.plugins.core.web.libs._subscribe import Subscriptions
+from bastproxy.plugins.core.web.libs._tabselect import TabSelections
 from tests.mutmut_marker import skip_under_mutmut
 
 from .schema_check import errors, is_valid, load_schema
@@ -45,7 +46,7 @@ SERVER_TYPES = {
     "response",
     "error",
 }
-CLIENT_TYPES = {"input", "cols", "subscribe", "unsubscribe", "call", "request"}
+CLIENT_TYPES = {"input", "cols", "subscribe", "unsubscribe", "call", "request", "tab_selected"}
 OWNER = "plugins.test.caller"
 TOPIC = "test.caller.mobs"
 OPEN_TIMEOUT = 5
@@ -129,9 +130,10 @@ def test_every_message_is_closed_and_carries_the_version() -> None:
 def test_client_types_equal_the_registered_handlers() -> None:
     hub = _ws.SocketHub()
     SocketClients(hub)
-    Subscriptions(hub, RouteTable, ProviderListeners())
+    subscriptions = Subscriptions(hub, RouteTable, ProviderListeners())
     Calls(hub, lambda command, arguments: None, lambda text: [])
     Requests(hub, RequestTable)
+    TabSelections(hub, RouteTable, lambda: subscriptions, lambda *_a: None)
     assert set(hub.handlers) == CLIENT_TYPES == type_names("clientMessage")
 
 
@@ -364,6 +366,39 @@ async def test_subscription_messages_are_valid() -> None:
     env.subs.close()
 
 
+async def test_tab_selected_and_its_errors_are_valid() -> None:
+    env = SubEnv()
+    env.routes.add_provider(
+        OWNER,
+        "tabbed",
+        lambda: {"v": 1, "type": "view", "body": []},
+        None,
+        "view",
+        None,
+        str,
+    )
+    selections = TabSelections(env.hub, lambda: env.routes, lambda: env.subs, lambda *_a: None)
+    connection = FakeConnection()
+    env.hub.add(connection)  # type: ignore[arg-type]
+    topic = "test.caller.tabbed"
+    await run_handler(env.hub, connection, {"v": 1, "type": "subscribe", "topic": topic})
+    connection.sent.clear()
+    good = {"v": 1, "type": "tab_selected", "topic": topic, "tab": "one-2_x"}
+    assert_valid(good)
+    for message in (
+        {"v": 1, "type": "tab_selected", "topic": topic},
+        {"v": 1, "type": "tab_selected", "topic": "no.such", "tab": "a"},
+        good,
+    ):
+        await run_handler(env.hub, connection, message)
+    assert [m["code"] for m in connection.sent] == ["bad_message", "unknown_topic", "unknown_tab"]
+    for message in connection.sent:
+        assert_valid(wire(message))
+        assert message["for"] == "tab_selected"
+    selections.close()
+    env.subs.close()
+
+
 class CallEnv:
     def __init__(self) -> None:
         self.hub = _ws.SocketHub()
@@ -516,6 +551,11 @@ MALFORMED_CLIENT: list[tuple[str, dict[str, Any]]] = [
     ("unknown type", {"v": 1, "type": "nope"}),
     ("input without text", {"v": 1, "type": "input"}),
     ("input text number", {"v": 1, "type": "input", "text": 5}),
+    ("tab_selected without tab", {"v": 1, "type": "tab_selected", "topic": "t"}),
+    ("tab_selected without topic", {"v": 1, "type": "tab_selected", "tab": "a"}),
+    ("tab_selected empty topic", {"v": 1, "type": "tab_selected", "topic": "", "tab": "a"}),
+    ("tab_selected empty tab", {"v": 1, "type": "tab_selected", "topic": "t", "tab": ""}),
+    ("tab_selected tab number", {"v": 1, "type": "tab_selected", "topic": "t", "tab": 1}),
     ("cols without cols", {"v": 1, "type": "cols", "rows": 5}),
     ("cols zero", {"v": 1, "type": "cols", "cols": 0}),
     ("cols too big", {"v": 1, "type": "cols", "cols": 65536}),
