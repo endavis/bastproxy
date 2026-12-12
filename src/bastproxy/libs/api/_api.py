@@ -35,6 +35,7 @@ Classes:
 
 # Standard Library
 import contextlib
+import functools
 import logging
 import types
 from collections.abc import Callable
@@ -482,13 +483,16 @@ class API:  # sourcery skip: upper-camel-case-classes
             None
 
         """
-        owner_self = getattr(tcallable, "__self__", None)
+        unwrapped: Any = tcallable
+        while isinstance(unwrapped, functools.partial):
+            unwrapped = unwrapped.func
+        owner_self = getattr(unwrapped, "__self__", None)
         plugin_id = getattr(owner_self, "plugin_id", None)
         if plugin_id:
             return str(plugin_id)
         for registry in (self._instance_api, self._class_api):
             for api_item in registry.values():
-                if api_item.tfunction == tcallable and api_item.owner_id:
+                if api_item.tfunction == unwrapped and api_item.owner_id:
                     return api_item.owner_id
         return "unknown"
 
