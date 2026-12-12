@@ -22,7 +22,7 @@ from typing import Any
 # 3rd Party
 # Project
 from bastproxy.libs.api import API
-from bastproxy.libs.callback import Callback
+from bastproxy.libs.callback import Callback, callback_name
 from bastproxy.libs.logger import get_logger, log_to
 from bastproxy.libs.records.tracking import tracking_actor
 from bastproxy.plugins.core.events.libs.data._event import EventDataRecord
@@ -99,7 +99,7 @@ class Event:
             get_logger(self.created_by).error(
                 "%s - cannot register async function %s: event callbacks must be synchronous",
                 self.name,
-                getattr(func, "__name__", func),
+                callback_name(func),
             )
             return False
 
@@ -107,7 +107,7 @@ class Event:
         if priority not in self.priority_dictionary:
             self.priority_dictionary[priority] = {}
 
-        call_back = Callback(func.__name__, func_owner_id, func)
+        call_back = Callback(callback_name(func), func_owner_id, func)
 
         if call_back not in self.priority_dictionary[priority]:
             # This is a list of functions that are registered to this event at this priority
@@ -144,7 +144,7 @@ class Event:
                     return True
 
         get_logger(self.created_by).error(
-            "unregister - %s - could not find function %s", self.name, func.__name__
+            "unregister - %s - could not find function %s", self.name, callback_name(func)
         )
         return False
 

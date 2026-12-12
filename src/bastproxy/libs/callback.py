@@ -33,12 +33,36 @@ Classes:
 
 # Standard Library
 import datetime
+import functools
 from collections.abc import Callable
 from typing import Any
 
 # 3rd Party
 # Project
 from bastproxy.libs.api import API
+
+
+def callback_name(func: Callable[..., Any]) -> str:
+    """Return a display name for a callable.
+
+    A ``functools.partial`` is unwrapped (repeatedly) to the function it wraps.
+    Callables with no string ``__name__`` (callable objects) use their type name.
+
+    Args:
+        func: The callable to name.
+
+    Returns:
+        The callable's ``__name__`` or, failing that, its type's name.
+
+    Raises:
+        None
+
+    """
+    target: Any = func
+    while isinstance(target, functools.partial):
+        target = target.func
+    name = getattr(target, "__name__", None)
+    return name if isinstance(name, str) else type(target).__name__
 
 
 class Callback:
