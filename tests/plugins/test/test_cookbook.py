@@ -34,6 +34,7 @@ class Fake:
         self.last_greeted = ""
         self.header_size = "short"
         self.tabs_selected = "one"
+        self.tab_opened = ""
         self.tab_labels = {"one": "One", "two": "Two", "three": "Three"}
 
     def api(self, name: str) -> Any:
@@ -542,3 +543,45 @@ def test_tabs_command_without_a_label_keeps_the_labels(tmp_path: Path) -> None:
     run(fake, "_command_tabs")
     assert fake.tabs_selected == "two"
     assert fake.tab_labels == {"one": "One", "two": "Two", "three": "Three"}
+
+
+def test_tabs_view_footer_shows_the_last_opened_tab(tmp_path: Path) -> None:
+    fake = _view_fake(tmp_path)
+    fake.tab_opened = "two"
+    result = run(fake, "_tabs_snapshot")
+    validate_view(result)
+    assert result["footer"][0]["spans"][0]["text"] == "Last opened: two"
+
+
+def test_tabs_view_footer_says_none_before_a_tab_is_opened(tmp_path: Path) -> None:
+    fake = _view_fake(tmp_path)
+    result = run(fake, "_tabs_snapshot")
+    assert result["footer"][0]["spans"][0]["text"] == "Last opened: none"
+
+
+def test_tab_selected_event_for_this_view_is_kept_and_shown(tmp_path: Path) -> None:
+    record = {"owner": PLUGIN_ID, "name": "tabs", "tab": "three"}
+    fake = Fake(tmp_path, {"plugins.core.events:event.current.record.get": record})
+    run(fake, "_eventcb_tab_selected")
+    assert fake.tab_opened == "three"
+    assert fake.calls[-1] == (
+        "plugins.core.web:web.provider.changed.raise",
+        (PLUGIN_ID, "tabs"),
+        {},
+    )
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {"owner": "plugins.other.thing", "name": "tabs", "tab": "three"},
+        {"owner": PLUGIN_ID, "name": "status", "tab": "three"},
+    ],
+)
+def test_tab_selected_event_for_another_view_is_ignored(
+    tmp_path: Path, record: dict[str, str]
+) -> None:
+    fake = Fake(tmp_path, {"plugins.core.events:event.current.record.get": record})
+    run(fake, "_eventcb_tab_selected")
+    assert fake.tab_opened == ""
+    assert fake.names() == ["plugins.core.events:event.current.record.get"]

@@ -196,7 +196,8 @@
         "snapshot_failed",
         "topic_removed",
         "view_only",
-        "unknown_request"
+        "unknown_request",
+        "unknown_tab"
       ]
     },
     "closeCode": {
@@ -284,6 +285,9 @@
         },
         {
           "$ref": "#/$defs/request"
+        },
+        {
+          "$ref": "#/$defs/tab_selected"
         }
       ]
     },
@@ -838,6 +842,35 @@
         },
         "topic": {
           "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "tab_selected": {
+      "description": "The user selected a tab in a view; no reply. topic is the view's provider topic, tab one of the tab ids of the last view sent for it. Errors: bad_message, unknown_topic (not a followed view topic), unknown_tab.",
+      "type": "object",
+      "required": [
+        "v",
+        "type",
+        "topic",
+        "tab"
+      ],
+      "properties": {
+        "v": {
+          "$ref": "#/$defs/version"
+        },
+        "type": {
+          "const": "tab_selected"
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "tab": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A tab id: lower case letters, digits, _ and -."
         }
       },
       "additionalProperties": false

@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from bastproxy.libs.logger import get_logger
-from bastproxy.libs.webview import ViewError
+from bastproxy.libs.webview import ViewError, tab_ids
 
 from . import _http
 from ._store import ProviderListeners, RouteTable, run_snapshot, socket_fields
@@ -74,6 +74,8 @@ class Subscriptions:
         self._prefix = prefix
         self._timers: dict[str, asyncio.TimerHandle] = {}
         self._tasks: set[asyncio.Task[None]] = set()
+        # the tab ids of the last view sent for each view topic (#1066)
+        self._tabs: dict[str, frozenset[str]] = {}
         hub.register("subscribe", self._subscribe)
         hub.register("unsubscribe", self._unsubscribe)
         listeners.add(self.changed)
@@ -86,6 +88,7 @@ class Subscriptions:
         for timer in self._timers.values():
             timer.cancel()
         self._timers.clear()
+        self._tabs.clear()
         for task in list(self._tasks):
             task.cancel()
 
@@ -109,7 +112,17 @@ class Subscriptions:
             timer = self._timers.pop(topic, None)
             if timer is not None:
                 timer.cancel()
+            self._tabs.pop(topic, None)
             self._drop(topic)
+
+    def tabs_for(self, topic: str) -> frozenset[str] | None:
+        """The tab ids of the last view sent for a view topic, or None when none was sent."""
+        return self._tabs.get(topic)
+
+    def _remember_tabs(self, topic: str, provider_kind: str, data: Any) -> None:
+        """Keep the tab ids of a view just sent; a topic that is not a view keeps none."""
+        if provider_kind == "view":
+            self._tabs[topic] = tab_ids(data)
 
     def _drop(self, topic: str) -> None:
         for connection in self._followers(topic):
@@ -150,6 +163,7 @@ class Subscriptions:
                 "snapshot_failed", f"the snapshot of {topic} failed", topic=topic
             )
         else:
+            self._remember_tabs(topic, route.provider.kind, data)
             message = envelope("update", topic=topic, **fields)
         for connection in self._followers(topic):
             connection.send(message)
@@ -182,6 +196,7 @@ class Subscriptions:
                 )
             )
             return
+        self._remember_tabs(topic, route.provider.kind, data)
         if connection.send(envelope("snapshot", topic=topic, **fields)):
             connection.subscriptions.add(topic)
 

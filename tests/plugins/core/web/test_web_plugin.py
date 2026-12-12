@@ -21,6 +21,7 @@ from bastproxy.plugins.core.web.libs._store import (
     SessionStore,
 )
 from bastproxy.plugins.core.web.libs._subscribe import Subscriptions, TopicAnnouncer
+from bastproxy.plugins.core.web.libs._tabselect import TabSelections
 from bastproxy.plugins.core.web.plugin._web import WebPlugin
 
 from .conftest import MakeCert, get_request, http_get, needs_openssl, to_html
@@ -45,6 +46,7 @@ HELPERS = (
     "_apply_session_persistence",
     "_client_plugins_to_load",
     "_load_client_plugins",
+    "_raise_tab_selected",
 )
 
 
@@ -151,6 +153,12 @@ class _Stub:
             self.server.sockets, lambda: self.routes, lambda: self.packages
         )
         self.command_calls = Calls(self.server.sockets, lambda *_a: {}, lambda text: [])
+        self.tab_selections = TabSelections(
+            self.server.sockets,
+            lambda: self.routes,
+            lambda: self.subscriptions,
+            lambda *args: self._raise_tab_selected(*args),  # type: ignore[attr-defined]
+        )
         self.cert: Any = None
         self._generation = 0
         self._restart_sequence = 0

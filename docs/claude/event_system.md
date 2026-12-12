@@ -439,6 +439,7 @@ The long history is in the records manager (`RMANAGER` keeps a `ProcessRaisedEve
 - `ev_plugin_loaded` - A plugin was loaded (payload: `plugin_id`)
 - `ev_<plugin_id>_loaded` - That plugin finished loading; raised once, after `ev_plugin_loaded`
 - `ev_plugin_unloaded` - A plugin was unloaded (payload: `plugin_id`)
+- `ev_plugins.core.web_tab_selected` - A web client reported the tab the user opened in a view (payload: `owner`, `name`, `topic`, `tab`, `client_id`, `connection`, `view_only`); a view provider filters on `owner` and `name`
 - `ev_{plugin_id}_stats` and `ev_plugin_stats` - Raised by `plugin.stats.get` (payload: `plugin_id`, `stats`); callbacks add sections to `stats`. The first is per plugin, the second is raised for every plugin
 - `ev_plugin_save` - A plugin should save its state
 - `ev_plugin_reset` - A plugin should reset to defaults
