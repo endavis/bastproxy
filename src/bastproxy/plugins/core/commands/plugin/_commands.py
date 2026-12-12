@@ -1837,7 +1837,7 @@ class CommandsPlugin(BasePlugin):
             )
             message.extend(self.format_command_list(groups[plugin_id]))
             message.append("")
-        else:
+        elif all(group in ("Base", "Debug/Info") for group in groups):
             message.append(f"{plugin_id.replace('plugins.', '')} has no commands of its own")
             message.append("")
 
