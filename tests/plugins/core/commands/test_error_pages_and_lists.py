@@ -193,6 +193,25 @@ def test_command_list_says_when_plugin_has_no_commands_of_its_own() -> None:
     assert text.index("has no commands of its own") < text.index("----- Base -----")
 
 
+def test_command_list_with_only_custom_group_has_no_empty_line() -> None:
+    """Commands in a group that is not the plugin id, Base or Debug/Info are listed (#1063)."""
+    target = "plugins.core.alpha"
+    stub = _list_stub(
+        {
+            target: {
+                "hunt": _command("hunt", "Hunt"),
+                "base": _command("base", "Base"),
+            }
+        }
+    )
+
+    text = "\n".join(CommandsPlugin._api_command_list_formatted(stub, target))
+
+    assert "no commands of its own" not in text
+    assert "----- Hunt -----" in text
+    assert "hunt description" in text
+
+
 def test_command_list_with_own_commands_has_no_empty_line() -> None:
     """A plugin with its own commands does not get the no-commands line."""
     target = "plugins.core.alpha"
