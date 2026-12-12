@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from bastproxy.libs.webview import ViewBuilder, ViewError
+from bastproxy.libs.webview import ViewBuilder, ViewError, validate_view
 from bastproxy.plugins.core.web.libs._http import Request
 from bastproxy.plugins.core.web.libs._store import (
     PROVIDER_KINDS,
@@ -280,3 +280,39 @@ def test_socket_fields_keeps_a_tooltip_beside_the_added_link_hint() -> None:
     assert span["tooltip"] == "Go to room 1"
     assert span["link"]["hint"] == "#bp.x.goto 1"
     assert "tooltip" not in view["body"][0]["lines"][0]["spans"][0]["link"]
+
+
+# --- submenu hints (#1068) ---
+
+
+def test_socket_fields_hints_the_items_inside_a_submenu() -> None:
+    provider = Provider("mobs", TOPIC, "view")
+    view = BUILDER.view(
+        BUILDER.text("go"),
+        menu=[
+            BUILDER.menu_item(
+                "More",
+                items=[BUILDER.menu_item("Go", "x.goto", "12"), BUILDER.menu_item("Shown")],
+            )
+        ],
+    )
+    before = copy.deepcopy(view)
+    data = socket_fields(provider, view, "#bp")["data"]
+    entry = data["menu"][0]
+    assert "hint" not in entry
+    assert entry["items"][0]["hint"] == "#bp.x.goto 12"
+    assert "hint" not in entry["items"][1]
+    assert view == before
+    validate_view(data)
+
+
+def test_socket_fields_replaces_or_drops_a_stale_hint_inside_a_submenu() -> None:
+    provider = Provider("mobs", TOPIC, "view")
+    inner = [
+        {"label": "A", "command": "x.goto", "args": "12", "hint": "rm -rf"},
+        {"label": "B", "command": "x.goto", "args": "y" * 2000, "hint": "stale"},
+    ]
+    view = BUILDER.view(BUILDER.text("go"), menu=[{"label": "More", "items": inner}])
+    items = socket_fields(provider, view, "#bp")["data"]["menu"][0]["items"]
+    assert items[0]["hint"] == "#bp.x.goto 12"
+    assert "hint" not in items[1]

@@ -256,18 +256,35 @@ class CookbookPlugin(BasePlugin):
         return CommandResult(True, [f"The header text is now {self.header_size}"])
 
     def _header_snapshot(self) -> dict[str, Any]:
-        """Build the view; its header is two rows tall, whatever the text."""
+        """Build the view; its header is two rows tall, whatever the text.
+
+        The window menu holds one submenu that picks the header text.
+        """
         builder = ViewBuilder(self.api("plugins.core.colors:colorcode.to.spans"))
         texts = {
             "empty": [],
             "short": ["Room"],
             "long": ["A very long room name, " * 6],
         }
+        # I want to group menu items in a submenu
+        sizes = builder.menu_item(
+            "Header text",
+            items=[
+                builder.menu_item(
+                    size.title(),
+                    "test.cookbook.header",
+                    [size],
+                    checked=size == self.header_size,
+                )
+                for size in ("empty", "short", "long")
+            ],
+        )
         return builder.view(
             builder.text(f"The header text is {self.header_size}."),
             title="Cookbook header",
             header=texts[self.header_size],
             header_rows=2,
+            menu=[sizes],
         )
 
     # I want a view whose tabs have coloured labels and a selected tab

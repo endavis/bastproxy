@@ -461,6 +461,8 @@ def _hint_node(node: Any, prefix: str) -> None:
 def view_with_hints(view: Any, prefix: str) -> Any:
     """A copy of a valid view where every link and menu item with a command has a ``hint``.
 
+    The items inside a submenu get one too.
+
     The hint is the command line (``link_hint``). One a plugin put there is replaced, or removed
     when none can be built. The view given is not changed.
     """
@@ -470,6 +472,10 @@ def view_with_hints(view: Any, prefix: str) -> Any:
         for item in result["menu"]:
             if isinstance(item, dict):
                 _set_hint(item, prefix)
+                if isinstance(item.get("items"), list):
+                    for sub in item["items"]:
+                        if isinstance(sub, dict):
+                            _set_hint(sub, prefix)
     return result
 
 

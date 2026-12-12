@@ -170,7 +170,7 @@
       "additionalProperties": false
     },
     "menuitem": {
-      "description": "An item a client adds to the window's menu. A click runs command and args as a socket call, as a link does, so session permissions apply. An item without command is display-only: a click runs nothing. checked shows the item as a toggle.",
+      "description": "An item a client adds to the window's menu. A click runs command and args as a socket call, as a link does, so session permissions apply. An item without command is display-only: a click runs nothing. checked shows the item as a toggle. An item with items is a submenu: it holds only label and items, one level deep, and a click opens it instead of running anything.",
       "type": "object",
       "properties": {
         "label": {
@@ -192,6 +192,75 @@
         },
         "checked": {
           "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 31,
+          "items": {
+            "$ref": "#/$defs/submenuitem"
+          }
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "additionalProperties": false,
+      "dependentRequired": {
+        "args": [
+          "command"
+        ],
+        "hint": [
+          "command"
+        ]
+      },
+      "dependentSchemas": {
+        "items": {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "command"
+                ]
+              },
+              {
+                "required": [
+                  "args"
+                ]
+              },
+              {
+                "required": [
+                  "hint"
+                ]
+              },
+              {
+                "required": [
+                  "checked"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    "submenuitem": {
+      "description": "A menu item inside a submenu: the shape of a menu item without items.",
+      "type": "object",
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/menuitem/properties/label"
+        },
+        "command": {
+          "$ref": "#/$defs/menuitem/properties/command"
+        },
+        "args": {
+          "$ref": "#/$defs/menuitem/properties/args"
+        },
+        "hint": {
+          "$ref": "#/$defs/menuitem/properties/hint"
+        },
+        "checked": {
+          "$ref": "#/$defs/menuitem/properties/checked"
         }
       },
       "required": [
@@ -489,7 +558,7 @@
       "minimum": 1
     },
     "menu": {
-      "description": "Items the client adds to this window's menu; an empty list clears earlier items.",
+      "description": "Items the client adds to this window's menu; an empty list clears earlier items. The cap counts the items inside submenus too; the schema cannot count them, validate_view checks the total.",
       "type": "array",
       "maxItems": 32,
       "items": {

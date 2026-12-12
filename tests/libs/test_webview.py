@@ -997,3 +997,110 @@ def test_tab_ids_is_empty_without_tabs() -> None:
 @pytest.mark.parametrize("value", [None, 5, "x", [], {}, {"body": 3}, {"body": [None, 4]}])
 def test_tab_ids_is_safe_on_anything_that_is_not_a_view(value: Any) -> None:
     assert webview.tab_ids(value) == frozenset()
+
+
+# --- submenus (#1068) ---
+
+
+def sub(**extra: Any) -> dict[str, Any]:
+    return {"label": "More", "items": [item()], **extra}
+
+
+def sub_of(count: int) -> dict[str, Any]:
+    return {"label": "More", "items": [item() for _ in range(count)]}
+
+
+SUBMENU_OK: list[tuple[str, list[Any]]] = [
+    ("submenu", [sub()]),
+    ("beside items", [item(), sub(), {"label": "a"}]),
+    ("inner display only", [{"label": "More", "items": [{"label": "a", "checked": True}]}]),
+    (
+        "inner args and hint",
+        [{"label": "More", "items": [item(args=["-x"], hint="#bp.core.web.status -x")]}],
+    ),
+    ("max total", [sub_of(webview.MAX_MENU_ITEMS - 1)]),
+    (
+        "max total split",
+        [item() for _ in range(webview.MAX_MENU_ITEMS - 2)] + [sub_of(1)],
+    ),
+    ("max label", [sub(label="x" * webview.MAX_MENU_LABEL)]),
+]
+
+
+@pytest.mark.parametrize(("label", "menu"), SUBMENU_OK, ids=[m[0] for m in SUBMENU_OK])
+def test_a_valid_submenu_passes(label: str, menu: list[Any]) -> None:
+    validate_view(view(menu=menu))
+
+
+SUBMENU_BAD: list[tuple[str, Any, str]] = [
+    ("items not a list", [sub(items={"label": "a"})], "menu[0].items"),
+    ("empty items", [sub(items=[])], "menu[0].items"),
+    ("nested items", [sub(items=[sub()])], "menu[0].items[0]"),
+    ("with command", [sub(command="c")], "menu[0].command"),
+    ("with args", [sub(args="x")], "menu[0].args"),
+    ("with hint", [sub(hint="x")], "menu[0].hint"),
+    ("with checked", [sub(checked=True)], "menu[0].checked"),
+    ("inner not an object", [sub(items=["x"])], "menu[0].items[0]"),
+    ("inner bad label", [sub(items=[item(label="")])], "menu[0].items[0].label"),
+    (
+        "inner args without command",
+        [sub(items=[{"label": "a", "args": "x"}])],
+        "menu[0].items[0].args",
+    ),
+    ("inner bad checked", [sub(items=[item(checked="yes")])], "menu[0].items[0].checked"),
+    ("inner unknown key", [sub(items=[item(extra=1)])], "menu[0].items[0]"),
+    ("submenu too long", [sub_of(webview.MAX_MENU_ITEMS)], "menu[0].items"),
+    ("too many in total", [sub_of(16), sub_of(15)], "menu"),
+    ("too many split", [item() for _ in range(webview.MAX_MENU_ITEMS - 1)] + [sub()], "menu"),
+    ("submenu bad label", [sub(label="")], "menu[0].label"),
+]
+
+
+@pytest.mark.parametrize(("label", "menu", "where"), SUBMENU_BAD, ids=[m[0] for m in SUBMENU_BAD])
+def test_an_invalid_submenu_is_refused_with_its_location(label: str, menu: Any, where: str) -> None:
+    with pytest.raises(ViewError, match=re.escape(where)):
+        validate_view(view(menu=menu))
+
+
+def test_too_many_items_in_total_say_so() -> None:
+    with pytest.raises(ViewError, match="counting those in submenus"):
+        validate_view(view(menu=[sub_of(16), sub_of(15)]))
+
+
+def test_the_menu_item_builder_makes_a_submenu(builder: ViewBuilder) -> None:
+    inner = [builder.menu_item("A", "c", ["x"], checked=True), builder.menu_item("B")]
+    assert builder.menu_item("More", items=inner) == {"label": "More", "items": inner}
+
+
+def test_the_submenu_builder_copies_its_items(builder: ViewBuilder) -> None:
+    inner = [builder.menu_item("A", "c", ["x"])]
+    result = builder.menu_item("More", items=inner)
+    result["items"][0]["args"].append("y")
+    assert inner == [{"label": "A", "command": "c", "args": ["x"]}]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"command": "c"}, {"args": "x"}, {"checked": True}],
+    ids=["command", "args", "checked"],
+)
+def test_the_submenu_builder_refuses_items_with_a_leaf_field(
+    builder: ViewBuilder, extra: dict[str, Any]
+) -> None:
+    with pytest.raises(ViewError, match=r"menu_item\.items"):
+        builder.menu_item("More", items=[builder.menu_item("A")], **extra)
+
+
+def test_view_refuses_an_empty_or_nested_submenu(builder: ViewBuilder) -> None:
+    with pytest.raises(ViewError, match=re.escape("menu[0].items")):
+        builder.view(builder.text("a"), menu=[builder.menu_item("More", items=[])])
+    nested = builder.menu_item(
+        "More", items=[builder.menu_item("In", items=[builder.menu_item("A")])]
+    )
+    with pytest.raises(ViewError, match=re.escape("menu[0].items[0]")):
+        builder.view(builder.text("a"), menu=[nested])
+
+
+def test_a_builder_submenu_passes_validation(builder: ViewBuilder) -> None:
+    menu = [builder.menu_item("More", items=[builder.menu_item("A", "c", checked=False)])]
+    validate_view(builder.view(builder.text("a"), menu=menu))
