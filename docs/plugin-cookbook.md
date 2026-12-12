@@ -362,7 +362,7 @@ Details: [Serving web pages](plugin-developer-guide.md#serving-web-pages) and th
 
 ### I want a view whose header keeps the same height
 
-Pass `header_rows=` to `builder.view` with a `header`. A client then draws the header as a band exactly that many text rows tall: it shows the band when the header text is empty, wraps the text inside it, and cuts text beyond the last row. Use it when the header text changes (a room name, say) and the window must not grow, shrink or gain a scroll bar. It needs a `header`, which may be an empty list. The field is optional, and a client that does not know it draws the header as before. Run `#bp.test.cookbook.header empty`, `short` or `long` to change the text of this example.
+Pass `header_rows=` to `builder.view` with a `header`. A client then draws the header as a band exactly that many text rows tall: it shows the band when the header text is empty, wraps the text inside it, and cuts text beyond the last row. Use it when the header text changes (a room name, say) and the window must not grow, shrink or gain a scroll bar. It needs a `header`, which may be an empty list. The field is optional, and a client that does not know it draws the header as before. Run `#bp.test.cookbook.header empty`, `short` or `long` to change the text of this example; the window menu offers the same three choices in a submenu (see below).
 
 ```python
     @RegisterPluginHook("after_load", priority=60)
@@ -384,18 +384,56 @@ Pass `header_rows=` to `builder.view` with a `header`. A client then draws the h
         return CommandResult(True, [f"The header text is now {self.header_size}"])
 
     def _header_snapshot(self) -> dict[str, Any]:
-        """Build the view; its header is two rows tall, whatever the text."""
+        """Build the view; its header is two rows tall, whatever the text.
+
+        The window menu holds one submenu that picks the header text.
+        """
         builder = ViewBuilder(self.api("plugins.core.colors:colorcode.to.spans"))
         texts = {
             "empty": [],
             "short": ["Room"],
             "long": ["A very long room name, " * 6],
         }
+        # I want to group menu items in a submenu
+        sizes = builder.menu_item(
+            "Header text",
+            items=[
+                builder.menu_item(
+                    size.title(),
+                    "test.cookbook.header",
+                    [size],
+                    checked=size == self.header_size,
+                )
+                for size in ("empty", "short", "long")
+            ],
+        )
         return builder.view(
             builder.text(f"The header text is {self.header_size}."),
             title="Cookbook header",
             header=texts[self.header_size],
             header_rows=2,
+            menu=[sizes],
+        )
+```
+
+Details: the [web system](claude/web_system.md#views).
+
+### I want to group menu items in a submenu
+
+Pass `items=` to `builder.menu_item` instead of a command: the entry is a label that opens a list of items, one level deep. Each inner item is made by `builder.menu_item` as usual (a command, `args`, `checked`, or display-only); the submenu itself takes no `command`, `args` or `checked`. The menu cap of 32 counts the submenu entry and every item in it. The header view above does this with its text size.
+
+```python
+        sizes = builder.menu_item(
+            "Header text",
+            items=[
+                builder.menu_item(
+                    size.title(),
+                    "test.cookbook.header",
+                    [size],
+                    checked=size == self.header_size,
+                )
+                for size in ("empty", "short", "long")
+            ],
         )
 ```
 

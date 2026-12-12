@@ -1,0 +1,57 @@
+{
+  "v": 1,
+  "type": "view",
+  "body": [
+    {
+      "type": "text",
+      "lines": [
+        {
+          "spans": [
+            {
+              "text": "Use the window menu to pick a timestamp style.",
+              "fg": null,
+              "bg": null,
+              "bold": false
+            }
+          ],
+          "align": "left"
+        }
+      ]
+    }
+  ],
+  "title": "Submenu",
+  "menu": [
+    {
+      "label": "Reset",
+      "command": "plugins.example:reset",
+      "args": [
+        "now"
+      ]
+    },
+    {
+      "label": "Timestamps",
+      "items": [
+        {
+          "label": "Time",
+          "command": "plugins.example:stamp",
+          "args": [
+            "time"
+          ],
+          "checked": true
+        },
+        {
+          "label": "Date and time",
+          "command": "plugins.example:stamp",
+          "args": [
+            "datetime"
+          ],
+          "checked": false
+        },
+        {
+          "label": "Stamps are on",
+          "checked": true
+        }
+      ]
+    }
+  ]
+}

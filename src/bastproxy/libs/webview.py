@@ -32,6 +32,7 @@ MAX_VIEW_BYTES = 262_144
 MAX_LINK_COMMAND = 256
 MAX_LINK_HINT = 1024
 MAX_MENU_ITEMS = 32
+_MENU_LEAF_KEYS = ("command", "args", "hint", "checked")
 MAX_MENU_LABEL = 64
 MAX_COLUMN_WIDTH = 1000
 COUNTDOWN_FORMATS = ("auto", "mm:ss", "h:mm:ss")
@@ -189,25 +190,44 @@ class _Walk:
         self.hint(link, path)
 
     def menu(self, value: object, path: str) -> None:
-        """Check a window menu: a list of at most ``MAX_MENU_ITEMS`` closed items."""
+        """Check a window menu: closed items, submenus included, at most ``MAX_MENU_ITEMS``."""
         entries = self.items(value, path)
         if len(entries) > MAX_MENU_ITEMS:
             raise _fail(path, f"more than {MAX_MENU_ITEMS} items")
+        total = 0
         for index, entry in enumerate(entries):
-            here = f"{path}[{index}]"
-            item = self.obj(entry, here, ("label",), ("command", "args", "hint", "checked"))
-            label = self.text(item["label"], _join(here, "label"), single_line=True)
-            if not 0 < len(label) <= MAX_MENU_LABEL:
-                raise _fail(
-                    _join(here, "label"), f"must be text of 1 to {MAX_MENU_LABEL} characters"
-                )
-            if "command" in item or "args" in item or "hint" in item:
-                if "command" not in item:
-                    raise _fail(_join(here, "args" if "args" in item else "hint"), "needs command")
-                self.call_target(item, here)
-                self.hint(item, here)
-            if "checked" in item:
-                self.flag(item["checked"], _join(here, "checked"))
+            total += self.menu_entry(entry, f"{path}[{index}]", nested=False)
+        if total > MAX_MENU_ITEMS:
+            raise _fail(path, f"more than {MAX_MENU_ITEMS} items, counting those in submenus")
+
+    def menu_entry(self, entry: object, here: str, *, nested: bool) -> int:
+        """Check one menu item, or a submenu when not ``nested``; return the items it counts."""
+        optional = _MENU_LEAF_KEYS if nested else (*_MENU_LEAF_KEYS, "items")
+        item = self.obj(entry, here, ("label",), optional)
+        label = self.text(item["label"], _join(here, "label"), single_line=True)
+        if not 0 < len(label) <= MAX_MENU_LABEL:
+            raise _fail(_join(here, "label"), f"must be text of 1 to {MAX_MENU_LABEL} characters")
+        if "items" in item:
+            for key in _MENU_LEAF_KEYS:
+                if key in item:
+                    raise _fail(_join(here, key), "not allowed on a submenu")
+            inner_path = _join(here, "items")
+            inner = self.items(item["items"], inner_path)
+            if not inner:
+                raise _fail(inner_path, "must hold 1 or more items")
+            if len(inner) > MAX_MENU_ITEMS - 1:
+                raise _fail(inner_path, f"more than {MAX_MENU_ITEMS - 1} items")
+            for index, sub in enumerate(inner):
+                self.menu_entry(sub, f"{inner_path}[{index}]", nested=True)
+            return 1 + len(inner)
+        if "command" in item or "args" in item or "hint" in item:
+            if "command" not in item:
+                raise _fail(_join(here, "args" if "args" in item else "hint"), "needs command")
+            self.call_target(item, here)
+            self.hint(item, here)
+        if "checked" in item:
+            self.flag(item["checked"], _join(here, "checked"))
+        return 1
 
     @staticmethod
     def end_time(value: object, path: str) -> None:
@@ -462,16 +482,26 @@ class ViewBuilder:
         command: str | None = None,
         args: str | Sequence[str] | None = None,
         checked: bool | None = None,
+        *,
+        items: Sequence[Mapping[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """A window menu item; ``command`` and ``args`` are those of a ``link``.
+
+        With ``items`` (menu items made by this method) the entry is a submenu: it holds only the
+        label and a copy of those items, one level deep.
 
         Without ``command`` the item is display-only: a click runs nothing. ``args`` needs a
         ``command``. ``checked`` shows the item as a toggle; it is sent only when not None.
 
         Raises:
-            ViewError: ``args`` is given without ``command``.
+            ViewError: ``args`` is given without ``command``, or ``items`` goes with ``command``,
+                ``args`` or ``checked``.
 
         """
+        if items is not None:
+            if command is not None or args is not None or checked is not None:
+                raise _fail("menu_item.items", "cannot go with command, args or checked")
+            return {"label": label, "items": [copy.deepcopy(dict(item)) for item in items]}
         if command is None:
             if args is not None:
                 raise _fail("menu_item.args", "needs command")

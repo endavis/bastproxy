@@ -442,3 +442,56 @@ def test_a_tooltip_with_a_link_passes_the_schema() -> None:
 
 def test_a_badge_with_a_tooltip_fails_the_schema() -> None:
     assert not CHECKER.is_valid(test_webview.view(badge=[test_webview.span(tooltip="x")]))
+
+
+# --- menu submenus (#1068) ---
+
+
+@pytest.mark.parametrize(
+    ("label", "menu"), test_webview.SUBMENU_OK, ids=[m[0] for m in test_webview.SUBMENU_OK]
+)
+def test_a_valid_submenu_passes_the_schema(label: str, menu: list[Any]) -> None:
+    assert CHECKER.is_valid(test_webview.view(menu=menu))
+
+
+# The schema cannot count the items of every submenu, so a menu over the total only fails the
+# validator; every other bad case fails both.
+SUBMENU_SCHEMA_CANNOT_SEE = {"too many in total", "too many split"}
+
+
+@pytest.mark.parametrize(
+    ("label", "menu", "_where"),
+    test_webview.SUBMENU_BAD,
+    ids=[m[0] for m in test_webview.SUBMENU_BAD],
+)
+def test_an_invalid_submenu_fails_the_validator_and_the_schema_where_it_can(
+    label: str, menu: Any, _where: str
+) -> None:
+    data = test_webview.view(menu=menu)
+    with pytest.raises(ViewError):
+        validate_view(data)
+    assert CHECKER.is_valid(json.loads(json.dumps(data))) is (label in SUBMENU_SCHEMA_CANNOT_SEE)
+
+
+def test_the_submenu_constants_equal_the_code() -> None:
+    defs = SCHEMA["$defs"]
+    items = defs["menuitem"]["properties"]["items"]
+    assert items["maxItems"] == webview.MAX_MENU_ITEMS - 1
+    assert items["minItems"] == 1
+    assert items["items"] == {"$ref": "#/$defs/submenuitem"}
+    assert "items" not in defs["submenuitem"]["properties"]
+    assert defs["submenuitem"]["additionalProperties"] is False
+
+
+def test_the_submenu_example_ships_and_has_a_submenu() -> None:
+    found = examples()
+    assert "submenu.json" in found
+    assert any("items" in entry for entry in found["submenu.json"]["menu"])
+
+
+def test_a_submenu_built_by_the_builder_passes_the_schema() -> None:
+    builder = ViewBuilder(colour_spans)
+    menu = [
+        builder.menu_item("More", items=[builder.menu_item("A", "core.web.status", checked=True)])
+    ]
+    assert CHECKER.is_valid(builder.view(builder.text("hi"), menu=menu))

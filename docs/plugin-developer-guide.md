@@ -872,7 +872,7 @@ To show output that is too long for the client, publish it as a page and reply w
 
 `lines` holds `@@` colour codes; the page is HTML-escaped and colour-converted for you. The link is the credential and expires after an hour.
 
-A `view` data provider can also add items to its window's menu in a web client with `ViewBuilder.menu_item` and `ViewBuilder.view(menu=...)`; `ViewBuilder.menu_item(label)` without a command makes a display-only item, and `ViewBuilder.view(badge="@RNOEXP")` shows a coloured badge in the title bar; see the [plugin cookbook](plugin-cookbook.md#i-want-to-show-a-view-in-a-web-client).
+A `view` data provider can also add items to its window's menu in a web client with `ViewBuilder.menu_item` and `ViewBuilder.view(menu=...)`; `ViewBuilder.menu_item(label)` without a command makes a display-only item, `ViewBuilder.menu_item(label, items=[...])` makes a submenu (see [the cookbook](plugin-cookbook.md#i-want-to-group-menu-items-in-a-submenu)), and `ViewBuilder.view(badge="@RNOEXP")` shows a coloured badge in the title bar; see the [plugin cookbook](plugin-cookbook.md#i-want-to-show-a-view-in-a-web-client).
 
 A plugin can add a tab to its own window in the web client with `plugins.web.plugins:tab.add`; the builder function returns view body nodes. See the [plugin cookbook](plugin-cookbook.md#i-want-to-add-a-tab-to-my-plugins-window) and [Plugin tabs](web/plugins.md#plugin-tabs).
 

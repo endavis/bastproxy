@@ -489,6 +489,28 @@ def test_header_view_asks_for_two_rows_whatever_the_text(
     assert len(result["header"]) == lines
 
 
+@pytest.mark.parametrize("size", ["empty", "short", "long"])
+def test_header_view_menu_is_one_submenu_that_picks_the_text(tmp_path: Path, size: str) -> None:
+    fake = _view_fake(tmp_path)
+    fake.header_size = size
+    result = run(fake, "_header_snapshot")
+    validate_view(result)
+    (entry,) = result["menu"]
+    assert entry["label"] == "Header text"
+    assert [i["label"] for i in entry["items"]] == ["Empty", "Short", "Long"]
+    assert [i["command"] for i in entry["items"]] == ["test.cookbook.header"] * 3
+    assert [i["args"] for i in entry["items"]] == [["empty"], ["short"], ["long"]]
+    assert [i["checked"] for i in entry["items"]] == [
+        name == size for name in ("empty", "short", "long")
+    ]
+    hinted = view_with_hints(result, "#bp")["menu"][0]["items"]
+    assert [i["hint"] for i in hinted] == [
+        "#bp.test.cookbook.header empty",
+        "#bp.test.cookbook.header short",
+        "#bp.test.cookbook.header long",
+    ]
+
+
 def test_header_command_sets_the_size_and_tells_web_clients(tmp_path: Path) -> None:
     fake = Fake(tmp_path, {"plugins.core.commands:command.current.args.get": {"size": "long"}})
     fake.header_size = "short"
