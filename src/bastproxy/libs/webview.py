@@ -525,7 +525,7 @@ def validate_view(data: object) -> None:
 
     """
     walk = _Walk()
-    optional = ("title", "badge", "header", "footer", "center", "menu", "header_rows")
+    optional = ("title", "badge", "header", "footer", "center", "follow_end", "menu", "header_rows")
     view = walk.obj(data, "", ("v", "type", "body"), optional)
     version = view["v"]
     if not isinstance(version, int) or isinstance(version, bool) or version != VIEW_VERSION:
@@ -538,6 +538,8 @@ def validate_view(data: object) -> None:
         walk.badge(view["badge"], "badge")
     if "center" in view:
         walk.flag(view["center"], "center")
+    if "follow_end" in view:
+        walk.flag(view["follow_end"], "follow_end")
     if "header_rows" in view:
         rows = view["header_rows"]
         if not isinstance(rows, int) or isinstance(rows, bool) or rows < 1:
@@ -907,10 +909,13 @@ class ViewBuilder:
         menu: Sequence[Mapping[str, Any]] | None = None,
         badge: str | None = None,
         header_rows: int | None = None,
+        follow_end: bool = False,
     ) -> dict[str, Any]:
         """The root of a view; ``header`` and ``footer`` are lines (text, or ``line`` results).
 
         ``center`` asks a client to centre the body as one block; it is sent only when set.
+        ``follow_end`` asks a client to keep the bottom of the body in view when the view updates
+        and the reader was at the bottom; it is sent only when set.
         ``menu`` is a list of ``menu_item`` results the client adds to the window's menu; an
         empty list is sent too, to clear earlier items. ``badge`` is text with ``@`` codes shown in
         the title bar; only colour and bold are kept, and None or empty sends no field.
@@ -938,6 +943,8 @@ class ViewBuilder:
             ]
         if center:
             result["center"] = center
+        if follow_end:
+            result["follow_end"] = follow_end
         if header_rows is not None:
             result["header_rows"] = header_rows
         if menu is not None:

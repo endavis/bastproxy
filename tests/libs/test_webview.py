@@ -380,6 +380,26 @@ def test_center_is_sent_only_when_set(builder: ViewBuilder) -> None:
     assert builder.view(builder.text("a"), center=True)["center"] is True
 
 
+def test_follow_end_is_sent_only_when_set(builder: ViewBuilder) -> None:
+    assert "follow_end" not in builder.view(builder.text("a"))
+    assert builder.view(builder.text("a"), follow_end=True)["follow_end"] is True
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_a_view_accepts_a_boolean_follow_end(value: bool) -> None:
+    data = view()
+    data["follow_end"] = value
+    validate_view(data)
+
+
+@pytest.mark.parametrize("value", ["yes", 1, None])
+def test_a_view_refuses_a_follow_end_that_is_not_a_boolean(value: Any) -> None:
+    data = view()
+    data["follow_end"] = value
+    with pytest.raises(ViewError, match="follow_end"):
+        validate_view(data)
+
+
 @pytest.mark.parametrize("value", [True, False])
 def test_a_view_accepts_a_boolean_center(value: bool) -> None:
     data = view()

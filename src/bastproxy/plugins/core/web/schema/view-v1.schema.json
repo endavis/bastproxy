@@ -674,6 +674,10 @@
     "center": {
       "type": "boolean"
     },
+    "follow_end": {
+      "description": "When the view updates and the reader was at the bottom, the client keeps the bottom in view.",
+      "type": "boolean"
+    },
     "header_rows": {
       "description": "The header area is exactly this many text rows tall; needs header.",
       "type": "integer",
