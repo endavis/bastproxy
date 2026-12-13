@@ -174,8 +174,13 @@ The `pluginm` plugin has the commands:
 #bp.core.pluginm.load <plugin> [<plugin> ...]
 #bp.core.pluginm.unload <plugin>
 #bp.core.pluginm.reload <plugin>
+#bp.core.pluginm.prune [-d]
 ```
 
+`load` adds a plugin to the `pluginstoload` startup list and `unload` removes it. An entry whose
+plugin is not found at startup is skipped with a warning and stays in the list, so the plugin
+loads again once it is back. `#bp.core.pluginm.prune` removes the entries that are not found;
+`-d` lists them without removing them.
 
 `<plugin>` is the plugin id without the `plugins.` prefix, for example `core.help`. `load` takes
 any number of plugins, and a package name such as `aardwolf` loads every `plugins.aardwolf.*`
