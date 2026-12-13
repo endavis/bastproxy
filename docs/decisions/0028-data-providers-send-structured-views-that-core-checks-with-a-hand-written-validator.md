@@ -33,6 +33,7 @@ A data provider sends plain data: `json` as it is, `table` as rows that a client
 - **Submenus (#1068).** A menu item may carry `items`, 1 to 31 leaf items, instead of a command: a submenu one level deep. The cap of 32 counts every item; the schema bounds one submenu and the validator checks the total. Additive, so `v` stays 1; an older client shows the entry as a display-only item.
 - **Prompts (#1069).** A link or a menu leaf item may carry `prompt`, 1 to 4 input fields a client asks for before it runs the command. The typed values are appended by position, as separate elements after the fixed `args` (they are joined into one command line, so there is no merge by name). Additive, so `v` stays 1; a client that ignores it runs the item without the values. See [Views](../claude/web_system.md#views).
 - **Prompt choices (#1073).** A prompt field may carry `choices` (1 to 64 `{value, label}` entries, values unique, a `default` among them) and `default_selected_tab` (needs `choices`; refused on output-line links). The validator checks uniqueness and default-in-values, which the schema cannot express; additive within v1.
+- **Prompt default from a choice (#1077).** A choice may carry `fill` (0 to 128 characters) and a text field `default_from`, the name of an earlier `choices` field; the client starts the field on the chosen choice's `fill`, else its label. Not with `default` or `choices`; allowed on output-line links. The validator checks that the name is an earlier `choices` field, which the schema cannot express. Core accepts them in v1, but the current web client refuses a prompt field or choice with an unknown key and drops the whole menu item or link, so a plugin should use them only with a client that supports them (bastproxy-webclient#186).
 - **Title badge (#969).** The root may carry `badge`, a list of colour-only spans a client shows in the title bar; empty or missing means none. Additive, so `v` stays 1.
 - **Output links (#960).** A line of proxy output can carry links with the same `command` and `args` rules (`webview.validate_link`), beside its text and never in it. See [ADR-0030](0030-output-links-travel-beside-the-text-never-in-it.md).
 - **Span tooltip (#1060).** A span may carry `tooltip`, hover text of 1 to 1024 characters with no control character but newline. Core sends it as given; on a link span the client combines it with the link `hint`, which stays the command line. Additive, so `v` stays 1; the validator, the schema, the `tooltip=` arguments of `ViewBuilder` and the `tooltip.json` example carry it.
@@ -109,6 +110,7 @@ $ BASTPROXY_HOME=$PWD/tmp/bh uv run python tmp/agents/claude/bench-917.py
 - Issue #1068: a view menu item can hold a submenu
 - Issue #1069: a view link or menu item can prompt for input before it runs
 - Issue #1073: a prompt field can offer choices and preselect the shown tab
+- Issue #1077: a prompt text field can start on the value picked in an earlier dropdown
 
 ## Related Documentation
 

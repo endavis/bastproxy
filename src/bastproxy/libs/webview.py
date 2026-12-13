@@ -181,7 +181,14 @@ class _Walk:
                 entry,
                 where,
                 ("name", "label"),
-                ("placeholder", "default", "required", "choices", "default_selected_tab"),
+                (
+                    "placeholder",
+                    "default",
+                    "required",
+                    "choices",
+                    "default_selected_tab",
+                    "default_from",
+                ),
             )
             name = field["name"]
             if (
@@ -201,6 +208,7 @@ class _Walk:
                 if key in field:
                     self.prompt_text(field[key], _join(where, key))
             self.prompt_choices(field, where)
+            self.prompt_default_from(field, where, fields[:index])
             if "required" in field:
                 self.flag(field["required"], _join(where, "required"))
             if field.get("required", True):
@@ -212,15 +220,41 @@ class _Walk:
                 optional_seen = True
 
     @staticmethod
-    def prompt_text(value: object, path: str) -> None:
-        """Check one line of prompt text of 1 to ``MAX_PROMPT_TEXT`` characters."""
+    def prompt_text(value: object, path: str, *, minimum: int = 1) -> None:
+        """Check one line of prompt text of ``minimum`` to ``MAX_PROMPT_TEXT`` characters."""
         if (
             not isinstance(value, str)
-            or not 0 < len(value) <= MAX_PROMPT_TEXT
+            or not minimum <= len(value) <= MAX_PROMPT_TEXT
             or "\n" in value
             or "\r" in value
         ):
-            raise _fail(path, f"must be one line of text of 1 to {MAX_PROMPT_TEXT} characters")
+            raise _fail(
+                path, f"must be one line of text of {minimum} to {MAX_PROMPT_TEXT} characters"
+            )
+
+    def prompt_default_from(
+        self, field: dict[str, Any], where: str, earlier: Sequence[object]
+    ) -> None:
+        """Check ``default_from`` of one prompt field against the fields before it."""
+        if "default_from" not in field:
+            return
+        here = _join(where, "default_from")
+        value = field["default_from"]
+        if (
+            not isinstance(value, str)
+            or not 0 < len(value) <= MAX_PROMPT_NAME
+            or "\n" in value
+            or "\r" in value
+        ):
+            raise _fail(here, f"must be one line of text of 1 to {MAX_PROMPT_NAME} characters")
+        if "default" in field:
+            raise _fail(here, "cannot be used with default")
+        if "choices" in field:
+            raise _fail(here, "cannot be used on a field with choices")
+        for other in earlier:
+            if isinstance(other, dict) and other.get("name") == value and "choices" in other:
+                return
+        raise _fail(here, f"must name an earlier field with choices, not {value!r}")
 
     def prompt_choices(self, field: dict[str, Any], where: str) -> None:
         """Check ``choices`` and ``default_selected_tab`` of one prompt field."""
@@ -240,9 +274,11 @@ class _Walk:
         values: set[str] = set()
         for index, entry in enumerate(choices):
             spot = f"{here}[{index}]"
-            choice = self.obj(entry, spot, ("value", "label"))
+            choice = self.obj(entry, spot, ("value", "label"), ("fill",))
             for key in ("value", "label"):
                 self.prompt_text(choice[key], _join(spot, key))
+            if "fill" in choice:
+                self.prompt_text(choice["fill"], _join(spot, "fill"), minimum=0)
             value = choice["value"]
             if value in values:
                 raise _fail(_join(spot, "value"), f"duplicate choice value {value!r}")
@@ -593,17 +629,21 @@ class ViewBuilder:
         placeholder: str | None = None,
         default: str | None = None,
         required: bool = True,
-        choices: Sequence[tuple[str, str]] | None = None,
+        choices: Sequence[tuple[str, str] | tuple[str, str, str]] | None = None,
         default_selected_tab: bool = False,
+        default_from: str | None = None,
     ) -> dict[str, Any]:
         """One input field of a ``prompt``; ``required`` is sent only when False.
 
         ``name`` identifies the field and is never sent to the command. ``choices`` are
-        ``(value, label)`` pairs a client shows as a list to pick from. ``default_selected_tab``
-        asks the client to preselect the choice whose value is the shown tab's id.
+        ``(value, label)`` pairs a client shows as a list to pick from; a third element is the
+        choice's ``fill``. ``default_selected_tab`` asks the client to preselect the choice whose
+        value is the shown tab's id. ``default_from`` names an earlier field with ``choices``: the
+        client starts this field on the chosen choice's ``fill``, else its label.
 
         Raises:
-            ViewError: ``default_selected_tab`` is True without ``choices``.
+            ViewError: ``default_selected_tab`` is True without ``choices``, or ``default_from``
+                is given with ``default`` or ``choices``.
 
         """
         result: dict[str, Any] = {"name": name, "label": label}
@@ -614,11 +654,22 @@ class ViewBuilder:
         if not required:
             result["required"] = False
         if choices is not None:
-            result["choices"] = [{"value": value, "label": label} for value, label in choices]
+            result["choices"] = []
+            for choice in choices:
+                entry = {"value": choice[0], "label": choice[1]}
+                if len(choice) == 3:
+                    entry["fill"] = choice[2]
+                result["choices"].append(entry)
         if default_selected_tab:
             if choices is None:
                 raise _fail("prompt_field.default_selected_tab", "needs choices")
             result["default_selected_tab"] = True
+        if default_from is not None:
+            if default is not None:
+                raise _fail("prompt_field.default_from", "cannot be used with default")
+            if choices is not None:
+                raise _fail("prompt_field.default_from", "cannot be used with choices")
+            result["default_from"] = default_from
         return result
 
     @staticmethod

@@ -183,6 +183,11 @@
           "items": {
             "$ref": "#/$defs/promptChoice"
           }
+        },
+        "default_from": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
         }
       },
       "required": [
@@ -203,6 +208,11 @@
         "label": {
           "type": "string",
           "minLength": 1,
+          "maxLength": 128
+        },
+        "fill": {
+          "type": "string",
+          "minLength": 0,
           "maxLength": 128
         }
       },

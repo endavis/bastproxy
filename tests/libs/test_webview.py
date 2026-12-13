@@ -1181,6 +1181,33 @@ PROMPT_OK: list[tuple[str, list[Any]]] = [
             )
         ],
     ),
+    ("choice fill", [pf(choices=[{"value": "a", "label": "A", "fill": "first"}])]),
+    ("choice empty fill", [pf(choices=[{"value": "a", "label": "A", "fill": ""}])]),
+    ("choice number fill", [pf(choices=[{"value": "a", "label": "A", "fill": "3"}])]),
+    (
+        "choice max fill",
+        [pf(choices=[{"value": "a", "label": "A", "fill": "f" * webview.MAX_PROMPT_TEXT}])],
+    ),
+    ("default_from", [pf("tab", "Tab", choices=CHOICES), pf("name", "Name", default_from="tab")]),
+    (
+        "default_from optional",
+        [pf("tab", "Tab", choices=CHOICES), pf("name", "Name", required=False, default_from="tab")],
+    ),
+    (
+        "default_from skipping a field",
+        [
+            pf("tab", "Tab", choices=CHOICES),
+            pf("mid", "Mid"),
+            pf("name", "Name", default_from="tab"),
+        ],
+    ),
+    (
+        "default_from max name",
+        [
+            pf("n" * webview.MAX_PROMPT_NAME, "Tab", choices=CHOICES),
+            pf("name", "Name", default_from="n" * webview.MAX_PROMPT_NAME),
+        ],
+    ),
 ]
 
 PROMPT_BAD: list[tuple[str, Any]] = [
@@ -1237,6 +1264,53 @@ PROMPT_BAD: list[tuple[str, Any]] = [
     ("default_selected_tab without choices", [pf(default_selected_tab=True)]),
     ("default_selected_tab false without choices", [pf(default_selected_tab=False)]),
     ("default_selected_tab not a bool", [pf(choices=CHOICES, default_selected_tab="yes")]),
+    ("fill not text", [pf(choices=[{"value": "a", "label": "A", "fill": 5}])]),
+    (
+        "fill too long",
+        [pf(choices=[{"value": "a", "label": "A", "fill": "f" * (webview.MAX_PROMPT_TEXT + 1)}])],
+    ),
+    ("fill newline", [pf(choices=[{"value": "a", "label": "A", "fill": "a\nb"}])]),
+    ("fill carriage return", [pf(choices=[{"value": "a", "label": "A", "fill": "a\rb"}])]),
+    (
+        "default_from with default",
+        [pf("tab", "Tab", choices=CHOICES), pf("name", "Name", default="x", default_from="tab")],
+    ),
+    (
+        "default_from with choices",
+        [
+            pf("tab", "Tab", choices=CHOICES),
+            pf("name", "Name", choices=CHOICES, default_from="tab"),
+        ],
+    ),
+    ("default_from itself", [pf("tab", "Tab", choices=CHOICES, default_from="tab")]),
+    ("default_from unknown name", [pf("name", "Name", default_from="tab")]),
+    (
+        "default_from a field without choices",
+        [pf("tab", "Tab"), pf("name", "Name", default_from="tab")],
+    ),
+    (
+        "default_from a later field",
+        [pf("name", "Name", default_from="tab"), pf("tab", "Tab", choices=CHOICES)],
+    ),
+    (
+        "default_from not text",
+        [pf("tab", "Tab", choices=CHOICES), pf("name", "Name", default_from=5)],
+    ),
+    (
+        "default_from empty",
+        [pf("tab", "Tab", choices=CHOICES), pf("name", "Name", default_from="")],
+    ),
+    (
+        "default_from too long",
+        [
+            pf("tab", "Tab", choices=CHOICES),
+            pf("name", "Name", default_from="n" * (webview.MAX_PROMPT_NAME + 1)),
+        ],
+    ),
+    (
+        "default_from newline",
+        [pf("tab", "Tab", choices=CHOICES), pf("name", "Name", default_from="a\nb")],
+    ),
 ]
 
 # The JSON schema cannot compare fields, so these only fail the validator.
@@ -1245,6 +1319,9 @@ PROMPT_SCHEMA_CANNOT_SEE = {
     "required after optional",
     "duplicate choice value",
     "default not a choice",
+    "default_from unknown name",
+    "default_from a field without choices",
+    "default_from a later field",
 }
 
 # A view field may preselect the shown tab; a proxy-made output-line link has none.
@@ -1443,3 +1520,59 @@ def test_an_empty_builder_choices_is_refused_by_the_view_check(builder: ViewBuil
 
 def test_the_prompt_choices_constant() -> None:
     assert webview.MAX_PROMPT_CHOICES == 64
+
+
+# --- prompt default from a choice (#1077) ---
+
+FILL_CHOICES: list[dict[str, str]] = [
+    {"value": "a", "label": "A", "fill": "first"},
+    {"value": "b", "label": "B"},
+]
+DEFAULT_FROM_PROMPT = [
+    pf("tab", "Tab", choices=FILL_CHOICES),
+    pf("name", "Name", default_from="tab"),
+]
+
+
+def test_fill_and_default_from_are_allowed_on_an_output_line_link() -> None:
+    validate_link({"command": "x.goto", "prompt": DEFAULT_FROM_PROMPT})
+
+
+def test_a_default_from_error_names_its_location() -> None:
+    with pytest.raises(ViewError, match=re.escape("menu[0].prompt[1].default_from")):
+        validate_view(
+            view(menu=[item(prompt=[pf("tab", "Tab"), pf("name", "Name", default_from="tab")])])
+        )
+    with pytest.raises(ViewError, match=re.escape("menu[0].prompt[0].default_from")):
+        validate_view(
+            view(menu=[item(prompt=[pf("tab", "Tab", choices=CHOICES, default_from="tab")])])
+        )
+
+
+def test_a_fill_error_names_its_location() -> None:
+    bad = [pf(choices=[CHOICES[0], {"value": "b", "label": "B", "fill": "a\nb"}])]
+    with pytest.raises(ViewError, match=re.escape("menu[0].prompt[0].choices[1].fill")):
+        validate_view(view(menu=[item(prompt=bad)]))
+
+
+def test_the_prompt_builder_makes_fill_and_default_from(builder: ViewBuilder) -> None:
+    tab = builder.prompt_field("tab", "Tab", choices=[("a", "A", "first"), ("b", "B")])
+    assert tab["choices"] == [
+        {"value": "a", "label": "A", "fill": "first"},
+        {"value": "b", "label": "B"},
+    ]
+    name = builder.prompt_field("name", "Name", default_from="tab")
+    assert name == {"name": "name", "label": "Name", "default_from": "tab"}
+    assert "default_from" not in builder.prompt_field("name", "Name")
+    validate_view(
+        builder.view(builder.text("a"), menu=[builder.menu_item("Go", "x", prompt=[tab, name])])
+    )
+
+
+def test_the_prompt_builder_refuses_default_from_with_default_or_choices(
+    builder: ViewBuilder,
+) -> None:
+    with pytest.raises(ViewError, match=r"prompt_field\.default_from: cannot be used with default"):
+        builder.prompt_field("a", "A", default="x", default_from="tab")
+    with pytest.raises(ViewError, match=r"prompt_field\.default_from: cannot be used with choices"):
+        builder.prompt_field("a", "A", choices=[("a", "A")], default_from="tab")
