@@ -463,6 +463,8 @@ def view_with_hints(view: Any, prefix: str) -> Any:
 
     The items inside a submenu get one too.
 
+    A ``prompt`` is kept as it is: the hint is the fixed command line, without typed values.
+
     The hint is the command line (``link_hint``). One a plugin put there is replaced, or removed
     when none can be built. The view given is not changed.
     """

@@ -14,7 +14,7 @@ from bastproxy.plugins.core.web.libs._store import (
     RouteTable,
     socket_fields,
 )
-from tests.plugins.core.web.schema_check import is_valid, load_schema
+from tests.plugins.core.web.schema_check import errors, is_valid, load_schema
 
 from .test_call import Env as CallEnv
 from .test_call import FakeConnection as CallConnection
@@ -316,3 +316,74 @@ def test_socket_fields_replaces_or_drops_a_stale_hint_inside_a_submenu() -> None
     items = socket_fields(provider, view, "#bp")["data"]["menu"][0]["items"]
     assert items[0]["hint"] == "#bp.x.goto 12"
     assert "hint" not in items[1]
+
+
+# --- prompts (#1069) ---
+
+PROMPT_FIELDS = [
+    BUILDER.prompt_field("who", "Who"),
+    BUILDER.prompt_field("mins", "Minutes", default="30", required=False),
+]
+
+
+def _prompted_view() -> dict[str, Any]:
+    link = BUILDER.link("x.mute", ["chat"], PROMPT_FIELDS)
+    return BUILDER.view(
+        BUILDER.text("mute", link=link),
+        menu=[
+            BUILDER.menu_item("Mute", "x.mute", ["chat"], prompt=PROMPT_FIELDS),
+            BUILDER.menu_item(
+                "More", items=[BUILDER.menu_item("In", "x.in", prompt=PROMPT_FIELDS)]
+            ),
+        ],
+    )
+
+
+def test_a_prompted_link_matches_the_socket_schema_and_a_bad_one_does_not() -> None:
+    link = BUILDER.link("x.mute", ["chat"], PROMPT_FIELDS)
+    link_def = SOCKET_SCHEMA["$defs"]["link"]
+    assert errors(link_def, link, SOCKET_SCHEMA) == []
+    for bad in ([], PROMPT_FIELDS * 3, [{"name": "a"}], [dict(PROMPT_FIELDS[0], extra=1)]):
+        assert errors(link_def, {**link, "prompt": bad}, SOCKET_SCHEMA) != []
+
+
+def test_the_hint_keeps_the_prompt_and_is_the_fixed_command_line() -> None:
+    provider = Provider("mobs", TOPIC, "view")
+    view = _prompted_view()
+    before = copy.deepcopy(view)
+    data = socket_fields(provider, view, "#bp")["data"]
+    link = data["body"][0]["lines"][0]["spans"][0]["link"]
+    assert link["prompt"] == PROMPT_FIELDS
+    assert link["hint"] == "#bp.x.mute chat"
+    assert data["menu"][0]["prompt"] == PROMPT_FIELDS
+    assert data["menu"][0]["hint"] == "#bp.x.mute chat"
+    assert data["menu"][1]["items"][0]["prompt"] == PROMPT_FIELDS
+    assert data["menu"][1]["items"][0]["hint"] == "#bp.x.in"
+    assert view == before
+    validate_view(data)
+
+
+@pytest.mark.parametrize(
+    ("fixed", "typed", "line"),
+    [
+        (["chat"], ["Ann", "5"], "chat Ann 5"),
+        (["chat"], ["Ann"], "chat Ann"),
+        (["chat"], ["Ann Lee", "5"], "chat 'Ann Lee' 5"),
+        ("chat now", ["Ann"], "'chat now' Ann"),
+        (None, ["Ann"], "Ann"),
+        ([], ["Ann"], "Ann"),
+    ],
+    ids=["both", "trailing blank dropped", "quoted", "string args is one element", "none", "empty"],
+)
+async def test_the_typed_values_are_appended_after_the_fixed_args(
+    fixed: Any, typed: list[str], line: str
+) -> None:
+    # what a client does: fixed args as a list (a string is one element), then each typed value
+    env = CallEnv()
+    link = BUILDER.link("x.mute", fixed, PROMPT_FIELDS)
+    base = [] if link.get("args") is None else link["args"]
+    args = [*([base] if isinstance(base, str) else base), *typed]
+    call = {"command": link["command"], "args": args}
+    assert is_valid(SOCKET_SCHEMA, {"v": 1, "type": "call", "id": "1", **call})
+    await env.send(CallConnection(), id="1", **call)
+    assert env.runs == [("x.mute", line)]

@@ -133,7 +133,7 @@
       "additionalProperties": false
     },
     "link": {
-      "description": "What a click runs: the command and args of a socket call message, so session permissions apply.",
+      "description": "What a click runs: the command and args of a socket call message, so session permissions apply. With prompt the client asks for input first and appends the typed values to args.",
       "type": "object",
       "properties": {
         "command": {
@@ -162,6 +162,9 @@
           "not": {
             "pattern": "[\\r\\n]"
           }
+        },
+        "prompt": {
+          "$ref": "#/$defs/prompt"
         }
       },
       "required": [
@@ -169,8 +172,63 @@
       ],
       "additionalProperties": false
     },
+    "prompt": {
+      "description": "Input a client asks for before it runs the link or menu item: 1 to 4 fields, shown in order. The client appends each typed value, in field order, as a separate element after the fixed args (a text args counts as one element; no args is an empty list); a blank optional field is allowed only after every filled field, and trailing blanks are dropped. Cancel runs nothing. A client that ignores prompt runs the item without typed values.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": {
+        "$ref": "#/$defs/promptfield"
+      }
+    },
+    "promptfield": {
+      "description": "One input field of a prompt. name identifies the field and is never sent; label, placeholder and default are single-line text. required defaults to true; a required field cannot follow an optional one, and names are unique within a prompt, which this schema cannot express.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "placeholder": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "default": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "required": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "label"
+      ],
+      "additionalProperties": false
+    },
     "menuitem": {
-      "description": "An item a client adds to the window's menu. A click runs command and args as a socket call, as a link does, so session permissions apply. An item without command is display-only: a click runs nothing. checked shows the item as a toggle. An item with items is a submenu: it holds only label and items, one level deep, and a click opens it instead of running anything.",
+      "description": "An item a client adds to the window's menu. A click runs command and args as a socket call, as a link does, so session permissions apply. An item without command is display-only: a click runs nothing. checked shows the item as a toggle. An item with items is a submenu: it holds only label and items, one level deep, and a click opens it instead of running anything. A leaf item may carry prompt, as a link does; a submenu may not.",
       "type": "object",
       "properties": {
         "label": {
@@ -189,6 +247,9 @@
         },
         "hint": {
           "$ref": "#/$defs/link/properties/hint"
+        },
+        "prompt": {
+          "$ref": "#/$defs/link/properties/prompt"
         },
         "checked": {
           "type": "boolean"
@@ -211,6 +272,9 @@
           "command"
         ],
         "hint": [
+          "command"
+        ],
+        "prompt": [
           "command"
         ]
       },
@@ -237,6 +301,11 @@
                 "required": [
                   "checked"
                 ]
+              },
+              {
+                "required": [
+                  "prompt"
+                ]
               }
             ]
           }
@@ -259,6 +328,9 @@
         "hint": {
           "$ref": "#/$defs/menuitem/properties/hint"
         },
+        "prompt": {
+          "$ref": "#/$defs/menuitem/properties/prompt"
+        },
         "checked": {
           "$ref": "#/$defs/menuitem/properties/checked"
         }
@@ -272,6 +344,9 @@
           "command"
         ],
         "hint": [
+          "command"
+        ],
+        "prompt": [
           "command"
         ]
       }

@@ -133,10 +133,53 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 1024
+        },
+        "prompt": {
+          "description": "Input a client asks for before it runs the link: 1 to 4 fields; the typed values are appended to args in field order.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/promptField"
+          }
         }
       },
       "required": [
         "command"
+      ],
+      "additionalProperties": false
+    },
+    "promptField": {
+      "description": "One input field of a prompt.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "placeholder": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "default": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "required": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "label"
       ],
       "additionalProperties": false
     },

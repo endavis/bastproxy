@@ -353,3 +353,12 @@ async def test_client_write_sends_markup_to_mxp_and_text_to_the_other_client() -
         )
         assert "<send" not in _text(without)
         assert "x.goto" not in _text(without)
+
+
+def test_a_prompt_on_a_link_changes_nothing_in_the_send_element() -> None:
+    prompted = OutputLink(
+        "room 12", "x.goto", ["12"], [{"name": "who", "label": "Who", "required": False}]
+    )
+    line = _linked_line("Go to ", prompted, " now")
+    assert _render(line) == _render(_linked_line("Go to ", _goto(), " now"))
+    assert "prompt" not in _render(line)

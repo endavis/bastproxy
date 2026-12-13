@@ -252,3 +252,39 @@ def test_the_schema_accepts_a_hint_and_refuses_a_bad_one() -> None:
     for bad in ("", "x" * 1025, 5):
         link = {**GOTO, "hint": bad}
         assert errors(DEFS["output"], _output([_span(link=link)]), ROOT) != []
+
+
+# --- prompts (#1069) ---
+
+PROMPT: list[dict[str, Any]] = [
+    {"name": "who", "label": "Who"},
+    {"name": "mins", "label": "Minutes", "required": False},
+]
+
+
+def _prompted() -> Any:
+    return link_line("Go to ", OutputLink("@Groom 12@w", "x.goto", ["12"], PROMPT), " now")
+
+
+def test_a_prompted_link_reaches_the_socket_payload_with_its_prompt() -> None:
+    line = _formatted(NetworkDataLine(_prompted(), preamble=False))
+    message = output_payload(API("test960"), line)
+    assert [s["link"] for s in message["spans"] if "link" in s] == [
+        {**GOTO, "prompt": PROMPT, "hint": "#bp.x.goto 12"}
+    ]
+    assert errors(DEFS["output"], message, ROOT) == []
+
+
+def test_the_schema_accepts_a_prompted_span_link_and_refuses_a_bad_one() -> None:
+    good = _output([_span(link={**GOTO, "prompt": PROMPT})])
+    assert errors(DEFS["output"], good, ROOT) == []
+    for bad in ([], PROMPT * 3, [{"name": "a"}], [{"name": "a", "label": "A", "x": 1}], "x"):
+        assert errors(DEFS["output"], _output([_span(link={**GOTO, "prompt": bad})]), ROOT)
+
+
+def test_a_prompted_link_is_the_same_mxp_element_as_an_unprompted_one() -> None:
+    prompted = _formatted(NetworkDataLine(_prompted(), preamble=False))
+    plain = _formatted(NetworkDataLine(_linked(), preamble=False))
+    sent = str(mxp.render_for_client(prompted, True))
+    assert sent == str(mxp.render_for_client(plain, True))
+    assert "prompt" not in sent

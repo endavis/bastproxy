@@ -1,0 +1,77 @@
+{
+  "v": 1,
+  "type": "view",
+  "body": [
+    {
+      "type": "text",
+      "lines": [
+        {
+          "spans": [
+            {
+              "text": "Mute a player",
+              "fg": null,
+              "bg": null,
+              "bold": false,
+              "link": {
+                "command": "plugins.example:mute",
+                "args": [
+                  "chat"
+                ],
+                "prompt": [
+                  {
+                    "name": "player",
+                    "label": "Player",
+                    "placeholder": "a player name"
+                  },
+                  {
+                    "name": "minutes",
+                    "label": "Minutes",
+                    "default": "30",
+                    "required": false
+                  }
+                ]
+              }
+            }
+          ],
+          "align": "left"
+        }
+      ]
+    }
+  ],
+  "title": "Prompt",
+  "menu": [
+    {
+      "label": "Rename",
+      "command": "plugins.example:rename",
+      "prompt": [
+        {
+          "name": "old",
+          "label": "Old name"
+        },
+        {
+          "name": "new",
+          "label": "New name",
+          "placeholder": "text"
+        }
+      ]
+    },
+    {
+      "label": "Tools",
+      "items": [
+        {
+          "label": "Find",
+          "command": "plugins.example:find",
+          "args": [
+            "--ignore-case"
+          ],
+          "prompt": [
+            {
+              "name": "pattern",
+              "label": "Pattern"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -478,7 +478,58 @@ Give `builder.tab` a list of spans (from `builder.spans`, so `@` colour codes wo
             builder.tabs(*tabs, selected=self.tabs_selected),
             title="Cookbook tabs",
             footer=[f"Last opened: {self.tab_opened or 'none'}"],
+            # I want a menu item that asks for input before it runs
+            menu=[
+                builder.menu_item(
+                    "Select and relabel a tab",
+                    "test.cookbook.tabs",
+                    prompt=[
+                        builder.prompt_field(
+                            "tab",
+                            "Tab",
+                            placeholder="one, two or three",
+                            default=self.tabs_selected,
+                        ),
+                        builder.prompt_field(
+                            "label",
+                            "New label",
+                            placeholder="text with @ colour codes",
+                            required=False,
+                        ),
+                    ],
+                )
+            ],
         )
+```
+
+Details: the [web system](claude/web_system.md#views).
+
+### I want a menu item that asks for input before it runs
+
+Give `builder.menu_item` (or `builder.link`, for a link in a span) a `prompt=` list of `builder.prompt_field(name, label, placeholder=..., default=..., required=...)`, 1 to 4 fields. A web client asks for them, for example in a small dialog, and then runs the command; Cancel runs nothing. The typed values are appended by position, not by name: each one becomes a separate argument after the fixed `args`, in field order, so give the item list `args` and write the command to take them in that order. A blank optional field is allowed only after every filled one, and a required field may not follow an optional one. A client that ignores `prompt` runs the command without the typed values, so the command's own usage or error shows. The tabs menu item of the example above asks for a tab and an optional new label, and runs `#bp.test.cookbook.tabs <tab> <label>`.
+
+```python
+            # I want a menu item that asks for input before it runs
+            menu=[
+                builder.menu_item(
+                    "Select and relabel a tab",
+                    "test.cookbook.tabs",
+                    prompt=[
+                        builder.prompt_field(
+                            "tab",
+                            "Tab",
+                            placeholder="one, two or three",
+                            default=self.tabs_selected,
+                        ),
+                        builder.prompt_field(
+                            "label",
+                            "New label",
+                            placeholder="text with @ colour codes",
+                            required=False,
+                        ),
+                    ],
+                )
+            ],
 ```
 
 Details: the [web system](claude/web_system.md#views).
