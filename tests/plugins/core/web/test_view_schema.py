@@ -341,6 +341,14 @@ def test_a_built_details_and_copy_view_passes_the_schema() -> None:
     assert list(CHECKER.iter_errors(result)) == []
 
 
+def test_a_follow_end_view_passes_the_schema_and_a_non_boolean_fails() -> None:
+    builder = ViewBuilder(colour_spans)
+    assert CHECKER.is_valid(builder.view(builder.text("hi"), follow_end=True))
+    bad = builder.view(builder.text("hi"))
+    bad["follow_end"] = "yes"
+    assert not CHECKER.is_valid(bad)
+
+
 def test_a_cookbook_style_header_rows_view_passes_the_schema() -> None:
     builder = ViewBuilder(colour_spans)
     for header in ([], ["Room"], ["A long room name, " * 6]):
