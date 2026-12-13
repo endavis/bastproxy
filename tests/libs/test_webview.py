@@ -1123,6 +1123,16 @@ def prompt_views(prompt: Any) -> list[tuple[str, dict[str, Any]]]:
     ]
 
 
+CHOICES: list[dict[str, str]] = [
+    {"value": "a", "label": "A"},
+    {"value": "b", "label": "B"},
+]
+
+
+def many_choices(count: int) -> list[dict[str, str]]:
+    return [{"value": f"v{i}", "label": f"L{i}"} for i in range(count)]
+
+
 PROMPT_OK: list[tuple[str, list[Any]]] = [
     ("one field", [pf()]),
     ("four fields", [pf(f"n{i}", f"L{i}") for i in range(4)]),
@@ -1133,6 +1143,24 @@ PROMPT_OK: list[tuple[str, list[Any]]] = [
     ("max label", [pf(label="l" * webview.MAX_PROMPT_TEXT)]),
     ("max placeholder", [pf(placeholder="p" * webview.MAX_PROMPT_TEXT)]),
     ("max default", [pf(default="d" * webview.MAX_PROMPT_TEXT)]),
+    ("choices", [pf(choices=CHOICES)]),
+    ("choices with default", [pf(choices=CHOICES, default="b")]),
+    ("one choice", [pf(choices=CHOICES[:1])]),
+    ("max choices", [pf(choices=many_choices(webview.MAX_PROMPT_CHOICES))]),
+    (
+        "max choice text",
+        [
+            pf(
+                choices=[
+                    {
+                        "value": "v" * webview.MAX_PROMPT_TEXT,
+                        "label": "l" * webview.MAX_PROMPT_TEXT,
+                    }
+                ],
+                default="v" * webview.MAX_PROMPT_TEXT,
+            )
+        ],
+    ),
 ]
 
 PROMPT_BAD: list[tuple[str, Any]] = [
@@ -1160,10 +1188,51 @@ PROMPT_BAD: list[tuple[str, Any]] = [
     ("required is 1", [pf(required=1)]),
     ("duplicate name", [pf("a", "A"), pf("a", "B")]),
     ("required after optional", [pf("a", "A", required=False), pf("b", "B")]),
+    ("empty choices", [pf(choices=[])]),
+    ("too many choices", [pf(choices=many_choices(webview.MAX_PROMPT_CHOICES + 1))]),
+    ("choices not a list", [pf(choices={"value": "a", "label": "A"})]),
+    ("choice not an object", [pf(choices=["a"])]),
+    ("choice missing value", [pf(choices=[{"label": "A"}])]),
+    ("choice missing label", [pf(choices=[{"value": "a"}])]),
+    ("choice unknown key", [pf(choices=[{"value": "a", "label": "A", "x": 1}])]),
+    ("choice empty value", [pf(choices=[{"value": "", "label": "A"}])]),
+    ("choice empty label", [pf(choices=[{"value": "a", "label": ""}])]),
+    (
+        "choice long value",
+        [pf(choices=[{"value": "v" * (webview.MAX_PROMPT_TEXT + 1), "label": "A"}])],
+    ),
+    (
+        "choice long label",
+        [pf(choices=[{"value": "a", "label": "l" * (webview.MAX_PROMPT_TEXT + 1)}])],
+    ),
+    ("choice newline in value", [pf(choices=[{"value": "a\nb", "label": "A"}])]),
+    ("choice newline in label", [pf(choices=[{"value": "a", "label": "a\rb"}])]),
+    ("choice value not text", [pf(choices=[{"value": 5, "label": "A"}])]),
+    ("choice label not text", [pf(choices=[{"value": "a", "label": 5}])]),
+    (
+        "duplicate choice value",
+        [pf(choices=[{"value": "a", "label": "A"}, {"value": "a", "label": "B"}])],
+    ),
+    ("default not a choice", [pf(choices=CHOICES, default="z")]),
+    ("default_selected_tab without choices", [pf(default_selected_tab=True)]),
+    ("default_selected_tab false without choices", [pf(default_selected_tab=False)]),
+    ("default_selected_tab not a bool", [pf(choices=CHOICES, default_selected_tab="yes")]),
 ]
 
 # The JSON schema cannot compare fields, so these only fail the validator.
-PROMPT_SCHEMA_CANNOT_SEE = {"duplicate name", "required after optional"}
+PROMPT_SCHEMA_CANNOT_SEE = {
+    "duplicate name",
+    "required after optional",
+    "duplicate choice value",
+    "default not a choice",
+}
+
+# A view field may preselect the shown tab; a proxy-made output-line link has none.
+PROMPT_TAB_OK: list[tuple[str, list[Any]]] = [
+    ("preselect", [pf(choices=CHOICES, default_selected_tab=True)]),
+    ("preselect with default", [pf(choices=CHOICES, default="a", default_selected_tab=True)]),
+    ("preselect off", [pf(choices=CHOICES, default_selected_tab=False)]),
+]
 
 
 @pytest.mark.parametrize(("label", "prompt"), PROMPT_OK, ids=[p[0] for p in PROMPT_OK])
@@ -1283,3 +1352,74 @@ def test_the_prompt_constants() -> None:
         64,
         128,
     )
+
+
+# --- prompt choices (#1073) ---
+
+
+@pytest.mark.parametrize(("label", "prompt"), PROMPT_TAB_OK, ids=[p[0] for p in PROMPT_TAB_OK])
+def test_default_selected_tab_is_valid_in_a_view_but_not_on_an_output_line(
+    label: str, prompt: list[Any]
+) -> None:
+    for _where, data in prompt_views(prompt):
+        validate_view(data)
+    with pytest.raises(ViewError, match=re.escape("default_selected_tab")):
+        validate_link({"command": "x.goto", "prompt": prompt})
+
+
+def test_a_choice_error_names_its_location() -> None:
+    dup = [pf(choices=[{"value": "a", "label": "A"}, {"value": "a", "label": "B"}])]
+    with pytest.raises(ViewError, match=re.escape("menu[0].prompt[0].choices[1].value")):
+        validate_view(view(menu=[item(prompt=dup)]))
+    with pytest.raises(ViewError, match=re.escape("menu[0].prompt[0].default")):
+        validate_view(view(menu=[item(prompt=[pf(choices=CHOICES, default="z")])]))
+    with pytest.raises(ViewError, match=re.escape("menu[0].prompt[0].choices[1].label")):
+        validate_view(
+            view(menu=[item(prompt=[pf(choices=[CHOICES[0], {"value": "b", "label": ""}])])])
+        )
+    with pytest.raises(ViewError, match=re.escape("menu[0].prompt[0].default_selected_tab")):
+        validate_view(view(menu=[item(prompt=[pf(default_selected_tab=True)])]))
+
+
+def test_each_choice_is_one_walked_object() -> None:
+    walk = webview._Walk()
+    walk.link({"command": "x", "prompt": [pf(choices=many_choices(3))]}, "link")
+    assert walk.nodes == 1 + 1 + 3
+
+
+def test_the_prompt_builder_makes_choices(builder: ViewBuilder) -> None:
+    field = builder.prompt_field(
+        "tab", "Tab", default="a", choices=[("a", "A"), ("b", "B")], default_selected_tab=True
+    )
+    assert field == {
+        "name": "tab",
+        "label": "Tab",
+        "default": "a",
+        "choices": [{"value": "a", "label": "A"}, {"value": "b", "label": "B"}],
+        "default_selected_tab": True,
+    }
+    plain = builder.prompt_field("a", "A", choices=[("a", "A")])
+    assert "default_selected_tab" not in plain
+    assert "default_selected_tab" not in builder.prompt_field("a", "A")
+    assert "choices" not in builder.prompt_field("a", "A")
+    validate_view(
+        builder.view(builder.text("a"), menu=[builder.menu_item("Go", "x", prompt=[field])])
+    )
+
+
+def test_the_prompt_builder_refuses_default_selected_tab_without_choices(
+    builder: ViewBuilder,
+) -> None:
+    with pytest.raises(ViewError, match=r"prompt_field\.default_selected_tab: needs choices"):
+        builder.prompt_field("a", "A", default_selected_tab=True)
+
+
+def test_an_empty_builder_choices_is_refused_by_the_view_check(builder: ViewBuilder) -> None:
+    field = builder.prompt_field("a", "A", choices=[])
+    assert field["choices"] == []
+    with pytest.raises(ViewError, match="choices"):
+        builder.view(builder.text("a"), menu=[builder.menu_item("Go", "x", prompt=[field])])
+
+
+def test_the_prompt_choices_constant() -> None:
+    assert webview.MAX_PROMPT_CHOICES == 64

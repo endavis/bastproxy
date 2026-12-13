@@ -182,7 +182,7 @@
       }
     },
     "promptfield": {
-      "description": "One input field of a prompt. name identifies the field and is never sent; label, placeholder and default are single-line text. required defaults to true; a required field cannot follow an optional one, and names are unique within a prompt, which this schema cannot express.",
+      "description": "One input field of a prompt. name identifies the field and is never sent; label, placeholder and default are single-line text. required defaults to true; a required field cannot follow an optional one, and names are unique within a prompt, which this schema cannot express. choices (1 to 64 entries, values unique, each value and label single-line text) makes a client show a list to pick from and send the chosen value; a default must be one of the values, and unique values and default-in-values are checked by the validator only. default_selected_tab asks the client to preselect the choice whose value is the shown tab's id (else default); it needs choices and is refused on a proxy-made output-line link.",
       "type": "object",
       "properties": {
         "name": {
@@ -219,10 +219,57 @@
         },
         "required": {
           "type": "boolean"
+        },
+        "choices": {
+          "$ref": "#/$defs/promptchoices"
+        },
+        "default_selected_tab": {
+          "type": "boolean"
         }
       },
       "required": [
         "name",
+        "label"
+      ],
+      "additionalProperties": false,
+      "dependentRequired": {
+        "default_selected_tab": [
+          "choices"
+        ]
+      }
+    },
+    "promptchoices": {
+      "description": "The choices of a prompt field: 1 to 64 entries.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/promptchoice"
+      }
+    },
+    "promptchoice": {
+      "description": "One choice: the value a client sends and the label it shows, each single-line text.",
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        }
+      },
+      "required": [
+        "value",
         "label"
       ],
       "additionalProperties": false

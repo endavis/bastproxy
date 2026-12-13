@@ -489,6 +489,8 @@ Give `builder.tab` a list of spans (from `builder.spans`, so `@` colour codes wo
                             "Tab",
                             placeholder="one, two or three",
                             default=self.tabs_selected,
+                            choices=[("one", "One"), ("two", "Two"), ("three", "Three")],
+                            default_selected_tab=True,
                         ),
                         builder.prompt_field(
                             "label",
@@ -508,6 +510,8 @@ Details: the [web system](claude/web_system.md#views).
 
 Give `builder.menu_item` (or `builder.link`, for a link in a span) a `prompt=` list of `builder.prompt_field(name, label, placeholder=..., default=..., required=...)`, 1 to 4 fields. A web client asks for them, for example in a small dialog, and then runs the command; Cancel runs nothing. The typed values are appended by position, not by name: each one becomes a separate argument after the fixed `args`, in field order, so give the item list `args` and write the command to take them in that order. A blank optional field is allowed only after every filled one, and a required field may not follow an optional one. A client that ignores `prompt` runs the command without the typed values, so the command's own usage or error shows. The tabs menu item of the example above asks for a tab and an optional new label, and runs `#bp.test.cookbook.tabs <tab> <label>`.
 
+Give a field `choices=[(value, label), ...]` (1 to 64 pairs, values unique) and a client shows a list of the labels to pick from and sends the chosen value; a `default` must then be one of the values. Add `default_selected_tab=True` (it needs `choices`) and the client preselects the choice whose value is the `id` of the tab the window is showing, else the `default`. The tab field above does both. A client that ignores them shows a plain text box, and the command still validates what it receives. `default_selected_tab` is refused on a proxy-made output-line link, which has no shown tab.
+
 ```python
             # I want a menu item that asks for input before it runs
             menu=[
@@ -520,6 +524,8 @@ Give `builder.menu_item` (or `builder.link`, for a link in a span) a `prompt=` l
                             "Tab",
                             placeholder="one, two or three",
                             default=self.tabs_selected,
+                            choices=[("one", "One"), ("two", "Two"), ("three", "Three")],
+                            default_selected_tab=True,
                         ),
                         builder.prompt_field(
                             "label",

@@ -35,6 +35,7 @@ MAX_MENU_ITEMS = 32
 MAX_PROMPT_FIELDS = 4
 MAX_PROMPT_NAME = 64
 MAX_PROMPT_TEXT = 128
+MAX_PROMPT_CHOICES = 64
 _PROMPT_TEXT_KEYS = ("label", "placeholder", "default")
 _MENU_LEAF_KEYS = ("command", "args", "hint", "checked", "prompt")
 MAX_MENU_LABEL = 64
@@ -73,8 +74,9 @@ def _join(path: str, key: str) -> str:
 class _Walk:
     """One validation run: counts the objects it has seen."""
 
-    def __init__(self) -> None:
+    def __init__(self, output_line: bool = False) -> None:
         self.nodes = 0
+        self.output_line = output_line
 
     def obj(
         self, value: object, path: str, required: Sequence[str], optional: Sequence[str] = ()
@@ -176,7 +178,10 @@ class _Walk:
         for index, entry in enumerate(fields):
             where = f"{here}[{index}]"
             field = self.obj(
-                entry, where, ("name", "label"), ("placeholder", "default", "required")
+                entry,
+                where,
+                ("name", "label"),
+                ("placeholder", "default", "required", "choices", "default_selected_tab"),
             )
             name = field["name"]
             if (
@@ -193,19 +198,9 @@ class _Walk:
                 raise _fail(_join(where, "name"), f"duplicate field name {name!r}")
             seen.add(name)
             for key in _PROMPT_TEXT_KEYS:
-                if key not in field:
-                    continue
-                value = field[key]
-                if (
-                    not isinstance(value, str)
-                    or not 0 < len(value) <= MAX_PROMPT_TEXT
-                    or "\n" in value
-                    or "\r" in value
-                ):
-                    raise _fail(
-                        _join(where, key),
-                        f"must be one line of text of 1 to {MAX_PROMPT_TEXT} characters",
-                    )
+                if key in field:
+                    self.prompt_text(field[key], _join(where, key))
+            self.prompt_choices(field, where)
             if "required" in field:
                 self.flag(field["required"], _join(where, "required"))
             if field.get("required", True):
@@ -215,6 +210,45 @@ class _Walk:
                     )
             else:
                 optional_seen = True
+
+    @staticmethod
+    def prompt_text(value: object, path: str) -> None:
+        """Check one line of prompt text of 1 to ``MAX_PROMPT_TEXT`` characters."""
+        if (
+            not isinstance(value, str)
+            or not 0 < len(value) <= MAX_PROMPT_TEXT
+            or "\n" in value
+            or "\r" in value
+        ):
+            raise _fail(path, f"must be one line of text of 1 to {MAX_PROMPT_TEXT} characters")
+
+    def prompt_choices(self, field: dict[str, Any], where: str) -> None:
+        """Check ``choices`` and ``default_selected_tab`` of one prompt field."""
+        if "default_selected_tab" in field:
+            here = _join(where, "default_selected_tab")
+            self.flag(field["default_selected_tab"], here)
+            if self.output_line:
+                raise _fail(here, "is not allowed on an output-line link (no shown tab)")
+            if "choices" not in field:
+                raise _fail(here, "needs choices")
+        if "choices" not in field:
+            return
+        here = _join(where, "choices")
+        choices = self.items(field["choices"], here)
+        if not 1 <= len(choices) <= MAX_PROMPT_CHOICES:
+            raise _fail(here, f"must hold 1 to {MAX_PROMPT_CHOICES} choices")
+        values: set[str] = set()
+        for index, entry in enumerate(choices):
+            spot = f"{here}[{index}]"
+            choice = self.obj(entry, spot, ("value", "label"))
+            for key in ("value", "label"):
+                self.prompt_text(choice[key], _join(spot, key))
+            value = choice["value"]
+            if value in values:
+                raise _fail(_join(spot, "value"), f"duplicate choice value {value!r}")
+            values.add(value)
+        if "default" in field and field["default"] not in values:
+            raise _fail(_join(where, "default"), "must be one of the choice values")
 
     @staticmethod
     def copy_text(value: object, path: str) -> None:
@@ -480,7 +514,7 @@ def validate_link(value: object) -> None:
         ViewError: The link is not valid; the message names the reason.
 
     """
-    _Walk().link(value, "link")
+    _Walk(output_line=True).link(value, "link")
 
 
 def validate_view(data: object) -> None:
@@ -557,10 +591,18 @@ class ViewBuilder:
         placeholder: str | None = None,
         default: str | None = None,
         required: bool = True,
+        choices: Sequence[tuple[str, str]] | None = None,
+        default_selected_tab: bool = False,
     ) -> dict[str, Any]:
         """One input field of a ``prompt``; ``required`` is sent only when False.
 
-        ``name`` identifies the field and is never sent to the command.
+        ``name`` identifies the field and is never sent to the command. ``choices`` are
+        ``(value, label)`` pairs a client shows as a list to pick from. ``default_selected_tab``
+        asks the client to preselect the choice whose value is the shown tab's id.
+
+        Raises:
+            ViewError: ``default_selected_tab`` is True without ``choices``.
+
         """
         result: dict[str, Any] = {"name": name, "label": label}
         if placeholder is not None:
@@ -569,6 +611,12 @@ class ViewBuilder:
             result["default"] = default
         if not required:
             result["required"] = False
+        if choices is not None:
+            result["choices"] = [{"value": value, "label": label} for value, label in choices]
+        if default_selected_tab:
+            if choices is None:
+                raise _fail("prompt_field.default_selected_tab", "needs choices")
+            result["default_selected_tab"] = True
         return result
 
     @staticmethod

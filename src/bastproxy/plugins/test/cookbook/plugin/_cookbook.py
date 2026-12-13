@@ -333,6 +333,8 @@ class CookbookPlugin(BasePlugin):
                             "Tab",
                             placeholder="one, two or three",
                             default=self.tabs_selected,
+                            choices=[("one", "One"), ("two", "Two"), ("three", "Three")],
+                            default_selected_tab=True,
                         ),
                         builder.prompt_field(
                             "label",

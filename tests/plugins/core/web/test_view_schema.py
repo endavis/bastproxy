@@ -566,3 +566,48 @@ def test_a_prompted_view_built_by_the_builder_passes_the_schema() -> None:
         menu=[leaf, builder.menu_item("More", items=[leaf])],
     )
     assert CHECKER.is_valid(view)
+
+
+# --- prompt choices (#1073) ---
+
+
+def test_the_prompt_choices_constants_equal_the_code() -> None:
+    defs = SCHEMA["$defs"]
+    assert defs["promptchoices"]["minItems"] == 1
+    assert defs["promptchoices"]["maxItems"] == webview.MAX_PROMPT_CHOICES
+    props = defs["promptchoice"]["properties"]
+    for key in ("value", "label"):
+        assert props[key]["minLength"] == 1
+        assert props[key]["maxLength"] == webview.MAX_PROMPT_TEXT
+    assert defs["promptchoice"]["required"] == ["value", "label"]
+    assert defs["promptchoice"]["additionalProperties"] is False
+    field = defs["promptfield"]
+    assert field["properties"]["choices"] == {"$ref": "#/$defs/promptchoices"}
+    assert field["properties"]["default_selected_tab"] == {"type": "boolean"}
+    assert field["dependentRequired"] == {"default_selected_tab": ["choices"]}
+
+
+@pytest.mark.parametrize(
+    ("label", "prompt"), test_webview.PROMPT_TAB_OK, ids=[p[0] for p in test_webview.PROMPT_TAB_OK]
+)
+def test_a_default_selected_tab_prompt_passes_the_schema_in_a_view(
+    label: str, prompt: list[Any]
+) -> None:
+    for _where, data in test_webview.prompt_views(prompt):
+        assert CHECKER.is_valid(data)
+
+
+def test_a_builder_view_with_choices_passes_the_schema_and_the_validator() -> None:
+    builder = ViewBuilder(colour_spans)
+    field = builder.prompt_field(
+        "tab", "Tab", default="a", choices=[("a", "A"), ("b", "B")], default_selected_tab=True
+    )
+    result = builder.view(builder.text("a"), menu=[builder.menu_item("Go", "x.go", prompt=[field])])
+    validate_view(result)
+    assert CHECKER.is_valid(json.loads(json.dumps(result)))
+
+
+def test_the_prompt_example_has_a_choices_item() -> None:
+    field = examples()["prompt.json"]["menu"][2]["prompt"][0]
+    assert field["default_selected_tab"] is True
+    assert field["default"] in [c["value"] for c in field["choices"]]
