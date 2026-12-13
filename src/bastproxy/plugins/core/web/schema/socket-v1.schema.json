@@ -175,10 +175,39 @@
         },
         "required": {
           "type": "boolean"
+        },
+        "choices": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/promptChoice"
+          }
         }
       },
       "required": [
         "name",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "promptChoice": {
+      "description": "One choice of a prompt field.",
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "value",
         "label"
       ],
       "additionalProperties": false

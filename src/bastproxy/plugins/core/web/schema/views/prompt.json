@@ -72,6 +72,28 @@
           ]
         }
       ]
+    },
+    {
+      "label": "Select",
+      "command": "plugins.example:select",
+      "prompt": [
+        {
+          "name": "tab",
+          "label": "Tab",
+          "choices": [
+            {
+              "value": "one",
+              "label": "One"
+            },
+            {
+              "value": "two",
+              "label": "Two"
+            }
+          ],
+          "default": "one",
+          "default_selected_tab": true
+        }
+      ]
     }
   ]
 }

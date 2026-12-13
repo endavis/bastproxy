@@ -619,6 +619,9 @@ def test_tabs_view_menu_has_one_prompted_item_that_runs_the_tabs_command(tmp_pat
     first, second = entry["prompt"]
     assert first["name"] == "tab"
     assert first["default"] == "two"
+    assert [c["value"] for c in first["choices"]] == ["one", "two", "three"]
+    assert first["default_selected_tab"] is True
+    assert "choices" not in second
     assert "required" not in first
     assert second["name"] == "label"
     assert second["required"] is False

@@ -324,3 +324,24 @@ def test_validate_link_and_the_schema_agree_on_a_prompt() -> None:
         with pytest.raises(ViewError):
             validate_link(link)
         assert errors(LINK_DEF, link, ROOT) != []
+
+
+# --- prompt choices (#1073) ---
+
+CHOICE_FIELD: dict[str, Any] = {
+    "name": "tab",
+    "label": "Tab",
+    "choices": [{"value": "a", "label": "A"}, {"value": "b", "label": "B"}],
+    "default": "a",
+}
+
+
+def test_an_output_link_keeps_choices_and_refuses_default_selected_tab() -> None:
+    link = OutputLink("b", "x.pick", None, [CHOICE_FIELD])
+    assert link.link()["prompt"] == [CHOICE_FIELD]
+    link.link()["prompt"][0]["choices"][0]["label"] = "changed"
+    assert link.link()["prompt"] == [CHOICE_FIELD]
+    with pytest.raises(ValueError, match="default_selected_tab"):
+        OutputLink("b", "x.pick", None, [dict(CHOICE_FIELD, default_selected_tab=True)])
+    with pytest.raises(ValueError, match="choice values"):
+        OutputLink("b", "x.pick", None, [dict(CHOICE_FIELD, default="z")])

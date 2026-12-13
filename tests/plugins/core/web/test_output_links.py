@@ -288,3 +288,21 @@ def test_a_prompted_link_is_the_same_mxp_element_as_an_unprompted_one() -> None:
     sent = str(mxp.render_for_client(prompted, True))
     assert sent == str(mxp.render_for_client(plain, True))
     assert "prompt" not in sent
+
+
+# --- prompt choices (#1073) ---
+
+CHOICES = [{"value": "a", "label": "A"}, {"value": "b", "label": "B"}]
+
+
+def test_the_socket_schema_accepts_choices_and_refuses_default_selected_tab() -> None:
+    field = {"name": "tab", "label": "Tab", "choices": CHOICES, "default": "a"}
+    good = _output([_span(link={**GOTO, "prompt": [field]})])
+    assert errors(DEFS["output"], good, ROOT) == []
+    for bad in (
+        dict(field, default_selected_tab=True),
+        dict(field, choices=[]),
+        dict(field, choices=[{"value": "a"}]),
+        dict(field, choices=[{"value": "", "label": "A"}]),
+    ):
+        assert errors(DEFS["output"], _output([_span(link={**GOTO, "prompt": [bad]})]), ROOT)
