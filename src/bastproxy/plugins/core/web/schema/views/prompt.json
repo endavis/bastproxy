@@ -94,6 +94,37 @@
           "default_selected_tab": true
         }
       ]
+    },
+    {
+      "label": "Rename",
+      "command": "plugins.example:rename",
+      "prompt": [
+        {
+          "name": "tab",
+          "label": "Tab",
+          "choices": [
+            {
+              "value": "one",
+              "label": "One",
+              "fill": "first"
+            },
+            {
+              "value": "two",
+              "label": "Two",
+              "fill": ""
+            },
+            {
+              "value": "three",
+              "label": "Three"
+            }
+          ]
+        },
+        {
+          "name": "name",
+          "label": "New name",
+          "default_from": "tab"
+        }
+      ]
     }
   ]
 }

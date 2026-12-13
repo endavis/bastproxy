@@ -345,3 +345,32 @@ def test_an_output_link_keeps_choices_and_refuses_default_selected_tab() -> None
         OutputLink("b", "x.pick", None, [dict(CHOICE_FIELD, default_selected_tab=True)])
     with pytest.raises(ValueError, match="choice values"):
         OutputLink("b", "x.pick", None, [dict(CHOICE_FIELD, default="z")])
+
+
+# --- prompt default from a choice (#1077) ---
+
+FILL_PROMPT: list[dict[str, Any]] = [
+    {"name": "tab", "label": "Tab", "choices": [{"value": "a", "label": "A", "fill": "first"}]},
+    {"name": "name", "label": "Name", "default_from": "tab"},
+]
+
+
+def test_an_output_link_keeps_fill_and_default_from() -> None:
+    link = OutputLink("b", "x.mute", None, FILL_PROMPT)
+    assert link.link()["prompt"] == FILL_PROMPT
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        [{"name": "name", "label": "Name", "default_from": "tab"}],
+        [
+            {"name": "tab", "label": "Tab", "choices": [{"value": "a", "label": "A"}]},
+            {"name": "name", "label": "Name", "default": "x", "default_from": "tab"},
+        ],
+    ],
+    ids=["unknown name", "with default"],
+)
+def test_an_output_link_refuses_a_bad_default_from(prompt: Any) -> None:
+    with pytest.raises(ValueError, match="default_from"):
+        OutputLink("b", "x.mute", None, prompt)

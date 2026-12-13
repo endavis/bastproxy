@@ -105,7 +105,8 @@ class OutputLink:
     Never build ``command`` from text the MUD sent; ``args`` are values and are never run as a
     command. ``prompt`` (``ViewBuilder.prompt_field`` results) makes a web client ask for input
     and append the typed values to ``args``. A field's ``default_selected_tab`` is refused here:
-    an output line has no shown tab.
+    an output line has no shown tab. ``fill`` and ``default_from`` are allowed: they use only data
+    inside the same prompt.
 
     Raises:
         ValueError: The text is empty or has a line break, or the command or args are not valid

@@ -182,7 +182,7 @@
       }
     },
     "promptfield": {
-      "description": "One input field of a prompt. name identifies the field and is never sent; label, placeholder and default are single-line text. required defaults to true; a required field cannot follow an optional one, and names are unique within a prompt, which this schema cannot express. choices (1 to 64 entries, values unique, each value and label single-line text) makes a client show a list to pick from and send the chosen value; a default must be one of the values, and unique values and default-in-values are checked by the validator only. default_selected_tab asks the client to preselect the choice whose value is the shown tab's id (else default); it needs choices and is refused on a proxy-made output-line link.",
+      "description": "One input field of a prompt. name identifies the field and is never sent; label, placeholder and default are single-line text. required defaults to true; a required field cannot follow an optional one, and names are unique within a prompt, which this schema cannot express. choices (1 to 64 entries, values unique, each value and label single-line text) makes a client show a list to pick from and send the chosen value; a default must be one of the values, and unique values and default-in-values are checked by the validator only. default_selected_tab asks the client to preselect the choice whose value is the shown tab's id (else default); it needs choices and is refused on a proxy-made output-line link. default_from names an earlier field of the same prompt that has choices: a client starts this field on the chosen choice's fill, else its label, when the dialog opens and on each change until the user edits it. It cannot be used with default or choices; that it names an earlier choices field is checked by the validator only.",
       "type": "object",
       "properties": {
         "name": {
@@ -225,6 +225,14 @@
         },
         "default_selected_tab": {
           "type": "boolean"
+        },
+        "default_from": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
         }
       },
       "required": [
@@ -236,6 +244,24 @@
         "default_selected_tab": [
           "choices"
         ]
+      },
+      "dependentSchemas": {
+        "default_from": {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "default"
+                ]
+              },
+              {
+                "required": [
+                  "choices"
+                ]
+              }
+            ]
+          }
+        }
       }
     },
     "promptchoices": {
@@ -248,7 +274,7 @@
       }
     },
     "promptchoice": {
-      "description": "One choice: the value a client sends and the label it shows, each single-line text.",
+      "description": "One choice: the value a client sends and the label it shows, each single-line text. fill is optional single-line text of 0 to 128 characters (empty allowed): the text a field with default_from starts on when this choice is picked, in place of the label.",
       "type": "object",
       "properties": {
         "value": {
@@ -262,6 +288,14 @@
         "label": {
           "type": "string",
           "minLength": 1,
+          "maxLength": 128,
+          "not": {
+            "pattern": "[\\r\\n]"
+          }
+        },
+        "fill": {
+          "type": "string",
+          "minLength": 0,
           "maxLength": 128,
           "not": {
             "pattern": "[\\r\\n]"

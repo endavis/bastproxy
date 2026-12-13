@@ -306,3 +306,21 @@ def test_the_socket_schema_accepts_choices_and_refuses_default_selected_tab() ->
         dict(field, choices=[{"value": "", "label": "A"}]),
     ):
         assert errors(DEFS["output"], _output([_span(link={**GOTO, "prompt": [bad]})]), ROOT)
+
+
+# --- prompt default from a choice (#1077) ---
+
+
+def test_the_socket_schema_accepts_fill_and_default_from_and_refuses_bad_ones() -> None:
+    tab = {"name": "tab", "label": "Tab", "choices": [{"value": "a", "label": "A", "fill": ""}]}
+    name = {"name": "name", "label": "Name", "default_from": "tab"}
+    good = _output([_span(link={**GOTO, "prompt": [tab, name]})])
+    assert errors(DEFS["output"], good, ROOT) == []
+    long_fill = [{"value": "a", "label": "A", "fill": "f" * 129}]
+    for bad in (
+        dict(name, default_from=""),
+        dict(name, default_from="n" * 65),
+        dict(tab, choices=long_fill),
+        dict(tab, choices=[{"value": "a", "label": "A", "fill": 5}]),
+    ):
+        assert errors(DEFS["output"], _output([_span(link={**GOTO, "prompt": [bad]})]), ROOT)
