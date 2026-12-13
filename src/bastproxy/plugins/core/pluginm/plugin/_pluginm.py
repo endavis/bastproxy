@@ -91,6 +91,20 @@ def _resolve_load_names(
     )
 
 
+def _missing_startup_entries(entries: list[str], exists: Callable[[str], bool]) -> list[str]:
+    """Return the startup entries whose plugin cannot be found.
+
+    Args:
+        entries: The ids in the ``pluginstoload`` setting.
+        exists: Returns True when a plugin id can be found.
+
+    Returns:
+        The ids that do not exist, without repeats and in list order.
+
+    """
+    return [pid for pid in dict.fromkeys(entries) if not exists(pid)]
+
+
 def _package_description(plugin_info: PluginInfo) -> str:
     """Return the PACKAGE_DESCRIPTION of the package a plugin lives in.
 
@@ -302,6 +316,7 @@ class PluginManager(BasePlugin):
         )
 
         plugins_to_load: list[str] = []
+        keep: list[str] = []
         seen: set[str] = set()
 
         for plugin in plugins_to_load_setting:
@@ -314,11 +329,13 @@ class PluginManager(BasePlugin):
             seen.add(plugin)
 
             if not self.api("libs.plugins.loader:plugin.exists")(plugin):
-                get_logger(self.plugin_id).error(
-                    "plugin %s was marked to load at startup "
-                    "and no longer exists, removing from startup",
+                get_logger(self.plugin_id).warning(
+                    "plugin %s was marked to load at startup and was not found, "
+                    "skipping it this run; it stays in the startup list "
+                    "(#bp.core.pluginm.prune removes it)",
                     plugin,
                 )
+                keep.append(plugin)
                 continue
 
             if self.api("libs.plugins.loader:plugin.is.loaded")(plugin):
@@ -338,10 +355,9 @@ class PluginManager(BasePlugin):
                 continue
 
             plugins_to_load.append(plugin)
+            keep.append(plugin)
 
-        self.api("plugins.core.settings:setting.set")(
-            self.plugin_id, "pluginstoload", plugins_to_load
-        )
+        self.api("plugins.core.settings:setting.set")(self.plugin_id, "pluginstoload", keep)
 
         if plugins_to_load:
             get_logger(self.plugin_id).info("Loading other plugins")
@@ -525,6 +541,55 @@ class PluginManager(BasePlugin):
             self.plugin_id, "pluginstoload", plugins_to_load_setting
         )
         return CommandResult(True, [f"{args['plugin']} reloaded"])
+
+    @AddParser(description="remove startup entries whose plugin can't be found")
+    @AddArgument(
+        "-d",
+        "--dry-run",
+        help="list the entries without removing them",
+        action="store_true",
+    )
+    def _command_prune(self) -> CommandResult:
+        """@G%(name)s@w - @B%(cmdname)s@w.
+
+        remove startup entries whose plugin can't be found
+        @CUsage@w: prune [-d]
+          @Y-d@w    = list the entries that would be removed without removing them.
+        """
+        args = self.api("plugins.core.commands:command.current.args.get")()
+
+        # plugin.exists only knows the plugins found by a rescan, and listing the
+        # plugins that are not loaded does that rescan
+        self.api("libs.plugins.loader:plugin.list.not.loaded")()
+
+        entries: list[str] = self.api("plugins.core.settings:setting.get")(
+            self.plugin_id, "pluginstoload"
+        )
+        missing = _missing_startup_entries(entries, self.api("libs.plugins.loader:plugin.exists"))
+
+        if not missing:
+            return CommandResult(
+                True, ["Every plugin in the startup list was found, nothing to prune"]
+            )
+
+        if args["dry_run"]:
+            return CommandResult(
+                True,
+                [
+                    "These startup entries were not found and would be removed:",
+                    *(f"   {pid}" for pid in missing),
+                ],
+            )
+
+        remaining = [pid for pid in entries if pid not in missing]
+        self.api("plugins.core.settings:setting.set")(self.plugin_id, "pluginstoload", remaining)
+        return CommandResult(
+            True,
+            [
+                "Removed these startup entries, their plugin was not found:",
+                *(f"   {pid}" for pid in missing),
+            ],
+        )
 
     @RegisterToEvent(event_name="ev_plugins.core.events_all_events_registered", priority=1)
     def _eventcb_all_events_registered(self) -> None:

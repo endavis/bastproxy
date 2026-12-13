@@ -351,6 +351,17 @@ on it. A failed load runs the same subsystem cleanup as an unload: the loader ra
 `ev_plugin_unloaded` and removes the plugin's APIs (see the
 [findings](plugin_system_findings.md#ps-1-a-failed-load-leaves-registrations-behind)).
 
+#### Startup list (`pluginstoload`)
+
+The `pluginstoload` setting of `plugins.core.pluginm` lists the plugins loaded at startup.
+`#bp.core.pluginm.load` adds the plugins it loads to the list and `#bp.core.pluginm.unload`
+removes the plugin it unloads. At startup, repeats, plugins that are already loaded and dev
+plugins are dropped from the list. An entry whose plugin is not found is skipped for that run
+with a warning and stays in the list, so a plugin that is only missing for a while (a user
+plugin folder not mounted, for example) loads again once it is back.
+`#bp.core.pluginm.prune` removes the entries that are not found; `-d` lists them without
+removing them.
+
 ### 3. Initialization
 
 Plugins add their own initialization with an `after_load` hook:

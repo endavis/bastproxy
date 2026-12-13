@@ -81,7 +81,7 @@ def test_startup_drops_repeats() -> None:
     load.assert_called_once_with(["plugins.a", "plugins.b"])
 
 
-def test_startup_still_drops_missing_loaded_and_dev_with_repeats() -> None:
+def test_startup_keeps_missing_and_drops_loaded_and_dev_with_repeats() -> None:
     stub, store, _set, load = _startup_stub(
         [
             "plugins.gone",
@@ -98,7 +98,7 @@ def test_startup_still_drops_missing_loaded_and_dev_with_repeats() -> None:
         dev=("plugins.dev",),
     )
     PluginManager._load_other_plugins_after_core_and_client_plugins(stub)
-    assert store == ["plugins.a", "plugins.b"]
+    assert store == ["plugins.gone", "plugins.a", "plugins.b"]
     load.assert_called_once_with(["plugins.a", "plugins.b"])
 
 
