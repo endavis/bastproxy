@@ -249,3 +249,78 @@ def test_apply_links_leaves_out_a_hint_that_cannot_be_built() -> None:
     anchors = [LinkAnchor("room", "", "x.goto", "x" * 2000)]
     result = apply_links(spans, anchors, _visible, "#bp")
     assert [s["link"] for s in result if "link" in s] == [{"command": "x.goto", "args": "x" * 2000}]
+
+
+# --- prompts (#1069) ---
+
+PROMPT: list[dict[str, Any]] = [
+    {"name": "who", "label": "Who", "placeholder": "a name"},
+    {"name": "mins", "label": "Minutes", "default": "30", "required": False},
+]
+
+
+def test_an_output_link_keeps_its_prompt_as_a_copy() -> None:
+    fields = [dict(entry) for entry in PROMPT]
+    link = OutputLink("b", "x.mute", ["chat"], fields)
+    fields[0]["label"] = "changed"
+    assert link.link() == {"command": "x.mute", "args": ["chat"], "prompt": PROMPT}
+    assert isinstance(link.prompt, tuple)
+    link.link()["prompt"][0]["label"] = "changed"
+    assert link.link()["prompt"] == PROMPT
+    assert "prompt" not in OutputLink("b", "x.mute").link()
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [[], [{"name": "a"}], [{"name": "a", "label": "A"}, {"name": "a", "label": "B"}], "x"],
+    ids=["empty", "no label", "duplicate", "not a list"],
+)
+def test_an_output_link_refuses_a_bad_prompt(prompt: Any) -> None:
+    with pytest.raises(ValueError, match="prompt"):
+        OutputLink("b", "x.mute", None, prompt)
+
+
+def test_link_line_carries_the_prompt_into_the_anchor() -> None:
+    line = link_line("a ", OutputLink("b", "x.mute", ["chat"], PROMPT), " c")
+    (anchor,) = line.links
+    assert anchor.prompt == tuple(PROMPT)
+    assert anchor.link() == {"command": "x.mute", "args": ["chat"], "prompt": PROMPT}
+    assert anchor.command_line("#bp") == "#bp.x.mute chat"
+
+
+def test_the_prompt_survives_adding_text_before_and_after() -> None:
+    line = link_line(OutputLink("b", "x.mute", None, PROMPT))
+    after = line + "!"
+    before = "> " + after
+    for result in (after, before):
+        (anchor,) = result.links
+        assert anchor.prompt == tuple(PROMPT)
+    assert after.links[0].tail == "!"
+    joined = link_line(OutputLink("a", "x.a", None, PROMPT)) + link_line(OutputLink("b", "x.b"))
+    assert [a.prompt for a in joined.links] == [tuple(PROMPT), None]
+
+
+def test_apply_links_gives_each_piece_its_own_prompt_copy() -> None:
+    spans = [_span("go "), _span("room now", bold=True)]
+    anchors = [LinkAnchor("o room", " now", "x.goto", ("1",), tuple(PROMPT))]
+    result = apply_links(spans, anchors, _visible, "#bp")
+    links = [s["link"] for s in result if "link" in s]
+    assert len(links) == 2
+    for link in links:
+        assert link["prompt"] == PROMPT
+        assert link["hint"] == "#bp.x.goto 1"
+    links[0]["prompt"][0]["label"] = "changed"
+    assert links[1]["prompt"] == PROMPT
+    assert anchors[0].prompt == tuple(PROMPT)
+    assert PROMPT[0]["label"] == "Who"
+
+
+def test_validate_link_and_the_schema_agree_on_a_prompt() -> None:
+    link = {"command": "x.y", "prompt": PROMPT}
+    validate_link(link)
+    assert errors(LINK_DEF, link, ROOT) == []
+    for bad in ([], [dict(PROMPT[0], extra=1)], PROMPT * 3):
+        link = {"command": "x.y", "prompt": bad}
+        with pytest.raises(ViewError):
+            validate_link(link)
+        assert errors(LINK_DEF, link, ROOT) != []

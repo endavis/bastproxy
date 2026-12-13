@@ -32,7 +32,11 @@ MAX_VIEW_BYTES = 262_144
 MAX_LINK_COMMAND = 256
 MAX_LINK_HINT = 1024
 MAX_MENU_ITEMS = 32
-_MENU_LEAF_KEYS = ("command", "args", "hint", "checked")
+MAX_PROMPT_FIELDS = 4
+MAX_PROMPT_NAME = 64
+MAX_PROMPT_TEXT = 128
+_PROMPT_TEXT_KEYS = ("label", "placeholder", "default")
+_MENU_LEAF_KEYS = ("command", "args", "hint", "checked", "prompt")
 MAX_MENU_LABEL = 64
 MAX_COLUMN_WIDTH = 1000
 COUNTDOWN_FORMATS = ("auto", "mm:ss", "h:mm:ss")
@@ -156,6 +160,62 @@ class _Walk:
         ):
             raise _fail(here, f"must be one line of text of 1 to {MAX_LINK_HINT} characters")
 
+    def prompt(self, item: dict[str, Any], path: str) -> None:
+        """Check the optional ``prompt`` of a link or a menu leaf item: 1 to 4 input fields.
+
+        A required field may not follow an optional one, and names are unique.
+        """
+        if "prompt" not in item:
+            return
+        here = _join(path, "prompt")
+        fields = self.items(item["prompt"], here)
+        if not 1 <= len(fields) <= MAX_PROMPT_FIELDS:
+            raise _fail(here, f"must hold 1 to {MAX_PROMPT_FIELDS} fields")
+        seen: set[str] = set()
+        optional_seen = False
+        for index, entry in enumerate(fields):
+            where = f"{here}[{index}]"
+            field = self.obj(
+                entry, where, ("name", "label"), ("placeholder", "default", "required")
+            )
+            name = field["name"]
+            if (
+                not isinstance(name, str)
+                or not 0 < len(name) <= MAX_PROMPT_NAME
+                or "\n" in name
+                or "\r" in name
+            ):
+                raise _fail(
+                    _join(where, "name"),
+                    f"must be one line of text of 1 to {MAX_PROMPT_NAME} characters",
+                )
+            if name in seen:
+                raise _fail(_join(where, "name"), f"duplicate field name {name!r}")
+            seen.add(name)
+            for key in _PROMPT_TEXT_KEYS:
+                if key not in field:
+                    continue
+                value = field[key]
+                if (
+                    not isinstance(value, str)
+                    or not 0 < len(value) <= MAX_PROMPT_TEXT
+                    or "\n" in value
+                    or "\r" in value
+                ):
+                    raise _fail(
+                        _join(where, key),
+                        f"must be one line of text of 1 to {MAX_PROMPT_TEXT} characters",
+                    )
+            if "required" in field:
+                self.flag(field["required"], _join(where, "required"))
+            if field.get("required", True):
+                if optional_seen:
+                    raise _fail(
+                        _join(where, "required"), "a required field cannot follow an optional one"
+                    )
+            else:
+                optional_seen = True
+
     @staticmethod
     def copy_text(value: object, path: str) -> None:
         """Check the ``copy`` of a span: text, newlines allowed, no other control character."""
@@ -185,9 +245,10 @@ class _Walk:
             )
 
     def link(self, value: object, path: str) -> None:
-        link = self.obj(value, path, ("command",), ("args", "hint"))
+        link = self.obj(value, path, ("command",), ("args", "hint", "prompt"))
         self.call_target(link, path)
         self.hint(link, path)
+        self.prompt(link, path)
 
     def menu(self, value: object, path: str) -> None:
         """Check a window menu: closed items, submenus included, at most ``MAX_MENU_ITEMS``."""
@@ -220,11 +281,13 @@ class _Walk:
             for index, sub in enumerate(inner):
                 self.menu_entry(sub, f"{inner_path}[{index}]", nested=True)
             return 1 + len(inner)
-        if "command" in item or "args" in item or "hint" in item:
+        if "command" in item or "args" in item or "hint" in item or "prompt" in item:
             if "command" not in item:
-                raise _fail(_join(here, "args" if "args" in item else "hint"), "needs command")
+                first = next(key for key in ("args", "hint", "prompt") if key in item)
+                raise _fail(_join(here, first), "needs command")
             self.call_target(item, here)
             self.hint(item, here)
+            self.prompt(item, here)
         if "checked" in item:
             self.flag(item["checked"], _join(here, "checked"))
         return 1
@@ -469,11 +532,43 @@ class ViewBuilder:
         self._to_spans = to_spans
 
     @staticmethod
-    def link(command: str, args: str | Sequence[str] | None = None) -> dict[str, Any]:
-        """A link: the ``command`` and ``args`` of a socket ``call`` the client runs on a click."""
+    def link(
+        command: str,
+        args: str | Sequence[str] | None = None,
+        prompt: Sequence[Mapping[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """A link: the ``command`` and ``args`` of a socket ``call`` the client runs on a click.
+
+        ``prompt`` (``prompt_field`` results, 1 to 4) makes the client ask for input first and
+        append each typed value, in field order, to the ``args`` list; use list ``args``.
+        """
         result: dict[str, Any] = {"command": command}
         if args is not None:
             result["args"] = args if isinstance(args, str) else list(args)
+        if prompt is not None:
+            result["prompt"] = [copy.deepcopy(dict(field)) for field in prompt]
+        return result
+
+    @staticmethod
+    def prompt_field(
+        name: str,
+        label: str,
+        *,
+        placeholder: str | None = None,
+        default: str | None = None,
+        required: bool = True,
+    ) -> dict[str, Any]:
+        """One input field of a ``prompt``; ``required`` is sent only when False.
+
+        ``name`` identifies the field and is never sent to the command.
+        """
+        result: dict[str, Any] = {"name": name, "label": label}
+        if placeholder is not None:
+            result["placeholder"] = placeholder
+        if default is not None:
+            result["default"] = default
+        if not required:
+            result["required"] = False
         return result
 
     @staticmethod
@@ -484,30 +579,34 @@ class ViewBuilder:
         checked: bool | None = None,
         *,
         items: Sequence[Mapping[str, Any]] | None = None,
+        prompt: Sequence[Mapping[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """A window menu item; ``command`` and ``args`` are those of a ``link``.
 
         With ``items`` (menu items made by this method) the entry is a submenu: it holds only the
         label and a copy of those items, one level deep.
 
-        Without ``command`` the item is display-only: a click runs nothing. ``args`` needs a
-        ``command``. ``checked`` shows the item as a toggle; it is sent only when not None.
+        Without ``command`` the item is display-only: a click runs nothing. ``args`` and ``prompt``
+        need a ``command``; ``prompt`` is that of a ``link``. ``checked`` shows the item as a
+        toggle; it is sent only when not None.
 
         Raises:
-            ViewError: ``args`` is given without ``command``, or ``items`` goes with ``command``,
-                ``args`` or ``checked``.
+            ViewError: ``args`` or ``prompt`` is given without ``command``, or ``items`` goes
+                with ``command``, ``args``, ``checked`` or ``prompt``.
 
         """
         if items is not None:
-            if command is not None or args is not None or checked is not None:
-                raise _fail("menu_item.items", "cannot go with command, args or checked")
+            if any(value is not None for value in (command, args, checked, prompt)):
+                raise _fail("menu_item.items", "cannot go with command, args, checked or prompt")
             return {"label": label, "items": [copy.deepcopy(dict(item)) for item in items]}
         if command is None:
             if args is not None:
                 raise _fail("menu_item.args", "needs command")
+            if prompt is not None:
+                raise _fail("menu_item.prompt", "needs command")
             result: dict[str, Any] = {"label": label}
         else:
-            result = {"label": label, **ViewBuilder.link(command, args)}
+            result = {"label": label, **ViewBuilder.link(command, args, prompt)}
         if checked is not None:
             result["checked"] = checked
         return result
@@ -541,7 +640,7 @@ class ViewBuilder:
             if underline:
                 span["underline"] = True
             if link is not None:
-                span["link"] = self.link(link["command"], link.get("args"))
+                span["link"] = self.link(link["command"], link.get("args"), link.get("prompt"))
             if copy is not None:
                 span["copy"] = copy
             if tooltip is not None:

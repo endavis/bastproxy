@@ -83,6 +83,7 @@ from bastproxy.libs.outputlink import OutputLink, link_line
 ```
 
 - Other Telnet clients, the logs and the MUD get the text only, with no markup. A web client shows a link, and an MXP client gets it as a `<send>` element that types `#bp.<command> <args>` when clicked (see [Output links](claude/web_system.md#output-links-960)). Only a line the proxy made has links: MUD output never becomes a link.
+- `OutputLink` takes an optional `prompt` (a list of `ViewBuilder.prompt_field` results) that makes a web client ask for input and append the typed values to `args`; see [Views](claude/web_system.md#views). An MXP client gets the same `<send>` element.
 - Only `+` with a `str` keeps the links, so build the line with `link_line` last or add to it with `+`. Every other operation gives a plain `str`: the text stays and the links are lost.
 
   | Keeps the links | Loses the links |
@@ -872,7 +873,7 @@ To show output that is too long for the client, publish it as a page and reply w
 
 `lines` holds `@@` colour codes; the page is HTML-escaped and colour-converted for you. The link is the credential and expires after an hour.
 
-A `view` data provider can also add items to its window's menu in a web client with `ViewBuilder.menu_item` and `ViewBuilder.view(menu=...)`; `ViewBuilder.menu_item(label)` without a command makes a display-only item, `ViewBuilder.menu_item(label, items=[...])` makes a submenu (see [the cookbook](plugin-cookbook.md#i-want-to-group-menu-items-in-a-submenu)), and `ViewBuilder.view(badge="@RNOEXP")` shows a coloured badge in the title bar; see the [plugin cookbook](plugin-cookbook.md#i-want-to-show-a-view-in-a-web-client).
+A `view` data provider can also add items to its window's menu in a web client with `ViewBuilder.menu_item` and `ViewBuilder.view(menu=...)`; `ViewBuilder.menu_item(label)` without a command makes a display-only item, `ViewBuilder.menu_item(label, items=[...])` makes a submenu (see [the cookbook](plugin-cookbook.md#i-want-to-group-menu-items-in-a-submenu)), `ViewBuilder.menu_item(label, command, args, prompt=[ViewBuilder.prompt_field(...)])` makes an item that asks for input first (see [the cookbook](plugin-cookbook.md#i-want-a-menu-item-that-asks-for-input-before-it-runs)), and `ViewBuilder.view(badge="@RNOEXP")` shows a coloured badge in the title bar; see the [plugin cookbook](plugin-cookbook.md#i-want-to-show-a-view-in-a-web-client).
 
 A plugin can add a tab to its own window in the web client with `plugins.web.plugins:tab.add`; the builder function returns view body nodes. See the [plugin cookbook](plugin-cookbook.md#i-want-to-add-a-tab-to-my-plugins-window) and [Plugin tabs](web/plugins.md#plugin-tabs).
 

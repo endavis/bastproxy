@@ -21,6 +21,8 @@ CONSTRAINTS = frozenset(
         "properties",
         "additionalProperties",
         "items",
+        "minItems",
+        "maxItems",
         "minLength",
         "maxLength",
         "minimum",
@@ -115,6 +117,11 @@ def errors(schema: dict[str, Any], value: Any, root: dict[str, Any] | None = Non
             found.append(f"is above {schema['maximum']}")
     if isinstance(value, dict):
         found += _object_errors(schema, value, root)
+    if isinstance(value, list):
+        if "minItems" in schema and len(value) < schema["minItems"]:
+            found.append(f"has fewer than {schema['minItems']} items")
+        if "maxItems" in schema and len(value) > schema["maxItems"]:
+            found.append(f"has more than {schema['maxItems']} items")
     if isinstance(value, list) and "items" in schema:
         for index, item in enumerate(value):
             found += [f"[{index}] {e}" for e in errors(schema["items"], item, root)]

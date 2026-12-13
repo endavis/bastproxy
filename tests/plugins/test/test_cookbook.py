@@ -607,3 +607,18 @@ def test_tab_selected_event_for_another_view_is_ignored(
     run(fake, "_eventcb_tab_selected")
     assert fake.tab_opened == ""
     assert fake.names() == ["plugins.core.events:event.current.record.get"]
+
+
+def test_tabs_view_menu_has_one_prompted_item_that_runs_the_tabs_command(tmp_path: Path) -> None:
+    fake = _view_fake(tmp_path)
+    fake.tabs_selected = "two"
+    result = run(fake, "_tabs_snapshot")
+    validate_view(result)
+    (entry,) = result["menu"]
+    assert entry["command"] == "test.cookbook.tabs"
+    first, second = entry["prompt"]
+    assert first["name"] == "tab"
+    assert first["default"] == "two"
+    assert "required" not in first
+    assert second["name"] == "label"
+    assert second["required"] is False

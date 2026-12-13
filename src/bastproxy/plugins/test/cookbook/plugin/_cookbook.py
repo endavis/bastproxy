@@ -322,6 +322,27 @@ class CookbookPlugin(BasePlugin):
             builder.tabs(*tabs, selected=self.tabs_selected),
             title="Cookbook tabs",
             footer=[f"Last opened: {self.tab_opened or 'none'}"],
+            # I want a menu item that asks for input before it runs
+            menu=[
+                builder.menu_item(
+                    "Select and relabel a tab",
+                    "test.cookbook.tabs",
+                    prompt=[
+                        builder.prompt_field(
+                            "tab",
+                            "Tab",
+                            placeholder="one, two or three",
+                            default=self.tabs_selected,
+                        ),
+                        builder.prompt_field(
+                            "label",
+                            "New label",
+                            placeholder="text with @ colour codes",
+                            required=False,
+                        ),
+                    ],
+                )
+            ],
         )
 
     @RegisterToEvent(event_name="ev_plugins.core.web_tab_selected")

@@ -495,3 +495,74 @@ def test_a_submenu_built_by_the_builder_passes_the_schema() -> None:
         builder.menu_item("More", items=[builder.menu_item("A", "core.web.status", checked=True)])
     ]
     assert CHECKER.is_valid(builder.view(builder.text("hi"), menu=menu))
+
+
+# --- prompts (#1069) ---
+
+
+def test_the_prompt_example_ships_and_has_a_prompt_on_each_kind_of_item() -> None:
+    found = examples()
+    assert "prompt.json" in found
+    data = found["prompt.json"]
+    assert "prompt" in data["body"][0]["lines"][0]["spans"][0]["link"]
+    assert "prompt" in data["menu"][0]
+    assert "prompt" in data["menu"][1]["items"][0]
+
+
+def test_the_prompt_constants_equal_the_code() -> None:
+    defs = SCHEMA["$defs"]
+    assert defs["prompt"]["minItems"] == 1
+    assert defs["prompt"]["maxItems"] == webview.MAX_PROMPT_FIELDS
+    props = defs["promptfield"]["properties"]
+    assert props["name"]["maxLength"] == webview.MAX_PROMPT_NAME
+    assert props["name"]["minLength"] == 1
+    for key in ("label", "placeholder", "default"):
+        assert props[key]["maxLength"] == webview.MAX_PROMPT_TEXT
+        assert props[key]["minLength"] == 1
+    assert defs["promptfield"]["additionalProperties"] is False
+    assert defs["promptfield"]["required"] == ["name", "label"]
+    assert props["required"] == {"type": "boolean"}
+
+
+@pytest.mark.parametrize(
+    ("label", "prompt"), test_webview.PROMPT_OK, ids=[p[0] for p in test_webview.PROMPT_OK]
+)
+def test_a_valid_prompt_passes_the_schema_everywhere(label: str, prompt: list[Any]) -> None:
+    for _where, data in test_webview.prompt_views(prompt):
+        assert CHECKER.is_valid(data)
+
+
+@pytest.mark.parametrize(
+    ("label", "prompt"), test_webview.PROMPT_BAD, ids=[p[0] for p in test_webview.PROMPT_BAD]
+)
+def test_an_invalid_prompt_fails_the_validator_and_the_schema_where_it_can(
+    label: str, prompt: Any
+) -> None:
+    expected = label in test_webview.PROMPT_SCHEMA_CANNOT_SEE
+    for _where, data in test_webview.prompt_views(prompt):
+        with pytest.raises(ViewError):
+            validate_view(data)
+        assert CHECKER.is_valid(json.loads(json.dumps(data))) is expected
+
+
+def test_the_schema_refuses_a_prompt_without_a_command_or_on_a_submenu_parent() -> None:
+    no_command = test_webview.view(menu=[{"label": "a", "prompt": [test_webview.pf()]}])
+    on_parent = test_webview.view(menu=[test_webview.sub(prompt=[test_webview.pf()])])
+    inner = test_webview.view(
+        menu=[{"label": "a", "items": [{"label": "b", "prompt": [test_webview.pf()]}]}]
+    )
+    for data in (no_command, on_parent, inner):
+        with pytest.raises(ViewError):
+            validate_view(data)
+        assert not CHECKER.is_valid(data)
+
+
+def test_a_prompted_view_built_by_the_builder_passes_the_schema() -> None:
+    builder = ViewBuilder(colour_spans)
+    fields = [builder.prompt_field("a", "A"), builder.prompt_field("b", "B", required=False)]
+    leaf = builder.menu_item("Go", "core.web.status", ["-x"], prompt=fields)
+    view = builder.view(
+        builder.text("hi", link=builder.link("core.web.status", prompt=fields)),
+        menu=[leaf, builder.menu_item("More", items=[leaf])],
+    )
+    assert CHECKER.is_valid(view)

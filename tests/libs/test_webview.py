@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from bastproxy.libs import webview
-from bastproxy.libs.webview import ViewBuilder, ViewError, validate_view
+from bastproxy.libs.webview import ViewBuilder, ViewError, validate_link, validate_view
 
 
 def span(text: str = "x", **extra: Any) -> dict[str, Any]:
@@ -1104,3 +1104,182 @@ def test_view_refuses_an_empty_or_nested_submenu(builder: ViewBuilder) -> None:
 def test_a_builder_submenu_passes_validation(builder: ViewBuilder) -> None:
     menu = [builder.menu_item("More", items=[builder.menu_item("A", "c", checked=False)])]
     validate_view(builder.view(builder.text("a"), menu=menu))
+
+
+# --- prompts (#1069) ---
+
+
+def pf(name: Any = "who", label: Any = "Who", **extra: Any) -> dict[str, Any]:
+    return {"name": name, "label": label, **extra}
+
+
+def prompt_views(prompt: Any) -> list[tuple[str, dict[str, Any]]]:
+    """The same prompt on a span link, a menu leaf item and a leaf item inside a submenu."""
+    link = {"command": "x.goto", "prompt": prompt}
+    return [
+        ("span link", view({"type": "text", "lines": [{"spans": [span(link=link)]}]})),
+        ("menu leaf", view(menu=[item(prompt=prompt)])),
+        ("submenu leaf", view(menu=[{"label": "More", "items": [item(prompt=prompt)]}])),
+    ]
+
+
+PROMPT_OK: list[tuple[str, list[Any]]] = [
+    ("one field", [pf()]),
+    ("four fields", [pf(f"n{i}", f"L{i}") for i in range(4)]),
+    ("every key", [pf(placeholder="p", default="d", required=True)]),
+    ("optional last", [pf("a", "A"), pf("b", "B", required=False)]),
+    ("all optional", [pf("a", "A", required=False), pf("b", "B", required=False)]),
+    ("max name", [pf("n" * webview.MAX_PROMPT_NAME)]),
+    ("max label", [pf(label="l" * webview.MAX_PROMPT_TEXT)]),
+    ("max placeholder", [pf(placeholder="p" * webview.MAX_PROMPT_TEXT)]),
+    ("max default", [pf(default="d" * webview.MAX_PROMPT_TEXT)]),
+]
+
+PROMPT_BAD: list[tuple[str, Any]] = [
+    ("not a list", {"name": "a", "label": "A"}),
+    ("empty", []),
+    ("five fields", [pf(f"n{i}", f"L{i}") for i in range(5)]),
+    ("field not an object", ["a"]),
+    ("missing name", [{"label": "A"}]),
+    ("missing label", [{"name": "a"}]),
+    ("empty name", [pf("")]),
+    ("empty label", [pf(label="")]),
+    ("unknown key", [pf(extra=1)]),
+    ("long name", [pf("n" * (webview.MAX_PROMPT_NAME + 1))]),
+    ("long label", [pf(label="l" * (webview.MAX_PROMPT_TEXT + 1))]),
+    ("long placeholder", [pf(placeholder="p" * (webview.MAX_PROMPT_TEXT + 1))]),
+    ("long default", [pf(default="d" * (webview.MAX_PROMPT_TEXT + 1))]),
+    ("newline in name", [pf("a\nb")]),
+    ("newline in label", [pf(label="a\nb")]),
+    ("newline in placeholder", [pf(placeholder="a\nb")]),
+    ("newline in default", [pf(default="a\rb")]),
+    ("name not text", [pf(5)]),
+    ("label not text", [pf(label=5)]),
+    ("default not text", [pf(default=5)]),
+    ("required not a bool", [pf(required="yes")]),
+    ("required is 1", [pf(required=1)]),
+    ("duplicate name", [pf("a", "A"), pf("a", "B")]),
+    ("required after optional", [pf("a", "A", required=False), pf("b", "B")]),
+]
+
+# The JSON schema cannot compare fields, so these only fail the validator.
+PROMPT_SCHEMA_CANNOT_SEE = {"duplicate name", "required after optional"}
+
+
+@pytest.mark.parametrize(("label", "prompt"), PROMPT_OK, ids=[p[0] for p in PROMPT_OK])
+def test_a_valid_prompt_passes_everywhere(label: str, prompt: list[Any]) -> None:
+    for _where, data in prompt_views(prompt):
+        validate_view(data)
+    validate_link({"command": "x.goto", "prompt": prompt})
+
+
+@pytest.mark.parametrize(("label", "prompt"), PROMPT_BAD, ids=[p[0] for p in PROMPT_BAD])
+def test_an_invalid_prompt_is_refused_everywhere(label: str, prompt: Any) -> None:
+    for _where, data in prompt_views(prompt):
+        with pytest.raises(ViewError, match="prompt"):
+            validate_view(data)
+    with pytest.raises(ViewError, match="prompt"):
+        validate_link({"command": "x.goto", "prompt": prompt})
+
+
+def test_a_prompt_error_names_the_field() -> None:
+    with pytest.raises(ViewError, match=re.escape("menu[0].prompt[1].label")):
+        validate_view(view(menu=[item(prompt=[pf(), pf("b", "")])]))
+    with pytest.raises(ViewError, match=re.escape("menu[0].items[0].prompt[0].name")):
+        validate_view(
+            view(menu=[{"label": "More", "items": [item(prompt=[pf(""), pf("b", "B")])]}])
+        )
+
+
+def test_a_menu_prompt_needs_a_command() -> None:
+    with pytest.raises(ViewError, match=re.escape("menu[0].prompt: needs command")):
+        validate_view(view(menu=[{"label": "a", "prompt": [pf()]}]))
+    with pytest.raises(ViewError, match=re.escape("menu[0].items[0].prompt: needs command")):
+        validate_view(view(menu=[{"label": "a", "items": [{"label": "b", "prompt": [pf()]}]}]))
+
+
+def test_the_existing_needs_command_messages_stay() -> None:
+    with pytest.raises(ViewError, match=re.escape("menu[0].args")):
+        validate_view(view(menu=[{"label": "a", "args": ["x"], "prompt": [pf()]}]))
+    with pytest.raises(ViewError, match=re.escape("menu[0].hint")):
+        validate_view(view(menu=[{"label": "a", "hint": "#bp.x", "prompt": [pf()]}]))
+
+
+def test_a_submenu_parent_refuses_a_prompt() -> None:
+    with pytest.raises(ViewError, match=re.escape("menu[0].prompt: not allowed on a submenu")):
+        validate_view(view(menu=[sub(prompt=[pf()])]))
+
+
+def test_each_prompt_field_is_one_walked_object() -> None:
+    # each field is one closed object, so a prompt of 4 fields adds 4 objects to the walk
+    walk = webview._Walk()
+    walk.link({"command": "x", "prompt": [pf(f"n{i}") for i in range(4)]}, "link")
+    assert walk.nodes == 1 + 4
+
+
+def test_the_prompt_builder_makes_a_field(builder: ViewBuilder) -> None:
+    assert builder.prompt_field("a", "A") == {"name": "a", "label": "A"}
+    assert builder.prompt_field("a", "A", placeholder="p", default="d", required=False) == {
+        "name": "a",
+        "label": "A",
+        "placeholder": "p",
+        "default": "d",
+        "required": False,
+    }
+    assert "required" not in builder.prompt_field("a", "A", required=True)
+
+
+def test_the_link_and_menu_builders_take_a_prompt_and_copy_it(builder: ViewBuilder) -> None:
+    fields = [builder.prompt_field("a", "A")]
+    link = builder.link("x.go", ["fixed"], fields)
+    assert link == {"command": "x.go", "args": ["fixed"], "prompt": [{"name": "a", "label": "A"}]}
+    entry = builder.menu_item("Go", "x.go", prompt=fields)
+    assert entry["prompt"] == fields
+    entry["prompt"][0]["label"] = "changed"
+    link["prompt"][0]["label"] = "changed"
+    assert fields == [{"name": "a", "label": "A"}]
+    assert "prompt" not in builder.link("x.go")
+    assert "prompt" not in builder.menu_item("Go", "x.go")
+
+
+def test_the_menu_item_builder_refuses_a_prompt_without_a_command(builder: ViewBuilder) -> None:
+    with pytest.raises(ViewError, match=r"menu_item\.prompt"):
+        builder.menu_item("Go", prompt=[builder.prompt_field("a", "A")])
+
+
+def test_the_submenu_builder_refuses_a_prompt(builder: ViewBuilder) -> None:
+    with pytest.raises(ViewError, match=r"menu_item\.items"):
+        builder.menu_item(
+            "More", items=[builder.menu_item("A")], prompt=[builder.prompt_field("a", "A")]
+        )
+
+
+def test_a_builder_view_with_prompts_passes_and_a_bad_one_is_refused(
+    builder: ViewBuilder,
+) -> None:
+    fields = [builder.prompt_field("a", "A"), builder.prompt_field("b", "B", required=False)]
+    leaf = builder.menu_item("Go", "x.go", prompt=fields)
+    result = builder.view(
+        builder.text("a", link={"command": "x.go", "prompt": fields}),
+        menu=[leaf, builder.menu_item("More", items=[leaf])],
+    )
+    link = result["body"][0]["lines"][0]["spans"][0]["link"]
+    assert link["prompt"] == fields
+    with pytest.raises(ViewError, match="prompt"):
+        builder.view(builder.text("a"), menu=[builder.menu_item("Go", "x.go", prompt=[])])
+
+
+def test_the_builder_spans_keep_the_prompt_on_every_span(builder: ViewBuilder) -> None:
+    fields = [builder.prompt_field("a", "A")]
+    spans = builder.spans("one two", link={"command": "x.go", "prompt": fields})
+    assert spans
+    assert all(s["link"]["prompt"] == fields for s in spans)
+    assert spans[0]["link"]["prompt"] is not fields
+
+
+def test_the_prompt_constants() -> None:
+    assert (webview.MAX_PROMPT_FIELDS, webview.MAX_PROMPT_NAME, webview.MAX_PROMPT_TEXT) == (
+        4,
+        64,
+        128,
+    )

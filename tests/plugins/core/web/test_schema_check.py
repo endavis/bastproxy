@@ -110,3 +110,11 @@ def test_an_unsupported_keyword_raises() -> None:
 def test_annotations_are_ignored() -> None:
     schema = {"title": "t", "description": "d", "$comment": "c", "$id": "x", "type": "integer"}
     assert ok(schema, 1)
+
+
+def test_item_count_boundaries() -> None:
+    schema = {"type": "array", "minItems": 1, "maxItems": 2}
+    assert [ok(schema, [0] * n) for n in range(4)] == [False, True, True, False]
+    assert errors(schema, []) == ["has fewer than 1 items"]
+    assert errors(schema, [1, 2, 3]) == ["has more than 2 items"]
+    assert ok({"minItems": 1}, "not a list")

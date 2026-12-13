@@ -31,6 +31,7 @@ A data provider sends plain data: `json` as it is, `table` as rows that a client
 - **Countdowns (#924).** A span may carry `countdown` (an end time in epoch seconds, 0 to 253402300799) and an optional `format` (`auto`, `mm:ss` or `h:mm:ss`; it needs `countdown`). The client shows the time left in place of `text`, ticking locally, and shows `text` after the end. This is additive, so `v` stays 1; the validator, the schema and a builder helper carry it, and the schema cannot refuse NaN, which the validator does.
 - **Window menu (#958).** The root may carry `menu`, up to 32 items `{"label", "command", "args"?, "checked"?}` that a client adds to that window's menu. `command` and `args` follow the link rules and a click is a socket `call`, so no new server path and the view-only refusal applies. It is additive, so `v` stays 1. The menu is in the view, not in the provider's display hints, because hints are sent once per provider while a toggle's `checked` state changes with the data. An empty list is valid and clears earlier items. The validator, the schema and `ViewBuilder.menu_item` carry it. A menu item's `command` is optional (#969): without it the item is display-only, and `args` without `command` is refused.
 - **Submenus (#1068).** A menu item may carry `items`, 1 to 31 leaf items, instead of a command: a submenu one level deep. The cap of 32 counts every item; the schema bounds one submenu and the validator checks the total. Additive, so `v` stays 1; an older client shows the entry as a display-only item.
+- **Prompts (#1069).** A link or a menu leaf item may carry `prompt`, 1 to 4 input fields a client asks for before it runs the command. The typed values are appended by position, as separate elements after the fixed `args` (they are joined into one command line, so there is no merge by name). Additive, so `v` stays 1; a client that ignores it runs the item without the values. See [Views](../claude/web_system.md#views).
 - **Title badge (#969).** The root may carry `badge`, a list of colour-only spans a client shows in the title bar; empty or missing means none. Additive, so `v` stays 1.
 - **Output links (#960).** A line of proxy output can carry links with the same `command` and `args` rules (`webview.validate_link`), beside its text and never in it. See [ADR-0030](0030-output-links-travel-beside-the-text-never-in-it.md).
 - **Span tooltip (#1060).** A span may carry `tooltip`, hover text of 1 to 1024 characters with no control character but newline. Core sends it as given; on a link span the client combines it with the link `hint`, which stays the command line. Additive, so `v` stays 1; the validator, the schema, the `tooltip=` arguments of `ViewBuilder` and the `tooltip.json` example carry it.
@@ -105,6 +106,7 @@ $ BASTPROXY_HOME=$PWD/tmp/bh uv run python tmp/agents/claude/bench-917.py
 - Issue #1060: a view span can carry hover text
 - Issue #1066: a web client tells the view provider which tab the user selected
 - Issue #1068: a view menu item can hold a submenu
+- Issue #1069: a view link or menu item can prompt for input before it runs
 
 ## Related Documentation
 

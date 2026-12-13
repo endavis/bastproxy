@@ -28,10 +28,12 @@ that gives the visible text of a raw string.
 """
 
 # Standard Library
+import copy
+import dataclasses
 import itertools
 import shlex
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 from bastproxy.libs.commandprefix import starts_with_command_prefix
@@ -45,12 +47,23 @@ def _check_text(text: str, what: str) -> None:
         raise ValueError(msg)
 
 
-def _link_data(command: str, args: object) -> dict[str, Any]:
-    """The ``command`` and ``args`` of a link as the plain data a socket message carries."""
+def _link_data(
+    command: str, args: object, prompt: Sequence[Mapping[str, Any]] | None = None
+) -> dict[str, Any]:
+    """The ``command``, ``args`` and ``prompt`` of a link as the plain data a socket carries."""
     result: dict[str, Any] = {"command": command}
     if args is not None:
         result["args"] = list(args) if isinstance(args, tuple) else args
+    if prompt is not None:
+        result["prompt"] = [copy.deepcopy(dict(entry)) for entry in prompt]
     return result
+
+
+def _prompt_tuple(prompt: Sequence[Mapping[str, Any]] | None) -> tuple[dict[str, Any], ...] | None:
+    """The prompt fields as a tuple of dict copies, or None."""
+    if prompt is None:
+        return None
+    return tuple(copy.deepcopy(dict(entry)) for entry in prompt)
 
 
 def command_line(prefix: str, command: str, args: str | Sequence[str] | None) -> str:
@@ -88,8 +101,10 @@ def link_hint(prefix: str, command: str, args: str | Sequence[str] | None) -> st
 class OutputLink:
     """A piece of text that runs a command when a web client user clicks it.
 
-    ``command`` and ``args`` follow the rules and limits of a link in a view span. Never build
-    ``command`` from text the MUD sent; ``args`` are values and are never run as a command.
+    ``command``, ``args`` and ``prompt`` follow the rules and limits of a link in a view span.
+    Never build ``command`` from text the MUD sent; ``args`` are values and are never run as a
+    command. ``prompt`` (``ViewBuilder.prompt_field`` results) makes a web client ask for input
+    and append the typed values to ``args``.
 
     Raises:
         ValueError: The text is empty or has a line break, or the command or args are not valid
@@ -100,6 +115,7 @@ class OutputLink:
     text: str
     command: str
     args: str | tuple[str, ...] | list[str] | None = None
+    prompt: Sequence[Mapping[str, Any]] | None = field(default=None, hash=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.text, str) or not self.text:
@@ -108,11 +124,15 @@ class OutputLink:
         _check_text(self.text, "link text")
         if isinstance(self.args, list):
             object.__setattr__(self, "args", tuple(self.args))
+        if self.prompt is not None and not isinstance(self.prompt, (list, tuple)):
+            msg = "link prompt must be a list of fields"
+            raise ValueError(msg)
+        object.__setattr__(self, "prompt", _prompt_tuple(self.prompt))
         validate_link(self.link())
 
     def link(self) -> dict[str, Any]:
-        """The link as plain data: ``command`` and, when set, ``args`` (text or a list)."""
-        return _link_data(self.command, self.args)
+        """The link as plain data: ``command`` and, when set, ``args`` and ``prompt``."""
+        return _link_data(self.command, self.args, self.prompt)
 
 
 @dataclass(frozen=True)
@@ -123,10 +143,11 @@ class LinkAnchor:
     tail: str
     command: str
     args: str | tuple[str, ...] | None = None
+    prompt: tuple[dict[str, Any], ...] | None = field(default=None, hash=False)
 
     def link(self) -> dict[str, Any]:
-        """The link as plain data: ``command`` and, when set, ``args`` (text or a list)."""
-        return _link_data(self.command, self.args)
+        """The link as plain data: ``command`` and, when set, ``args`` and ``prompt``."""
+        return _link_data(self.command, self.args, self.prompt)
 
     def command_line(self, prefix: str) -> str:
         """The line a client types to run this link: ``<prefix>.<command> <args>``."""
@@ -155,7 +176,7 @@ class LinkedText(str):
         if not isinstance(other, str):
             return NotImplemented
         tail = str(other)
-        links = [LinkAnchor(a.text, a.tail + tail, a.command, a.args) for a in self.links]
+        links = [dataclasses.replace(a, tail=a.tail + tail) for a in self.links]
         if isinstance(other, LinkedText):
             links.extend(other.links)
         return LinkedText(str(self) + tail, links)
@@ -185,6 +206,7 @@ def link_line(*parts: str | OutputLink) -> LinkedText:
             "".join(raw[index + 1 :]),
             part.command,
             tuple(part.args) if isinstance(part.args, list) else part.args,
+            _prompt_tuple(part.prompt),
         )
         for index, part in enumerate(parts)
         if isinstance(part, OutputLink)
@@ -235,7 +257,7 @@ def apply_links(
     full = "".join(str(span["text"]) for span in spans)
     placed: list[tuple[int, int, dict[str, Any]]] = []
     for start, end, anchor in place_links(full, anchors, visible):
-        link = anchor.link()
+        link = anchor.link()  # a fresh dict, its prompt copied, for each piece below
         hint = None if prefix is None else link_hint(prefix, anchor.command, anchor.args)
         if hint is not None:
             link["hint"] = hint
@@ -255,7 +277,7 @@ def apply_links(
             piece["text"] = text[low:high]
             for start, end, link in placed:
                 if start <= offset + low and offset + high <= end:
-                    piece["link"] = dict(link)
+                    piece["link"] = copy.deepcopy(link)
                     break
             result.append(piece)
         if not text:
