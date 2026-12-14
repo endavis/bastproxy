@@ -125,6 +125,90 @@
           "default_from": "tab"
         }
       ]
+    },
+    {
+      "label": "Pick channels",
+      "command": "plugins.example:channels",
+      "prompt": [
+        {
+          "name": "channels",
+          "label": "Channels",
+          "required": false,
+          "choices": [
+            {
+              "value": "one",
+              "label": "One"
+            },
+            {
+              "value": "two",
+              "label": "Two"
+            },
+            {
+              "value": "three",
+              "label": "Three"
+            }
+          ],
+          "default": [
+            "one",
+            "three"
+          ],
+          "multiple": true
+        }
+      ]
+    },
+    {
+      "label": "Edit captures",
+      "command": "plugins.example:captures",
+      "prompt": [
+        {
+          "name": "tab",
+          "label": "Tab",
+          "choices": [
+            {
+              "value": "all",
+              "label": "All",
+              "fill": [
+                "one",
+                "two",
+                "three"
+              ]
+            },
+            {
+              "value": "none",
+              "label": "None",
+              "fill": []
+            },
+            {
+              "value": "first",
+              "label": "First",
+              "fill": [
+                "one"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "channels",
+          "label": "Channels",
+          "required": false,
+          "choices": [
+            {
+              "value": "one",
+              "label": "One"
+            },
+            {
+              "value": "two",
+              "label": "Two"
+            },
+            {
+              "value": "three",
+              "label": "Three"
+            }
+          ],
+          "default_from": "tab",
+          "multiple": true
+        }
+      ]
     }
   ]
 }

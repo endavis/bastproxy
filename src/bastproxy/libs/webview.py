@@ -36,6 +36,7 @@ MAX_PROMPT_FIELDS = 4
 MAX_PROMPT_NAME = 64
 MAX_PROMPT_TEXT = 128
 MAX_PROMPT_CHOICES = 64
+MAX_PROMPT_MULTI_CHOICES = 256
 _PROMPT_TEXT_KEYS = ("label", "placeholder", "default")
 _MENU_LEAF_KEYS = ("command", "args", "hint", "checked", "prompt")
 MAX_MENU_LABEL = 64
@@ -188,6 +189,7 @@ class _Walk:
                     "choices",
                     "default_selected_tab",
                     "default_from",
+                    "multiple",
                 ),
             )
             name = field["name"]
@@ -204,10 +206,11 @@ class _Walk:
             if name in seen:
                 raise _fail(_join(where, "name"), f"duplicate field name {name!r}")
             seen.add(name)
+            multiple = self.prompt_multiple(field, where, last=index == len(fields) - 1)
             for key in _PROMPT_TEXT_KEYS:
-                if key in field:
+                if key in field and not (key == "default" and multiple):
                     self.prompt_text(field[key], _join(where, key))
-            self.prompt_choices(field, where)
+            self.prompt_choices(field, where, multiple=multiple)
             self.prompt_default_from(field, where, fields[:index])
             if "required" in field:
                 self.flag(field["required"], _join(where, "required"))
@@ -218,6 +221,78 @@ class _Walk:
                     )
             else:
                 optional_seen = True
+        self.prompt_fills(fields, here)
+
+    def prompt_multiple(self, field: dict[str, Any], where: str, *, last: bool) -> bool:
+        """Check ``multiple`` of one prompt field; return True when the field is a multi-select.
+
+        A multi-select has choices, is the last field and starts from a ``default`` list or from
+        ``default_from``.
+        """
+        if "multiple" not in field:
+            return False
+        here = _join(where, "multiple")
+        self.flag(field["multiple"], here)
+        if "choices" not in field:
+            raise _fail(here, "needs choices")
+        if not field["multiple"]:
+            return False
+        if not last:
+            raise _fail(here, "is allowed only on the last field")
+        if "default_selected_tab" in field:
+            raise _fail(here, "cannot be used with default_selected_tab")
+        if "default" not in field and "default_from" not in field:
+            raise _fail(here, "needs default or default_from")
+        return True
+
+    def prompt_values(self, value: object, path: str) -> list[str]:
+        """Check a list of 0 to ``MAX_PROMPT_MULTI_CHOICES`` unique one-line texts."""
+        entries = self.items(value, path)
+        if len(entries) > MAX_PROMPT_MULTI_CHOICES:
+            raise _fail(path, f"must hold at most {MAX_PROMPT_MULTI_CHOICES} entries")
+        seen: set[str] = set()
+        for index, entry in enumerate(entries):
+            self.prompt_text(entry, f"{path}[{index}]")
+            if entry in seen:
+                raise _fail(f"{path}[{index}]", f"duplicate entry {entry!r}")
+            seen.add(entry)
+        return entries
+
+    def prompt_fills(self, fields: Sequence[Any], here: str) -> None:
+        """Check the list ``fill`` of the choices of a field against the fields that use it.
+
+        A list ``fill`` is allowed only on the source of a multi-select ``default_from`` and each
+        entry is a choice value of that multi-select; a text ``fill`` is refused there.
+        """
+        for index, source in enumerate(fields):
+            choices = source.get("choices")
+            if not isinstance(choices, list):
+                continue
+            name = source["name"]
+            targets = [
+                (other_index, other)
+                for other_index, other in enumerate(fields)
+                if other.get("default_from") == name and other_index > index
+            ]
+            multi = [(i, t) for i, t in targets if t.get("multiple") is True]
+            text_targets = [(i, t) for i, t in targets if t.get("multiple") is not True]
+            allowed = {c["value"] for _, t in multi for c in t["choices"]}
+            for position, choice in enumerate(choices):
+                fill = choice.get("fill")
+                spot = f"{here}[{index}].choices[{position}].fill"
+                if isinstance(fill, list):
+                    if not multi:
+                        raise _fail(spot, "a list fill needs a multiple field with default_from")
+                    if text_targets:
+                        raise _fail(spot, "a list fill cannot feed a text field")
+                    for item_index, item in enumerate(fill):
+                        if item not in allowed:
+                            raise _fail(
+                                f"{spot}[{item_index}]",
+                                "must be one of the multiple field's choice values",
+                            )
+                elif multi and fill is not None:
+                    raise _fail(spot, "must be a list when a multiple field uses it")
 
     @staticmethod
     def prompt_text(value: object, path: str, *, minimum: int = 1) -> None:
@@ -249,15 +324,19 @@ class _Walk:
             raise _fail(here, f"must be one line of text of 1 to {MAX_PROMPT_NAME} characters")
         if "default" in field:
             raise _fail(here, "cannot be used with default")
-        if "choices" in field:
+        if "choices" in field and field.get("multiple") is not True:
             raise _fail(here, "cannot be used on a field with choices")
         for other in earlier:
             if isinstance(other, dict) and other.get("name") == value and "choices" in other:
                 return
         raise _fail(here, f"must name an earlier field with choices, not {value!r}")
 
-    def prompt_choices(self, field: dict[str, Any], where: str) -> None:
-        """Check ``choices`` and ``default_selected_tab`` of one prompt field."""
+    def prompt_choices(self, field: dict[str, Any], where: str, *, multiple: bool = False) -> None:
+        """Check ``choices`` and ``default_selected_tab`` of one prompt field.
+
+        A ``multiple`` field may hold up to ``MAX_PROMPT_MULTI_CHOICES`` choices and takes a list
+        ``default`` of choice values; a ``fill`` is text or, for a multiple field's source, a list.
+        """
         if "default_selected_tab" in field:
             here = _join(where, "default_selected_tab")
             self.flag(field["default_selected_tab"], here)
@@ -269,8 +348,9 @@ class _Walk:
             return
         here = _join(where, "choices")
         choices = self.items(field["choices"], here)
-        if not 1 <= len(choices) <= MAX_PROMPT_CHOICES:
-            raise _fail(here, f"must hold 1 to {MAX_PROMPT_CHOICES} choices")
+        limit = MAX_PROMPT_MULTI_CHOICES if multiple else MAX_PROMPT_CHOICES
+        if not 1 <= len(choices) <= limit:
+            raise _fail(here, f"must hold 1 to {limit} choices")
         values: set[str] = set()
         for index, entry in enumerate(choices):
             spot = f"{here}[{index}]"
@@ -278,12 +358,22 @@ class _Walk:
             for key in ("value", "label"):
                 self.prompt_text(choice[key], _join(spot, key))
             if "fill" in choice:
-                self.prompt_text(choice["fill"], _join(spot, "fill"), minimum=0)
+                if isinstance(choice["fill"], list):
+                    self.prompt_values(choice["fill"], _join(spot, "fill"))
+                else:
+                    self.prompt_text(choice["fill"], _join(spot, "fill"), minimum=0)
             value = choice["value"]
             if value in values:
                 raise _fail(_join(spot, "value"), f"duplicate choice value {value!r}")
             values.add(value)
-        if "default" in field and field["default"] not in values:
+        if multiple and "default" in field:
+            chosen = self.prompt_values(field["default"], _join(where, "default"))
+            for index, entry in enumerate(chosen):
+                if entry not in values:
+                    raise _fail(
+                        f"{_join(where, 'default')}[{index}]", "must be one of the choice values"
+                    )
+        elif "default" in field and field["default"] not in values:
             raise _fail(_join(where, "default"), "must be one of the choice values")
 
     @staticmethod
@@ -627,11 +717,12 @@ class ViewBuilder:
         label: str,
         *,
         placeholder: str | None = None,
-        default: str | None = None,
+        default: str | Sequence[str] | None = None,
         required: bool = True,
-        choices: Sequence[tuple[str, str] | tuple[str, str, str]] | None = None,
+        choices: Sequence[tuple[str, str] | tuple[str, str, str | Sequence[str]]] | None = None,
         default_selected_tab: bool = False,
         default_from: str | None = None,
+        multiple: bool = False,
     ) -> dict[str, Any]:
         """One input field of a ``prompt``; ``required`` is sent only when False.
 
@@ -641,24 +732,46 @@ class ViewBuilder:
         value is the shown tab's id. ``default_from`` names an earlier field with ``choices``: the
         client starts this field on the chosen choice's ``fill``, else its label.
 
+        ``multiple`` makes a field with ``choices`` a multi-select: it must be the last field, and
+        the client appends the ticked values as separate args. Its ``default`` is a list of choice
+        values; or ``default_from`` names an earlier field whose choices carry list ``fill``s;
+        with neither, ``default`` is ``[]`` (nothing ticked). A client without multi-select
+        support skips the whole link or menu item, so send these to supporting clients only.
+
         Raises:
-            ViewError: ``default_selected_tab`` is True without ``choices``, or ``default_from``
-                is given with ``default`` or ``choices``.
+            ViewError: ``default_selected_tab`` is True without ``choices``, ``default_from``
+                is given with ``default``, or with ``choices`` but not ``multiple``, ``multiple``
+                is True without ``choices`` or with ``default_selected_tab``, or ``default`` is a
+                list without ``multiple`` (or text with it).
 
         """
         result: dict[str, Any] = {"name": name, "label": label}
         if placeholder is not None:
             result["placeholder"] = placeholder
         if default is not None:
-            result["default"] = default
+            if multiple == isinstance(default, str):
+                raise _fail(
+                    "prompt_field.default",
+                    "must be a list with multiple" if multiple else "must be text without multiple",
+                )
+            result["default"] = default if isinstance(default, str) else list(default)
+        if multiple:
+            if choices is None:
+                raise _fail("prompt_field.multiple", "needs choices")
+            if default_selected_tab:
+                raise _fail("prompt_field.multiple", "cannot be used with default_selected_tab")
+            result["multiple"] = True
+            if default is None and default_from is None:
+                result["default"] = []
         if not required:
             result["required"] = False
         if choices is not None:
             result["choices"] = []
             for choice in choices:
-                entry = {"value": choice[0], "label": choice[1]}
+                entry: dict[str, Any] = {"value": choice[0], "label": choice[1]}
                 if len(choice) == 3:
-                    entry["fill"] = choice[2]
+                    fill = choice[2]
+                    entry["fill"] = fill if isinstance(fill, str) else list(fill)
                 result["choices"].append(entry)
         if default_selected_tab:
             if choices is None:
@@ -667,7 +780,7 @@ class ViewBuilder:
         if default_from is not None:
             if default is not None:
                 raise _fail("prompt_field.default_from", "cannot be used with default")
-            if choices is not None:
+            if choices is not None and not multiple:
                 raise _fail("prompt_field.default_from", "cannot be used with choices")
             result["default_from"] = default_from
         return result

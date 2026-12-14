@@ -590,7 +590,7 @@ def test_the_prompt_choices_constants_equal_the_code() -> None:
     assert defs["promptchoice"]["required"] == ["value", "label"]
     assert defs["promptchoice"]["additionalProperties"] is False
     field = defs["promptfield"]
-    assert field["properties"]["choices"] == {"$ref": "#/$defs/promptchoices"}
+    assert field["properties"]["choices"] == {"$ref": "#/$defs/promptchoicesmulti"}
     assert field["properties"]["default_selected_tab"] == {"type": "boolean"}
     assert field["dependentRequired"] == {"default_selected_tab": ["choices"]}
 
@@ -619,3 +619,66 @@ def test_the_prompt_example_has_a_choices_item() -> None:
     field = examples()["prompt.json"]["menu"][2]["prompt"][0]
     assert field["default_selected_tab"] is True
     assert field["default"] in [c["value"] for c in field["choices"]]
+
+
+# --- prompt multi-select (#1086) ---
+
+
+def test_the_multi_choices_constants_equal_the_code() -> None:
+    defs = SCHEMA["$defs"]
+    assert defs["promptchoicesmulti"]["minItems"] == 1
+    assert defs["promptchoicesmulti"]["maxItems"] == webview.MAX_PROMPT_MULTI_CHOICES
+    assert defs["promptchoices"]["maxItems"] == webview.MAX_PROMPT_CHOICES
+    field = defs["promptfield"]
+    assert field["properties"]["multiple"] == {"type": "boolean"}
+    assert field["properties"]["default"]["maxItems"] == webview.MAX_PROMPT_MULTI_CHOICES
+    assert (
+        defs["promptchoice"]["properties"]["fill"]["maxItems"] == webview.MAX_PROMPT_MULTI_CHOICES
+    )
+    assert field["allOf"][0]["else"]["properties"]["choices"] == {"$ref": "#/$defs/promptchoices"}
+    assert field["dependentSchemas"]["multiple"] == {"required": ["choices"]}
+
+
+@pytest.mark.parametrize(
+    ("label", "prompt"),
+    test_webview.PROMPT_MULTI_OK,
+    ids=[p[0] for p in test_webview.PROMPT_MULTI_OK],
+)
+def test_a_valid_multi_prompt_passes_the_schema_everywhere(label: str, prompt: list[Any]) -> None:
+    for _where, data in test_webview.prompt_views(prompt):
+        assert CHECKER.is_valid(data)
+
+
+@pytest.mark.parametrize(
+    ("label", "prompt"),
+    test_webview.PROMPT_MULTI_BAD,
+    ids=[p[0] for p in test_webview.PROMPT_MULTI_BAD],
+)
+def test_an_invalid_multi_prompt_fails_the_validator_and_the_schema_where_it_can(
+    label: str, prompt: Any
+) -> None:
+    expected = label in test_webview.PROMPT_MULTI_SCHEMA_CANNOT_SEE
+    for _where, data in test_webview.prompt_views(prompt):
+        with pytest.raises(ViewError):
+            validate_view(data)
+        assert CHECKER.is_valid(json.loads(json.dumps(data))) is expected
+
+
+def test_the_multi_prompt_examples_ship() -> None:
+    menu = examples()["prompt.json"]["menu"]
+    assert menu[4]["prompt"][0]["multiple"] is True
+    assert menu[5]["prompt"][1]["default_from"] == "tab"
+    assert menu[5]["prompt"][0]["choices"][1]["fill"] == []
+    validate_view(examples()["prompt.json"])
+
+
+def test_a_built_multi_view_passes_the_schema() -> None:
+    builder = ViewBuilder(colour_spans)
+    fields = [
+        builder.prompt_field("tab", "Tab", choices=[("a", "A", ["x"]), ("b", "B", [])]),
+        builder.prompt_field(
+            "ch", "Ch", choices=[("x", "X"), ("y", "Y")], multiple=True, default_from="tab"
+        ),
+    ]
+    view = builder.view(builder.text("hi"), menu=[builder.menu_item("Go", "x.go", prompt=fields)])
+    assert CHECKER.is_valid(view)
