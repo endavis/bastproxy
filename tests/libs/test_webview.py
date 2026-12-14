@@ -1576,3 +1576,250 @@ def test_the_prompt_builder_refuses_default_from_with_default_or_choices(
         builder.prompt_field("a", "A", default="x", default_from="tab")
     with pytest.raises(ViewError, match=r"prompt_field\.default_from: cannot be used with choices"):
         builder.prompt_field("a", "A", choices=[("a", "A")], default_from="tab")
+
+
+# --- prompt multi-select (#1086) ---
+
+MULTI = webview.MAX_PROMPT_MULTI_CHOICES
+THREE: list[dict[str, str]] = [
+    {"value": "one", "label": "One"},
+    {"value": "two", "label": "Two"},
+    {"value": "three", "label": "Three"},
+]
+
+
+def mf(**extra: Any) -> dict[str, Any]:
+    """A valid multi field (empty default) with ``extra`` keys layered on."""
+    base: dict[str, Any] = {"name": "pick", "label": "Pick", "choices": THREE, "multiple": True}
+    if "default_from" not in extra:
+        base["default"] = []
+    return {**base, **extra}
+
+
+def source(**fill: Any) -> dict[str, Any]:
+    """A choices field whose choices carry the given list fills, keyed by choice value."""
+    choices = [
+        {"value": v, "label": v.upper(), **({"fill": fill[v]} if v in fill else {})}
+        for v in ("a", "b")
+    ]
+    return pf("tab", "Tab", choices=choices)
+
+
+PROMPT_MULTI_OK: list[tuple[str, list[Any]]] = [
+    ("list default", [mf(default=["one", "three"])]),
+    ("empty default", [mf(default=[])]),
+    ("every choice defaulted", [mf(default=["three", "two", "one"])]),
+    ("optional", [mf(required=False)]),
+    ("after two single fields", [pf("a", "A"), pf("b", "B"), mf()]),
+    (
+        "max choices and defaults",
+        [mf(choices=many_choices(MULTI), default=[f"v{i}" for i in range(MULTI)])],
+    ),
+    ("65 choices", [mf(choices=many_choices(webview.MAX_PROMPT_CHOICES + 1))]),
+    (
+        "default_from with list fills",
+        [
+            source(a=["one", "two"], b=[]),
+            mf(default_from="tab"),
+        ],
+    ),
+    (
+        "max fill",
+        [
+            pf(
+                "tab",
+                "Tab",
+                choices=[{"value": "a", "label": "A", "fill": [f"v{i}" for i in range(MULTI)]}],
+            ),
+            mf(choices=many_choices(MULTI), default_from="tab"),
+        ],
+    ),
+    ("fill-less choice feeds multi", [source(a=["one"]), mf(default_from="tab")]),
+    (
+        "source feeds a text and a multi target with fill-less choices",
+        [
+            pf("tab", "Tab", choices=CHOICES),
+            pf("name", "Name", default_from="tab"),
+            mf(default_from="tab"),
+        ],
+    ),
+    (
+        "multiple false with text default",
+        [pf(choices=CHOICES, default="a", multiple=False)],
+    ),
+]
+
+PROMPT_MULTI_BAD: list[tuple[str, Any]] = [
+    ("257 multi choices", [mf(choices=many_choices(MULTI + 1))]),
+    ("single field with 65 choices", [pf(choices=many_choices(webview.MAX_PROMPT_CHOICES + 1))]),
+    (
+        "source dropdown with 65 choices",
+        [
+            pf("tab", "Tab", choices=many_choices(webview.MAX_PROMPT_CHOICES + 1)),
+            mf(default_from="tab"),
+        ],
+    ),
+    ("multiple not last", [mf(), pf("b", "B")]),
+    ("multiple no choices", [pf(multiple=True, default=[])]),
+    ("multiple false no choices", [pf(multiple=False)]),
+    ("multiple not a bool", [mf(multiple=1)]),
+    ("no default or default_from", [pf(choices=THREE, multiple=True)]),
+    ("text default on multi", [mf(default="one")]),
+    ("list default without multiple", [pf(choices=THREE, default=["one"])]),
+    ("default not a choice", [mf(default=["nope"])]),
+    ("duplicate default", [mf(default=["one", "one"])]),
+    ("empty default entry", [mf(default=[""])]),
+    ("newline default entry", [mf(default=["a\nb"])]),
+    ("long default entry", [mf(default=["d" * (webview.MAX_PROMPT_TEXT + 1)])]),
+    (
+        "257 defaults",
+        [
+            mf(
+                choices=many_choices(MULTI + 1)[:MULTI],
+                default=[f"v{i}" for i in range(MULTI)] + ["v0"],
+            )
+        ],
+    ),
+    ("default not a list", [mf(default=5)]),
+    ("multiple with default_selected_tab", [mf(default_selected_tab=True)]),
+    ("default and default_from", [source(), mf(default=["one"], default_from="tab")]),
+    ("list fill without multi target", [source(a=["one"]), pf("name", "Name")]),
+    (
+        "list fill into text target",
+        [source(a=["one"]), pf("name", "Name", default_from="tab")],
+    ),
+    ("text fill into multi target", [source(a="text"), mf(default_from="tab")]),
+    ("fill value not a choice", [source(a=["nope"]), mf(default_from="tab")]),
+    ("duplicate fill", [source(a=["one", "one"]), mf(default_from="tab")]),
+    ("empty fill entry", [source(a=[""]), mf(default_from="tab")]),
+    (
+        "257 fill entries",
+        [
+            pf(
+                "tab",
+                "Tab",
+                choices=[{"value": "a", "label": "A", "fill": [f"v{i}" for i in range(MULTI + 1)]}],
+            ),
+            mf(choices=many_choices(MULTI), default_from="tab"),
+        ],
+    ),
+    ("non-text fill entry", [source(a=[5]), mf(default_from="tab")]),
+    (
+        "default_from with choices but not multiple",
+        [source(), pf("x", "X", choices=THREE, default_from="tab")],
+    ),
+]
+
+PROMPT_MULTI_SCHEMA_CANNOT_SEE = {
+    "multiple not last",
+    "default not a choice",
+    "list fill without multi target",
+    "list fill into text target",
+    "text fill into multi target",
+    "fill value not a choice",
+}
+
+
+@pytest.mark.parametrize(("label", "prompt"), PROMPT_MULTI_OK, ids=[p[0] for p in PROMPT_MULTI_OK])
+def test_a_valid_multi_prompt_passes_everywhere(label: str, prompt: list[Any]) -> None:
+    for _where, data in prompt_views(prompt):
+        validate_view(data)
+    validate_link({"command": "x.goto", "prompt": prompt})
+
+
+@pytest.mark.parametrize(
+    ("label", "prompt"), PROMPT_MULTI_BAD, ids=[p[0] for p in PROMPT_MULTI_BAD]
+)
+def test_an_invalid_multi_prompt_is_refused_everywhere(label: str, prompt: Any) -> None:
+    for _where, data in prompt_views(prompt):
+        with pytest.raises(ViewError, match="prompt"):
+            validate_view(data)
+    with pytest.raises(ViewError, match="prompt"):
+        validate_link({"command": "x.goto", "prompt": prompt})
+
+
+def test_a_multi_error_names_the_field() -> None:
+    with pytest.raises(ViewError, match=re.escape("menu[0].prompt[0].default[1]")):
+        validate_view(view(menu=[item(prompt=[mf(default=["one", "nope"])])]))
+    with pytest.raises(ViewError, match=re.escape("prompt[0].choices[0].fill[0]")):
+        validate_link({"command": "x", "prompt": [source(a=["nope"]), mf(default_from="tab")]})
+
+
+def test_the_multi_choices_constant() -> None:
+    assert webview.MAX_PROMPT_MULTI_CHOICES == 256
+
+
+def test_the_builder_makes_multi_fields() -> None:
+    builder = ViewBuilder(lambda text: [])
+    field = builder.prompt_field("p", "P", choices=[("a", "A"), ("b", "B")], multiple=True)
+    assert field["multiple"] is True
+    assert field["default"] == []
+    ticked = builder.prompt_field(
+        "p", "P", choices=[("a", "A")], multiple=True, default=("a",), required=False
+    )
+    assert ticked["default"] == ["a"]
+    assert ticked["required"] is False
+    fills = [("a", "A", ["x", "y"]), ("b", "B", "text")]
+    source_field = builder.prompt_field("t", "T", choices=fills)
+    assert source_field["choices"][0]["fill"] == ["x", "y"]
+    assert source_field["choices"][1]["fill"] == "text"
+    from_field = builder.prompt_field(
+        "p", "P", choices=[("x", "X"), ("y", "Y")], multiple=True, default_from="t"
+    )
+    assert "default" not in from_field
+    assert from_field["default_from"] == "t"
+    assert "multiple" not in builder.prompt_field("p", "P", choices=[("a", "A")])
+    assert "multiple" not in builder.prompt_field("p", "P", choices=[("a", "A")], multiple=False)
+
+
+def test_the_builder_copies_list_defaults_and_fills() -> None:
+    builder = ViewBuilder(lambda text: [])
+    values = ["a"]
+    field = builder.prompt_field("p", "P", choices=[("a", "A")], multiple=True, default=values)
+    values.append("b")
+    assert field["default"] == ["a"]
+    fill = ["a"]
+    field = builder.prompt_field("t", "T", choices=[("a", "A", fill)])
+    fill.append("b")
+    assert field["choices"][0]["fill"] == ["a"]
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"multiple": True}, r"prompt_field\.multiple: needs choices"),
+        (
+            {"choices": [("a", "A")], "multiple": True, "default_selected_tab": True},
+            r"prompt_field\.multiple: cannot be used with default_selected_tab",
+        ),
+        (
+            {"choices": [("a", "A")], "multiple": True, "default": "a"},
+            r"prompt_field\.default: must be a list with multiple",
+        ),
+        (
+            {"choices": [("a", "A")], "default": ["a"]},
+            r"prompt_field\.default: must be text without multiple",
+        ),
+    ],
+)
+def test_the_builder_refuses_bad_multi_fields(kwargs: dict[str, Any], message: str) -> None:
+    builder = ViewBuilder(lambda text: [])
+    with pytest.raises(ViewError, match=message):
+        builder.prompt_field("p", "P", **kwargs)
+
+
+def test_a_built_multi_view_validates_and_the_worst_case_fits() -> None:
+    builder = ViewBuilder(lambda text: [])
+    values = [f"channel_{i:03d}" for i in range(MULTI)]
+    tabs = [(f"tab{i}", f"Tab {i}", values) for i in range(webview.MAX_PROMPT_CHOICES)]
+    fields = [
+        builder.prompt_field("tab", "Tab", choices=tabs),
+        builder.prompt_field(
+            "ch", "Channels", choices=[(v, v) for v in values], multiple=True, default_from="tab"
+        ),
+    ]
+    data = builder.view(
+        builder.text("hi"), menu=[builder.menu_item("Edit", "x.edit", ["a"], prompt=fields)]
+    )
+    validate_view(data)
+    assert len(json.dumps(data, separators=(",", ":")).encode()) <= webview.MAX_VIEW_BYTES

@@ -324,3 +324,24 @@ def test_the_socket_schema_accepts_fill_and_default_from_and_refuses_bad_ones() 
         dict(tab, choices=[{"value": "a", "label": "A", "fill": 5}]),
     ):
         assert errors(DEFS["output"], _output([_span(link={**GOTO, "prompt": [bad]})]), ROOT)
+
+
+# --- prompt multi-select (#1086) ---
+
+
+def test_the_socket_schema_accepts_multi_fields_and_refuses_bad_ones() -> None:
+    def many(count: int) -> list[dict[str, str]]:
+        return [{"value": f"v{i}", "label": f"L{i}"} for i in range(count)]
+
+    def check(field: dict[str, Any]) -> list[str]:
+        link = {**GOTO, "prompt": [field]}
+        return errors(DEFS["output"], _output([_span(link=link)]), ROOT)
+
+    multi = {"name": "p", "label": "P", "multiple": True, "default": ["v0"], "choices": many(256)}
+    assert check(multi) == []
+    assert check({**multi, "choices": many(257)})
+    assert check({**multi, "default": [5]})
+    assert check({**multi, "multiple": "yes"})
+    tab = {"name": "t", "label": "T", "choices": [{"value": "a", "label": "A", "fill": ["x"]}]}
+    assert check(tab) == []
+    assert check({**tab, "choices": [{"value": "a", "label": "A", "fill": [5]}]})

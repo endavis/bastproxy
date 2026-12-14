@@ -99,8 +99,10 @@ def errors(schema: dict[str, Any], value: Any, root: dict[str, Any] | None = Non
         matches = sum(1 for option in schema["oneOf"] if not errors(option, value, root))
         if matches != 1:
             found.append(f"matches {matches} of the oneOf options, not exactly 1")
-    if "type" in schema and not _type_ok(schema["type"], value):
-        return [*found, f"is not of type {schema['type']}"]
+    if "type" in schema:
+        kinds = schema["type"] if isinstance(schema["type"], list) else [schema["type"]]
+        if not any(_type_ok(kind, value) for kind in kinds):
+            return [*found, f"is not of type {schema['type']}"]
     if "const" in schema and not _same(schema["const"], value):
         found.append(f"is not {schema['const']!r}")
     if "enum" in schema and not any(_same(option, value) for option in schema["enum"]):
