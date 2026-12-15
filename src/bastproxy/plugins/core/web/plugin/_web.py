@@ -27,6 +27,7 @@ from bastproxy.plugins.core.commands import AddCommand, AddParser, CommandResult
 from bastproxy.plugins.core.events import RegisterToEvent
 from bastproxy.plugins.core.web.libs._auth import FormTokens, LoginLimiter
 from bastproxy.plugins.core.web.libs._call import Calls
+from bastproxy.plugins.core.web.libs._ping import Pings
 from bastproxy.plugins.core.web.libs._proxyclient import (
     OutputBuffer,
     SocketClients,
@@ -108,6 +109,7 @@ class WebPlugin(BasePlugin):
         self.requests = RequestTable()
         # a lazy lookup: self.requests is replaced when the plugin reloads
         self.socket_requests = Requests(self.server.sockets, lambda: self.requests)
+        self.socket_pings = Pings(self.server.sockets)
         # lazy lookups: self.routes and self.subscriptions are replaced when the plugin reloads
         self.tab_selections = TabSelections(
             self.server.sockets,
@@ -361,6 +363,11 @@ class WebPlugin(BasePlugin):
     def _phook_close_requests(self) -> None:
         """Drop the handler of the request message."""
         self.socket_requests.close()
+
+    @RegisterPluginHook("uninitialize", priority=13)
+    def _phook_close_pings(self) -> None:
+        """Drop the handler of the ping message."""
+        self.socket_pings.close()
 
     @RegisterPluginHook("uninitialize", priority=11)
     def _phook_close_socket_clients(self) -> None:

@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from bastproxy.plugins.core.web.libs._ping import Pings
 from bastproxy.plugins.core.web.libs._request import Requests, RequestTable
 from bastproxy.plugins.core.web.plugin._web import WebPlugin
 
@@ -29,6 +30,7 @@ async def stub(tmp_path: Path) -> AsyncIterator[Any]:
     plugin: Any = _Stub(tmp_path)
     plugin.requests = RequestTable()
     plugin.socket_requests = Requests(plugin.server.sockets, lambda: plugin.requests)
+    plugin.socket_pings = Pings(plugin.server.sockets)
     yield plugin
     plugin.server.close()
     await plugin.server.wait_closed()
@@ -81,6 +83,12 @@ def test_close_drops_the_request_handler(stub: Any) -> None:
     assert "request" in stub.server.sockets.handlers
     WebPlugin._phook_close_requests(stub)
     assert "request" not in stub.server.sockets.handlers
+
+
+def test_close_drops_the_ping_handler(stub: Any) -> None:
+    assert "ping" in stub.server.sockets.handlers
+    WebPlugin._phook_close_pings(stub)
+    assert "ping" not in stub.server.sockets.handlers
 
 
 def test_requests_are_saved_on_reload() -> None:
