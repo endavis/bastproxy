@@ -162,6 +162,59 @@ def test_a_completed_run_passes_the_step(tmp_path: Path) -> None:
     assert "stub mutmut output" in log.read_text(encoding="utf-8")
 
 
+def _mutmut_script() -> str:
+    return str(_steps()[_mutmut_run_index()]["run"])
+
+
+def test_mutmut_parallelism_is_bounded() -> None:
+    """mutmut starts one child per CPU; the 2026-12-13 runner was lost 52 minutes in (#1088)."""
+    match = re.search(r"mutmut run\b[^\n|]*--max-children[ =](\d+)", _mutmut_script())
+
+    assert match, "mutmut run has no --max-children"
+    assert 1 <= int(match.group(1)) < 4
+
+
+def test_mutmut_failure_is_not_masked_by_the_pipe() -> None:
+    """The progress pipe must not swallow the exit status (#873)."""
+    lines = [ln for ln in _mutmut_script().splitlines() if "mutmut run" in ln and "|" in ln]
+
+    assert lines, "the mutmut line no longer streams its output"
+    code = [ln for ln in _mutmut_script().splitlines() if not ln.lstrip().startswith("#")]
+    assert not any("|| true" in ln for ln in code)
+    assert "PIPESTATUS[0]" in _mutmut_script() or "pipefail" in _mutmut_script()
+
+
+@needs_bash
+def test_progress_is_streamed_to_the_log_and_kept_raw(tmp_path: Path) -> None:
+    """A lost runner must leave mutmut's progress in the job log (#1088)."""
+    stub = (
+        "#!/bin/bash\n"
+        "printf 'starting\\n'\n"
+        "printf '\\r1/100 killed\\r2/100 killed\\n'\n"
+        "printf 'Running mutation testing\\n'\n"
+        "echo 'done'\n"
+    )
+    result = _run_script(tmp_path, _mutmut_run_index(), stub)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "starting" in result.stdout
+    assert "1/100 killed" in result.stdout
+    assert "Running mutation testing" not in result.stdout
+    raw = (tmp_path / "tmp" / "mutmut-run-raw.log").read_text(encoding="utf-8")
+    assert "Running mutation testing" in raw
+    assert "2/100 killed" in raw
+
+
+@needs_bash
+def test_resources_are_logged_before_and_after_the_run(tmp_path: Path) -> None:
+    """Memory and disk use around the run are the evidence a lost runner needs (#1088)."""
+    result = _run_step(tmp_path, mutmut_status=1)
+
+    assert "Resources before mutmut" in result.stdout
+    assert "Resources after mutmut" in result.stdout
+    assert result.stdout.index("Resources after") < result.stdout.index("::error::")
+
+
 def test_nothing_turns_a_failed_step_green() -> None:
     """``continue-on-error`` would undo the step's failure at the job level."""
     assert not _steps()[_mutmut_run_index()].get("continue-on-error")

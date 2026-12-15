@@ -58,14 +58,53 @@ jobs:
         # #987: mutmut generates ~35,235 mutants for src/; a 120-minute limit cut
         # every run since 2026-11-08. 330 stays inside the 360-minute job limit
         # (the job sets no timeout of its own, so the default 360 applies).
+        #
+        # #1088: the 2026-12-13 run lost its runner 52 minutes in and left no
+        # log. mutmut starts one child per CPU, 4 on this 4 vCPU / 16 GB
+        # runner; the cause is unconfirmed, memory exhaustion is the suspect.
+        # `--max-children 3` leaves one CPU and a quarter of the memory free
+        # for the runner agent. It still fits the 330 minutes: 3 children give
+        # 990 child-minutes, about 1.7 s for each of the ~35,235 mutants.
         timeout-minutes: 330
         run: |
           mkdir -p tmp
+          echo "=== Resources before mutmut ==="
+          free -m
+          df -h
+          # The log shows mutmut's progress as it runs, so a lost runner still
+          # leaves it up to the point of death. tmp/mutmut-run-raw.log keeps the
+          # raw output for the Mutation results step. mutmut draws its spinner
+          # with \r, so the streamed copy puts each update on its own line, drops
+          # the repeating spinner phrases, and shows the progress counter line
+          # once a minute.
+          stream_progress() {
+            local last=-60 line
+            tr '\r' '\n' \
+              | grep -a --line-buffered -v '^[[:space:]]*$' \
+              | grep -avE 'Generating mutants|Running stats|Running clean tests|Running mutation testing|Running forced fail test' \
+              | while IFS= read -r line; do
+                  if [[ "$line" =~ [0-9]+/[0-9]+ ]]; then
+                    if (( SECONDS - last >= 60 )); then
+                      echo "[$(date -u +%H:%M:%S)] $line"
+                      last=$SECONDS
+                    fi
+                  else
+                    echo "$line"
+                  fi
+                done
+          }
           # Surviving mutants do not fail this step. mutmut exits non-zero only
           # when it cannot test the mutants at all, as when its stats run fails.
           # This line used to end in `|| true`, which kept the job green through
-          # months of runs that checked no mutant (#873).
-          if ! uv run mutmut run > tmp/mutmut-run-raw.log 2>&1; then
+          # months of runs that checked no mutant (#873). The pipe would hide
+          # mutmut's exit status, so it is read from PIPESTATUS, not the
+          # pipeline's own status.
+          uv run mutmut run --max-children 3 2>&1 | tee tmp/mutmut-run-raw.log | stream_progress
+          mutmut_status=${PIPESTATUS[0]}
+          echo "=== Resources after mutmut ==="
+          free -m
+          df -h
+          if [ "$mutmut_status" -ne 0 ]; then
             echo "::error::mutmut could not test the mutants. The Mutation results step prints its log."
             exit 1
           fi
