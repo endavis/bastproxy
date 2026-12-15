@@ -66,7 +66,7 @@ jobs:
         # for the runner agent. It still fits the 330 minutes: 3 children give
         # 990 child-minutes, about 1.7 s for each of the ~35,235 mutants.
         #
-        # #1088: the branch run 49524892780 of 2026-12-14 reached 9517/39845
+        # #1088: the branch run 49524892780 of 2026-12-15 reached 9517/39845
         # mutants before the runner was lost, and no memory reading exists near
         # the end; the cause is unconfirmed. Two additions record and limit it:
         # - `ulimit -v 4194304` caps the virtual memory of each process the step
