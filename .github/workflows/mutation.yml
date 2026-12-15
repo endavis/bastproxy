@@ -65,6 +65,17 @@ jobs:
         # `--max-children 3` leaves one CPU and a quarter of the memory free
         # for the runner agent. It still fits the 330 minutes: 3 children give
         # 990 child-minutes, about 1.7 s for each of the ~35,235 mutants.
+        #
+        # #1088: the branch run 49524892780 of 2026-12-14 reached 9517/39845
+        # mutants before the runner was lost, and no memory reading exists near
+        # the end; the cause is unconfirmed. Two additions record and limit it:
+        # - `ulimit -v 4194304` caps the virtual memory of each process the step
+        #   starts, mutmut's test children included, at 4 GiB, so a runaway mutant
+        #   is killed instead of the runner. Three children at the cap stay under
+        #   the runner's 16 GB. The test suite passed under caps of 4 GiB and
+        #   2 GiB when run locally, so 4 GiB leaves it room.
+        # - A background sampler logs `free -m` and the five largest processes
+        #   by RSS every 60 s, so the log shows memory up to the point of death.
         timeout-minutes: 330
         run: |
           mkdir -p tmp
@@ -99,8 +110,37 @@ jobs:
           # months of runs that checked no mutant (#873). The pipe would hide
           # mutmut's exit status, so it is read from PIPESTATUS, not the
           # pipeline's own status.
+          #
+          # The sampler is stopped by its PID: the step kills no process it did
+          # not start. MEM_SAMPLE_INTERVAL is only for the tests.
+          SAMPLE_INTERVAL=${MEM_SAMPLE_INTERVAL:-60}
+          sample_memory() {
+            local sleep_pid=""
+            trap '[ -n "$sleep_pid" ] && kill "$sleep_pid" 2>/dev/null; exit 0' TERM
+            while true; do
+              echo "=== Memory sample $(date -u +%H:%M:%S) ==="
+              free -m
+              ps -eo pid,rss,etime,args --sort=-rss | head -6 | cut -c1-160
+              sleep "$SAMPLE_INTERVAL" &
+              sleep_pid=$!
+              wait "$sleep_pid"
+            done
+          }
+          stop_sampler() {
+            if [ -n "${sampler_pid:-}" ]; then
+              kill "$sampler_pid" 2>/dev/null || :
+              wait "$sampler_pid" 2>/dev/null || :
+              sampler_pid=""
+            fi
+          }
+          sample_memory &
+          sampler_pid=$!
+          trap stop_sampler EXIT
+          echo "memory sampler pid ${sampler_pid}"
+          ulimit -v 4194304
           uv run mutmut run --max-children 3 2>&1 | tee tmp/mutmut-run-raw.log | stream_progress
           mutmut_status=${PIPESTATUS[0]}
+          stop_sampler
           echo "=== Resources after mutmut ==="
           free -m
           df -h

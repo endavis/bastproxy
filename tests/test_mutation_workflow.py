@@ -324,3 +324,91 @@ def test_report_reads_the_uploaded_artifact() -> None:
     assert f"{download['with']['path']}/mutmut-results.txt" in run["run"]
     assert upload["with"]["path"].endswith("mutmut-results.txt")
     assert {"GH_TOKEN", "GH_REPO", "RUN_URL", "OWNER"} <= set(run["env"])
+
+
+def _code_lines(script: str) -> list[str]:
+    return [ln for ln in script.splitlines() if not ln.lstrip().startswith("#")]
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def _sampler_pid(result: subprocess.CompletedProcess[str]) -> int:
+    match = re.search(r"memory sampler pid (\d+)", result.stdout)
+    assert match, f"the step does not log the sampler's pid:\n{result.stdout}"
+    return int(match.group(1))
+
+
+def test_mutmut_children_get_a_memory_cap_before_mutmut_runs() -> None:
+    """A runaway mutant must hit a limit, not the runner (#1088)."""
+    code = _code_lines(_mutmut_script())
+    caps = [i for i, ln in enumerate(code) if re.match(r"\s*ulimit -v \d+\s*$", ln)]
+    runs = [i for i, ln in enumerate(code) if "mutmut run" in ln]
+
+    assert caps, "no `ulimit -v` in the step"
+    assert caps[0] < runs[0]
+    kb = int(code[caps[0]].split()[-1])
+    # Above what the test suite needs (it passes under 2 GiB), and three children
+    # at the cap fit the 16 GB runner.
+    assert 2 * 1024 * 1024 <= kb <= 5 * 1024 * 1024
+
+
+@needs_bash
+def test_the_stub_mutmut_runs_under_the_cap(tmp_path: Path) -> None:
+    """The limit reaches the process that runs mutmut."""
+    stub = '#!/bin/bash\necho "STUB_ULIMIT=$(ulimit -v)"\n'
+    result = _run_script(tmp_path, _mutmut_run_index(), stub)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    match = re.search(r"STUB_ULIMIT=(\w+)", result.stdout)
+    assert match, result.stdout
+    assert match.group(1).isdigit()
+    assert 2 * 1024 * 1024 <= int(match.group(1)) <= 5 * 1024 * 1024
+
+
+@needs_bash
+def test_memory_is_sampled_while_mutmut_runs(tmp_path: Path) -> None:
+    """The log shows free memory and the biggest processes during the run (#1088)."""
+    stub = "#!/bin/bash\necho 'stub start'\nsleep 1.5\necho 'stub end'\n"
+    result = _run_script(tmp_path, _mutmut_run_index(), stub, {"MEM_SAMPLE_INTERVAL": "0.3"})
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    out = result.stdout
+    # The progress filter buffers the stub's own lines, so place the samples
+    # between the resource readings that bracket the run instead.
+    start, end = out.index("Resources before"), out.index("Resources after")
+    samples = [m.start() for m in re.finditer(r"=== Memory sample ", out)]
+    assert len([s for s in samples if start < s < end]) >= 3, out
+    assert re.search(r"^\s*PID\s+RSS\s+ELAPSED\s+COMMAND", out, re.MULTILINE), out
+    assert out.count("Mem:") >= 5  # free -m: before, after and in samples
+
+
+@needs_bash
+def test_the_sampler_starts_before_mutmut(tmp_path: Path) -> None:
+    result = _run_script(tmp_path, _mutmut_run_index(), "#!/bin/bash\necho 'stub start'\n")
+
+    assert result.stdout.index("memory sampler pid") < result.stdout.index("stub start")
+
+
+@needs_bash
+@pytest.mark.parametrize("status", [0, 1])
+def test_the_sampler_is_gone_when_the_step_ends(tmp_path: Path, status: int) -> None:
+    """The step must neither hang on the sampler nor leave it running."""
+    result = _run_step(tmp_path, mutmut_status=status)
+
+    assert result.returncode == (1 if status else 0), result.stdout + result.stderr
+    assert not _pid_alive(_sampler_pid(result))
+
+
+def test_the_step_kills_no_process_by_name() -> None:
+    """Another job's or the owner's process could share a name; kill by PID only."""
+    script = "\n".join(_code_lines(_mutmut_script()))
+
+    assert "pkill" not in script
+    assert "killall" not in script
+    assert "pgrep" not in script
