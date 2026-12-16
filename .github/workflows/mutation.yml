@@ -42,9 +42,15 @@ jobs:
               bastproxy.libs.net.address.*
               bastproxy.libs.net.inflate.*
               bastproxy.libs.net.publicip.*
+          # Run 49640903382: the one net-telnet shard of these six modules took
+          # 4 h 39 min of the 330-minute step limit, and from 21:51 to 01:12 the
+          # memory samples show only negotiation mutants running (3 minutes each
+          # for the slowest). So negotiation is a shard of its own, and the other
+          # five modules (1,317 of the 2,053 mutants) are the other.
+          - shard: net-negotiation
+            globs: bastproxy.libs.net.negotiation.*
           - shard: net-telnet
             globs: >-
-              bastproxy.libs.net.negotiation.*
               bastproxy.libs.net.telopt.*
               bastproxy.libs.net.oob.*
               bastproxy.libs.net.ntfy.*

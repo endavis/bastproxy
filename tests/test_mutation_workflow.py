@@ -518,6 +518,20 @@ def test_libs_net_is_kept_apart_from_the_rest() -> None:
     assert sum(1 for s in _shards() if _globs(s)[0].startswith("bastproxy.libs.net.")) > 1
 
 
+def test_the_slowest_net_module_runs_in_a_shard_of_its_own() -> None:
+    """Run 49640903382: net-telnet took 4 h 39 min, nearly all of it negotiation mutants.
+
+    From 21:51 to 01:12 the memory samples show only `negotiation` mutants running, so
+    the module is its own shard and the other telnet modules share another.
+    """
+    by_shard = {shard["shard"]: _globs(shard) for shard in _shards()}
+    assert by_shard["net-negotiation"] == ["bastproxy.libs.net.negotiation.*"]
+    assert "bastproxy.libs.net.negotiation.*" not in by_shard["net-telnet"]
+    assert {"bastproxy.libs.net.telopt.*", "bastproxy.libs.net.oob.*"} <= set(
+        by_shard["net-telnet"]
+    )
+
+
 def _stub_recording_args(tmp_path: Path) -> str:
     return f'#!/bin/bash\nprintf \'%s\\n\' "$@" > "{tmp_path / "args.txt"}"\n'
 
