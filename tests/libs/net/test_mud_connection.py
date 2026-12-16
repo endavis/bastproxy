@@ -14,6 +14,7 @@ from bastproxy.libs.net.mud import (
     MudTelnetClient,
     MudTelnetReader,
 )
+from tests.libs.net.clients import wait_until
 
 Handler = Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]]
 
@@ -65,23 +66,29 @@ async def test_patched_readline_splits_on_separator(separator: bytes) -> None:
     assert lines == ["one" + expected_sep, "two" + expected_sep, "three"]
 
 
+#: How long to keep collecting after the client's answer, to catch anything it sends behind it.
+QUIET = 0.3
+
+
 async def _negotiate_and_collect(offer: bytes) -> bytes:
-    """Offer an option to the client and return all bytes the server received."""
+    """Offer an option to the client and return all bytes the server received.
+
+    Waits for the client's answer to the offer, then for ``QUIET`` more seconds, so a stray
+    ``WILL``/``DONT`` or a hello behind the answer would still be collected.
+    """
     received = bytearray()
 
     async def handler(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
         w.write(IAC + WILL + offer)
         await w.drain()
-        try:
-            while data := await asyncio.wait_for(r.read(4096), 1.0):
-                received.extend(data)
-        except TimeoutError:
-            pass
+        while data := await r.read(4096):
+            received.extend(data)
         w.close()
 
     async with raw_server(handler) as port:
         _, writer = await _connect(port)
-        await asyncio.sleep(1.2)
+        await wait_until(lambda: IAC + DO + offer in received or IAC + DONT + offer in received)
+        await asyncio.sleep(QUIET)
         writer.close()
     return bytes(received)
 

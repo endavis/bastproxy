@@ -357,8 +357,11 @@ async def test_disconnect_event_raised_once_when_a_task_fails(
 
     monkeypatch.setattr(conn, "mud_read", failing_read)
 
+    release = asyncio.Event()
+
     async def handler(_r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
-        await asyncio.sleep(1)
+        # hold the link open until the test has seen the disconnect event
+        await asyncio.wait_for(release.wait(), TIMEOUT)
         w.close()
 
     async with raw_server(handler) as port:
@@ -368,6 +371,7 @@ async def test_disconnect_event_raised_once_when_a_task_fails(
             until(lambda: any(r[0] == mud_mod.MUD_DISCONNECT_EVENT for r in raised)), TIMEOUT
         )
         await asyncio.sleep(0.1)
+        release.set()
 
     assert raised == [
         (mud_mod.MUD_CONNECT_EVENT, {}, True),

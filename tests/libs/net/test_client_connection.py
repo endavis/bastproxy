@@ -271,7 +271,9 @@ async def test_client_telnet_handler_full_lifecycle(
 
         # the client hangs up: handler unregisters and the writer is closed
         writer.close()
-        await asyncio.wait_for(done.wait(), TIMEOUT + 3)
+        # the handler ends with a fixed one second sleep after it has unregistered, so wait for
+        # the unregistration itself
+        await wait_for(lambda: fake_api.calls[-1][0] == "plugins.core.clients:client.remove")
         assert conn.connected is False
         assert fake_api.calls[-1][0] == "plugins.core.clients:client.remove"
     finally:
@@ -336,7 +338,10 @@ async def test_client_telnet_handler_banned_client_is_closed(
         async with asyncio.timeout(TIMEOUT):
             while b"banned" not in data:
                 data += await reader.read(4096)
-        await asyncio.wait_for(done.wait(), TIMEOUT + 3)
+        # the handler closes the link right after refusing the client, then sleeps one second
+        async with asyncio.timeout(TIMEOUT):
+            while await reader.read(4096):
+                pass
         assert "plugins.core.clients:client.add" not in fake_api.names()
         assert sent == []
     finally:

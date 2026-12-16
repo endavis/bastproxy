@@ -95,7 +95,7 @@ async def test_client_byte_counters_are_live_on_a_real_link() -> None:
         await scripted.wait_for(lambda: len(proxy.connections) > 0)
         conn = proxy.connections[0]
         await wait_until(lambda: conn.bytes_sent > 0)
-        await asyncio.sleep(0.5)
+        await wait_until(lambda: proxy.negotiation_settled(0))
         before = conn.bytes_received
         scripted.send(b"hello\r\n")
         await wait_until(lambda: conn.bytes_received > before)

@@ -274,6 +274,17 @@ class ProxyServer:
         PROTOCOLS.client_gone(self.connections[index])
         WINDOW_SIZE.client_gone(self.connections[index])
 
+    def negotiation_settled(self, index: int) -> bool:
+        """True once the i-th connection's initial negotiation is over.
+
+        The advanced offers are out (``_advanced``) and every ``DO``/``WILL`` it sent has been
+        answered. A pending ``SB`` stays: the scripted client never answers ``SB TTYPE SEND``.
+        """
+        pending = self.writers[index].pending_option
+        return bool(self.protocol_of(index)._advanced) and not any(
+            value for key, value in pending.items() if key[:1] != SB
+        )
+
     async def shell(self, reader: Any, writer: Any) -> None:
         """Write queued text to the client until told to stop."""
         queue: asyncio.Queue[str | None] = asyncio.Queue()
@@ -300,13 +311,13 @@ class ProxyServer:
         await client.connect(self.port)
         await client.wait_for(lambda: len(self.writers) > before)
         # let the server's initial negotiation finish
-        await asyncio.sleep(0.5)
+        await wait_until(lambda: self.negotiation_settled(before))
         return client
 
 
 @asynccontextmanager
 async def proxy_server(
-    connections: bool = False, *, compression: bool = True, connect_maxwait: float = 0.3
+    connections: bool = False, *, compression: bool = True, connect_maxwait: float = 0.1
 ) -> AsyncIterator[ProxyServer]:
     """Run ``create_server`` as the listeners do, with ``compression=True`` unless told not to."""
     proxy = ProxyServer(connections)
@@ -347,6 +358,11 @@ class ScriptedMud:
 
         task = asyncio.create_task(collect())
         self._tasks.append(task)
+        # the script's own task too, so teardown cancels a script still sleeping or reading and
+        # ``Server.wait_closed`` does not wait for it
+        handler = asyncio.current_task()
+        if handler is not None:
+            self._tasks.append(handler)
         try:
             await self.script(self, writer)
         finally:
