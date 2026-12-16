@@ -727,3 +727,82 @@ def test_the_options_prompt_example_ships() -> None:
     assert choices[1]["options"] == ["three"]
     assert "options" not in choices[2]
     validate_view(examples()["prompt.json"])
+
+
+# --- prompt colour field (#1102) ---
+
+
+def test_the_colour_pattern_in_the_schema_equals_the_code() -> None:
+    then = SCHEMA["$defs"]["promptfield"]["allOf"][1]["then"]
+    assert then["properties"]["default"]["pattern"] == f"^(?:{webview.PROMPT_COLOUR_PATTERN})$"
+    assert SCHEMA["$defs"]["promptfield"]["properties"]["kind"] == {
+        "enum": list(webview.PROMPT_FIELD_KINDS)
+    }
+
+
+def test_the_colour_prompt_example_ships() -> None:
+    data = examples()["prompt.json"]
+    assert len(data["menu"]) == 7
+    field = data["body"][0]["lines"][1]["spans"][0]["link"]["prompt"][0]
+    assert field["kind"] == "colour"
+    assert webview.PROMPT_COLOUR_RE.fullmatch(field["default"])
+    validate_view(data)
+    assert CHECKER.is_valid(data)
+
+
+def colour_field(**extra: Any) -> dict[str, Any]:
+    return test_webview.colour(**extra)
+
+
+@pytest.mark.parametrize("code", test_webview.COLOUR_CODES)
+def test_a_valid_colour_field_passes_the_schema(code: str) -> None:
+    for _where, data in test_webview.prompt_views([colour_field(default=code)]):
+        assert CHECKER.is_valid(data)
+
+
+def test_a_colour_field_with_colour_default_from_passes_the_schema() -> None:
+    prompt = [
+        test_webview.pf("tab", "Tab", choices=test_webview.COLOUR_SOURCE),
+        colour_field(default_from="tab"),
+    ]
+    for _where, data in test_webview.prompt_views(prompt):
+        assert CHECKER.is_valid(data)
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        [colour_field(default="@r", kind="other")],
+        [colour_field()],
+        [colour_field(default="@r", required=False)],
+        [colour_field(default="@r", choices=test_webview.CHOICES)],
+        [colour_field(default="@r", multiple=True)],
+        [colour_field(default="@r", default_selected_tab=True)],
+        [colour_field(default="@x256")],
+        [colour_field(default="@z")],
+        [colour_field(default="red")],
+        [colour_field(default=["@r"])],
+    ],
+)
+def test_a_bad_colour_field_fails_the_schema_and_the_validator(prompt: list[Any]) -> None:
+    for _where, data in test_webview.prompt_views(prompt):
+        with pytest.raises(ViewError):
+            validate_view(data)
+        assert not CHECKER.is_valid(data)
+
+
+def test_the_schema_cannot_see_a_colour_fill_that_is_not_a_colour_code() -> None:
+    source = [{"value": "a", "label": "A", "fill": "red"}]
+    prompt = [test_webview.pf("tab", "Tab", choices=source), colour_field(default_from="tab")]
+    for _where, data in test_webview.prompt_views(prompt):
+        with pytest.raises(ViewError):
+            validate_view(data)
+        assert CHECKER.is_valid(data)
+
+
+def test_a_colour_field_built_by_the_builder_passes_the_schema() -> None:
+    builder = ViewBuilder(colour_spans)
+    field = builder.prompt_field("c", "Colour", kind="colour", default="@x123")
+    result = builder.view(builder.text("a"), menu=[builder.menu_item("Go", "x.go", prompt=[field])])
+    validate_view(result)
+    assert CHECKER.is_valid(json.loads(json.dumps(result)))
