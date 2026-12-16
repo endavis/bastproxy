@@ -662,8 +662,10 @@ class WebPlugin(BasePlugin):
                          ``title``), ``fields`` (list of ``{name, label}`` to show, the rest
                          hidden), ``countdown`` (list of field names holding an end time in
                          epoch seconds), ``open_on_change`` (bool: open the topic's window
-                         when its data changes), ``empty`` (text shown for empty or null
-                         data). Unknown keys or bad types refuse the provider
+                         when its data changes), ``open_on_first_view`` (bool: open the
+                         window the first time the topic has data, never again on its own;
+                         not both true with ``open_on_change``), ``empty`` (text shown for empty
+                         or null data). Unknown keys or bad types refuse the provider
 
         The topic is the path without the leading /data/ and with . for /. Returns the
         topic, or None (and logs an error) when the provider is refused.

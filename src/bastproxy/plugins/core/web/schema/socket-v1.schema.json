@@ -567,13 +567,31 @@
         "open_on_change": {
           "type": "boolean"
         },
+        "open_on_first_view": {
+          "description": "Suggests a client open the topic's window the first time the topic has data and never again on its own. Not allowed together with open_on_change true.",
+          "type": "boolean"
+        },
         "empty": {
           "description": "Text to show when the snapshot is empty or null.",
           "type": "string",
           "minLength": 1
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "not": {
+        "required": [
+          "open_on_change",
+          "open_on_first_view"
+        ],
+        "properties": {
+          "open_on_change": {
+            "const": true
+          },
+          "open_on_first_view": {
+            "const": true
+          }
+        }
+      }
     },
     "output": {
       "description": "One line of output as spans; record is the line's id. A span of a line the proxy made may carry a link: a click runs it as a call. MUD output never has one.",
