@@ -36,6 +36,8 @@ from bastproxy.libs.net.server import CustomTelnetServer, create_server
 IS = b"\x00"
 SEND = b"\x01"
 Cmd = tuple[bytes, bytes]
+#: How long the link must be silent to count as settled.
+QUIET = 0.1
 
 
 def _parse(data: bytes) -> tuple[list[Cmd], list[bytes], bool]:
@@ -80,14 +82,18 @@ async def _run(ttype: bytes, *, naws: tuple[int, int] | None = None) -> _Result:
     login = asyncio.Event()
     finish = asyncio.Event()
     done = asyncio.Event()
+    started = asyncio.Event()  # the shell is running: the server's initial negotiation is over
+    logged_in = asyncio.Event()  # the shell has written what it sends at login
 
     async def shell(_reader: Any, writer: Any) -> None:
         # What client_telnet_handler / ClientConnection do around login.
         writer.iac(WILL, ECHO)
+        started.set()
         await login.wait()
         writer.iac(WONT, ECHO)
         writer.send_ga()
         await writer.drain()
+        logged_in.set()
         await finish.wait()
         result.server_rows_cols = (writer.get_extra_info("rows"), writer.get_extra_info("cols"))
         result.protocol = writer.protocol
@@ -134,33 +140,35 @@ async def _run(ttype: bytes, *, naws: tuple[int, int] | None = None) -> _Result:
         return out
 
     try:
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + 1.0
-        # Run the negotiation, then log in, then read to the end.
-        while loop.time() < deadline:
-            try:
-                chunk = await asyncio.wait_for(reader.read(4096), 0.1)
-            except TimeoutError:
-                continue
-            if not chunk:
-                break
-            result.raw += chunk
-            buf += chunk
-            cmds, subs, _ = _parse(buf)
-            buf = b""
-            writer.write(reply(cmds, subs))
-            await writer.drain()
-        result.before_login = result.raw
-        login.set()
-        await asyncio.sleep(0.2)
-        while True:
-            try:
-                chunk = await asyncio.wait_for(reader.read(4096), 0.1)
-            except TimeoutError:
-                break
-            if not chunk:
-                break
-            result.raw += chunk
+        # Run the negotiation until the shell has started and the link has been quiet for a
+        # short window, then log in, then read until it is quiet again.
+        async with asyncio.timeout(5):
+            while True:
+                try:
+                    chunk = await asyncio.wait_for(reader.read(4096), QUIET)
+                except TimeoutError:
+                    if started.is_set():
+                        break
+                    continue
+                if not chunk:
+                    break
+                result.raw += chunk
+                buf += chunk
+                cmds, subs, _ = _parse(buf)
+                buf = b""
+                writer.write(reply(cmds, subs))
+                await writer.drain()
+            result.before_login = result.raw
+            login.set()
+            await logged_in.wait()
+            while True:
+                try:
+                    chunk = await asyncio.wait_for(reader.read(4096), QUIET)
+                except TimeoutError:
+                    break
+                if not chunk:
+                    break
+                result.raw += chunk
         finish.set()
         await asyncio.wait_for(done.wait(), 5)
     finally:
