@@ -382,6 +382,9 @@
         },
         {
           "$ref": "#/$defs/pong"
+        },
+        {
+          "$ref": "#/$defs/window_action"
         }
       ]
     },
@@ -1128,6 +1131,182 @@
         }
       },
       "additionalProperties": false
+    },
+    "windowPosition": {
+      "description": "Where a window goes on the client's screen.",
+      "enum": [
+        "top_left",
+        "top",
+        "top_right",
+        "left",
+        "center",
+        "right",
+        "bottom_left",
+        "bottom",
+        "bottom_right"
+      ]
+    },
+    "window_action": {
+      "description": "A plugin acts on its own window in this client: show, hide or set an option. An event, not state, so a client that does not support the action ignores it. Sent to every open socket, view-only ones included; there is no reply. The topic is that of the plugin's provider. Documented in docs/web-server.md (Client socket) and ADR-0025.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "v",
+            "type",
+            "topic",
+            "action"
+          ],
+          "properties": {
+            "v": {
+              "$ref": "#/$defs/version"
+            },
+            "type": {
+              "const": "window_action"
+            },
+            "topic": {
+              "type": "string",
+              "minLength": 1
+            },
+            "action": {
+              "enum": [
+                "show",
+                "hide",
+                "toggle",
+                "front",
+                "back"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "v",
+            "type",
+            "topic",
+            "action"
+          ],
+          "properties": {
+            "v": {
+              "$ref": "#/$defs/version"
+            },
+            "type": {
+              "const": "window_action"
+            },
+            "topic": {
+              "type": "string",
+              "minLength": 1
+            },
+            "action": {
+              "enum": [
+                "shade",
+                "lock",
+                "titlebar",
+                "tabline",
+                "resize",
+                "header_shade"
+              ]
+            },
+            "value": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "v",
+            "type",
+            "topic",
+            "action",
+            "value"
+          ],
+          "properties": {
+            "v": {
+              "$ref": "#/$defs/version"
+            },
+            "type": {
+              "const": "window_action"
+            },
+            "topic": {
+              "type": "string",
+              "minLength": 1
+            },
+            "action": {
+              "const": "max_lines"
+            },
+            "value": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "v",
+            "type",
+            "topic",
+            "action",
+            "value"
+          ],
+          "properties": {
+            "v": {
+              "$ref": "#/$defs/version"
+            },
+            "type": {
+              "const": "window_action"
+            },
+            "topic": {
+              "type": "string",
+              "minLength": 1
+            },
+            "action": {
+              "const": "max_tabs"
+            },
+            "value": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "v",
+            "type",
+            "topic",
+            "action",
+            "value"
+          ],
+          "properties": {
+            "v": {
+              "$ref": "#/$defs/version"
+            },
+            "type": {
+              "const": "window_action"
+            },
+            "topic": {
+              "type": "string",
+              "minLength": 1
+            },
+            "action": {
+              "const": "position"
+            },
+            "value": {
+              "$ref": "#/$defs/windowPosition"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
     }
   }
 }

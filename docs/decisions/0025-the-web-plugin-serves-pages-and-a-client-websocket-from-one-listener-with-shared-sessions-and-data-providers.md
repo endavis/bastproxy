@@ -84,6 +84,7 @@ One listener keeps one port, one TLS setup and one login, and the upgrade check 
 - The proxy keeps up to `replaylines` (at most 20000) rendered output lines in memory for replay, which can be several MiB of spans. A restart empties the buffer; a plugin reload keeps it.
 - Updates are debounced per topic with a trailing timer of 100 ms, so a burst of changes sends one update.
 - Issue #1090: a client `ping` gets a `pong` with the same id (`Pings` in the web plugin's `_ping` module), limited per connection to a burst of 5 and then one per second, with extras dropped unanswered. `v` stays 1; an older proxy answers `unknown_type`.
+- Issue #1103: a plugin shows, hides or sets an option on its window with the server message `window_action`, sent to every open socket (view-only too) by `web.window.action.send`; it is an event and not part of a view, and `v` stays 1. A client ignores an action it does not support, and an older client drops the message.
 - The protocol `v` is a contract with another repository. A change that breaks it bumps `v` and is recorded here. The machine-readable form of the contract is the JSON Schema `socket-v1.schema.json`, and tests tie it to the code.
 
 ## Related Issues
@@ -98,6 +99,7 @@ One listener keeps one port, one TLS setup and one login, and the upgrade check 
 - Issue #876: a table provider carries a title, intro lines, an unavailable message and colour columns
 - Issue #907: a provider sends display hints to socket clients in `hello.topic_hints`
 - Issue #1090: a ping/pong heartbeat on the client socket
+- Issue #1103: a plugin acts on its own window in connected clients with `window_action`
 - Issue #844: a socket is a proxy client (output as spans, input to the MUD, view-only login)
 - Issue #845: command calls with structured replies over the socket
 - Issue #846: the client bundle served from `clientdir`

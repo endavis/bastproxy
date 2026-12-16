@@ -149,6 +149,17 @@ class CookbookPlugin(BasePlugin):
             [link_line("Click to greet ", OutputLink("@GAnn@w", "test.cookbook.greet", ["Ann"]))],
         )
 
+    # I want to show, hide or shade my plugin's window
+    @AddParser(description="show the status window, shade it and move it to the top right")
+    def _command_window(self) -> CommandResult:
+        """Send window actions for the status view to the connected web clients."""
+        topic = "test.cookbook.status"
+        window = self.api("plugins.core.web:web.window.action.send")
+        window(self.plugin_id, topic, "show")
+        window(self.plugin_id, topic, "shade", True)
+        window(self.plugin_id, topic, "position", "top_right")
+        return CommandResult(True, ["Sent show, shade and position for the status window"])
+
     # I want to add a setting and react when it changes
     @RegisterPluginHook("after_load")
     def _phook_cookbook_add_setting(self) -> None:

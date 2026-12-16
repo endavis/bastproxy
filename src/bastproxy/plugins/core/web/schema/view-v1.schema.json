@@ -462,7 +462,7 @@
       "additionalProperties": false
     },
     "menuitem": {
-      "description": "An item a client adds to the window's menu. A click runs command and args as a socket call, as a link does, so session permissions apply. An item without command is display-only: a click runs nothing. checked shows the item as a toggle. An item with items is a submenu: it holds only label and items, one level deep, and a click opens it instead of running anything. A leaf item may carry prompt, as a link does; a submenu may not.",
+      "description": "An item a client adds to the window's menu. A click runs command and args as a socket call, as a link does, so session permissions apply. An item without command is display-only: a click runs nothing. checked shows the item as a toggle. An item with items is a submenu: it holds only label and items, one level deep, and a click opens it instead of running anything. A leaf item may carry prompt, as a link does; a submenu may not. A leaf item may instead carry window_action and an optional window_value: the client acts on the plugin's own window and nothing goes to the proxy; it needs no permission, so it works in a view-only session. Such an item has no command, args, hint, prompt or checked.",
       "type": "object",
       "properties": {
         "label": {
@@ -495,6 +495,31 @@
           "items": {
             "$ref": "#/$defs/submenuitem"
           }
+        },
+        "window_action": {
+          "enum": [
+            "show",
+            "hide",
+            "toggle",
+            "front",
+            "back",
+            "shade",
+            "lock",
+            "titlebar",
+            "tabline",
+            "resize",
+            "header_shade",
+            "max_lines",
+            "max_tabs",
+            "position"
+          ]
+        },
+        "window_value": {
+          "type": [
+            "boolean",
+            "integer",
+            "string"
+          ]
         }
       },
       "required": [
@@ -540,11 +565,57 @@
                 "required": [
                   "prompt"
                 ]
+              },
+              {
+                "required": [
+                  "window_action"
+                ]
+              },
+              {
+                "required": [
+                  "window_value"
+                ]
+              }
+            ]
+          }
+        },
+        "window_action": {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "command"
+                ]
+              },
+              {
+                "required": [
+                  "args"
+                ]
+              },
+              {
+                "required": [
+                  "hint"
+                ]
+              },
+              {
+                "required": [
+                  "checked"
+                ]
+              },
+              {
+                "required": [
+                  "prompt"
+                ]
               }
             ]
           }
         }
-      }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/windowActionChecks"
+        }
+      ]
     },
     "submenuitem": {
       "description": "A menu item inside a submenu: the shape of a menu item without items.",
@@ -567,6 +638,31 @@
         },
         "checked": {
           "$ref": "#/$defs/menuitem/properties/checked"
+        },
+        "window_action": {
+          "enum": [
+            "show",
+            "hide",
+            "toggle",
+            "front",
+            "back",
+            "shade",
+            "lock",
+            "titlebar",
+            "tabline",
+            "resize",
+            "header_shade",
+            "max_lines",
+            "max_tabs",
+            "position"
+          ]
+        },
+        "window_value": {
+          "type": [
+            "boolean",
+            "integer",
+            "string"
+          ]
         }
       },
       "required": [
@@ -583,6 +679,44 @@
         "prompt": [
           "command"
         ]
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/windowActionChecks"
+        }
+      ],
+      "dependentSchemas": {
+        "window_action": {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "command"
+                ]
+              },
+              {
+                "required": [
+                  "args"
+                ]
+              },
+              {
+                "required": [
+                  "hint"
+                ]
+              },
+              {
+                "required": [
+                  "checked"
+                ]
+              },
+              {
+                "required": [
+                  "prompt"
+                ]
+              }
+            ]
+          }
+        }
       }
     },
     "align": {
@@ -835,6 +969,147 @@
       "items": {
         "$ref": "#/$defs/promptchoice"
       }
+    },
+    "windowActionChecks": {
+      "description": "The window_action and window_value of a menu item, typed per action as core's window_action_problem checks them.",
+      "dependentRequired": {
+        "window_value": [
+          "window_action"
+        ]
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "window_action"
+            ],
+            "properties": {
+              "window_action": {
+                "enum": [
+                  "show",
+                  "hide",
+                  "toggle",
+                  "front",
+                  "back"
+                ]
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "window_value"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "window_action"
+            ],
+            "properties": {
+              "window_action": {
+                "enum": [
+                  "shade",
+                  "lock",
+                  "titlebar",
+                  "tabline",
+                  "resize",
+                  "header_shade"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "window_value": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "window_action"
+            ],
+            "properties": {
+              "window_action": {
+                "const": "max_lines"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "window_value"
+            ],
+            "properties": {
+              "window_value": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "window_action"
+            ],
+            "properties": {
+              "window_action": {
+                "const": "max_tabs"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "window_value"
+            ],
+            "properties": {
+              "window_value": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "window_action"
+            ],
+            "properties": {
+              "window_action": {
+                "const": "position"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "window_value"
+            ],
+            "properties": {
+              "window_value": {
+                "enum": [
+                  "top_left",
+                  "top",
+                  "top_right",
+                  "left",
+                  "center",
+                  "right",
+                  "bottom_left",
+                  "bottom",
+                  "bottom_right"
+                ]
+              }
+            }
+          }
+        }
+      ]
     }
   },
   "type": "object",

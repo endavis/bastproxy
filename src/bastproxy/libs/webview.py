@@ -42,13 +42,37 @@ PROMPT_FIELD_KINDS = ("colour",)
 # one foreground ``@`` colour code: a letter of the 16 colours or ``@x`` and 000 to 255
 PROMPT_COLOUR_PATTERN = r"@(?:[krgybmcwDRGYBMCW]|x(?:[01][0-9]{2}|2[0-4][0-9]|25[0-5]))"
 PROMPT_COLOUR_RE = re.compile(PROMPT_COLOUR_PATTERN)
-_MENU_LEAF_KEYS = ("command", "args", "hint", "checked", "prompt")
+_MENU_LEAF_KEYS = ("command", "args", "hint", "checked", "prompt", "window_action", "window_value")
 MAX_MENU_LABEL = 64
 MAX_COLUMN_WIDTH = 1000
 COUNTDOWN_FORMATS = ("auto", "mm:ss", "h:mm:ss")
 MAX_COUNTDOWN_END = 253402300799  # 9999-12-31T23:59:59Z
 MAX_COPY_TEXT = 4096
 MAX_TOOLTIP_TEXT = 1024
+
+# window actions: a plugin acts on its own window in a client (a socket message or a menu item)
+WINDOW_ACTIONS_PLAIN = ("show", "hide", "toggle", "front", "back")
+WINDOW_ACTIONS_FLAG = ("shade", "lock", "titlebar", "tabline", "resize", "header_shade")
+MAX_WINDOW_LINES = 1000
+MAX_WINDOW_TABS = 32
+_WINDOW_ACTIONS_COUNT = {"max_lines": MAX_WINDOW_LINES, "max_tabs": MAX_WINDOW_TABS}
+WINDOW_POSITIONS = (
+    "top_left",
+    "top",
+    "top_right",
+    "left",
+    "center",
+    "right",
+    "bottom_left",
+    "bottom",
+    "bottom_right",
+)
+WINDOW_ACTIONS = (
+    *WINDOW_ACTIONS_PLAIN,
+    *WINDOW_ACTIONS_FLAG,
+    *_WINDOW_ACTIONS_COUNT,
+    "position",
+)
 
 COLUMN_ID_RE = re.compile(r"[a-z0-9_]+")
 TAB_ID_RE = re.compile(r"[a-z0-9_-]+")
@@ -61,6 +85,31 @@ _SPAN_OPTIONAL = ("italic", "underline", "link", "copy", "tooltip", "countdown",
 _BADGE_OPTIONAL: tuple[str, ...] = ()
 
 SpansConverter = Callable[[str], list[dict[str, Any]]]
+
+
+def window_action_problem(action: object, value: object) -> str | None:
+    """Why a window action and its value are not allowed, or None when they are.
+
+    ``value`` None means no value. Plain actions take none; flag actions take none or a bool;
+    ``max_lines`` and ``max_tabs`` need an int in range (a bool is refused); ``position`` needs
+    one of ``WINDOW_POSITIONS``.
+    """
+    if not isinstance(action, str) or action not in WINDOW_ACTIONS:
+        return f"action must be one of {WINDOW_ACTIONS}"
+    if action in WINDOW_ACTIONS_PLAIN:
+        return None if value is None else f"{action} takes no value"
+    if action in WINDOW_ACTIONS_FLAG:
+        if value is None or isinstance(value, bool):
+            return None
+        return f"{action} takes true, false or no value"
+    if action in _WINDOW_ACTIONS_COUNT:
+        limit = _WINDOW_ACTIONS_COUNT[action]
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= limit:
+            return f"{action} needs a whole number from 0 to {limit}"
+        return None
+    if not isinstance(value, str) or value not in WINDOW_POSITIONS:
+        return f"position needs one of {WINDOW_POSITIONS}"
+    return None
 
 
 class ViewError(ValueError):
@@ -515,6 +564,21 @@ class _Walk:
             for index, sub in enumerate(inner):
                 self.menu_entry(sub, f"{inner_path}[{index}]", nested=True)
             return 1 + len(inner)
+        if "window_action" in item or "window_value" in item:
+            if "window_action" not in item:
+                raise _fail(_join(here, "window_value"), "needs window_action")
+            for key in ("command", "args", "hint", "prompt", "checked"):
+                if key in item:
+                    raise _fail(_join(here, key), "not allowed with window_action")
+            problem = window_action_problem(item["window_action"], item.get("window_value"))
+            if problem is not None:
+                known = (
+                    isinstance(item["window_action"], str)
+                    and item["window_action"] in WINDOW_ACTIONS
+                )
+                bad = "window_value" if known else "window_action"
+                raise _fail(_join(here, bad), problem)
+            return 1
         if "command" in item or "args" in item or "hint" in item or "prompt" in item:
             if "command" not in item:
                 first = next(key for key in ("args", "hint", "prompt") if key in item)
@@ -887,6 +951,8 @@ class ViewBuilder:
         *,
         items: Sequence[Mapping[str, Any]] | None = None,
         prompt: Sequence[Mapping[str, Any]] | None = None,
+        window_action: str | None = None,
+        window_value: bool | int | str | None = None,
     ) -> dict[str, Any]:
         """A window menu item; ``command`` and ``args`` are those of a ``link``.
 
@@ -897,15 +963,45 @@ class ViewBuilder:
         need a ``command``; ``prompt`` is that of a ``link``. ``checked`` shows the item as a
         toggle; it is sent only when not None.
 
+        With ``window_action`` (and ``window_value`` where the action takes one, see
+        ``window_action_problem``) the client acts on the plugin's own window and nothing goes to
+        the proxy; it cannot go with ``command``, ``args``, ``prompt``, ``checked`` or ``items``.
+
         Raises:
-            ViewError: ``args`` or ``prompt`` is given without ``command``, or ``items`` goes
-                with ``command``, ``args``, ``checked`` or ``prompt``.
+            ViewError: ``args`` or ``prompt`` is given without ``command``, ``items`` goes
+                with ``command``, ``args``, ``checked``, ``prompt`` or a window action, a window
+                action goes with ``command``, ``args``, ``checked`` or ``prompt``, or the window
+                action or its value is not allowed.
 
         """
         if items is not None:
-            if any(value is not None for value in (command, args, checked, prompt)):
-                raise _fail("menu_item.items", "cannot go with command, args, checked or prompt")
+            if any(
+                value is not None
+                for value in (command, args, checked, prompt, window_action, window_value)
+            ):
+                raise _fail(
+                    "menu_item.items",
+                    "cannot go with command, args, checked, prompt or window_action",
+                )
             return {"label": label, "items": [copy.deepcopy(dict(item)) for item in items]}
+        if window_action is not None or window_value is not None:
+            if window_action is None:
+                raise _fail("menu_item.window_value", "needs window_action")
+            for name, given in (
+                ("command", command),
+                ("args", args),
+                ("prompt", prompt),
+                ("checked", checked),
+            ):
+                if given is not None:
+                    raise _fail(f"menu_item.{name}", "cannot go with window_action")
+            problem = window_action_problem(window_action, window_value)
+            if problem is not None:
+                raise _fail("menu_item.window_action", problem)
+            action_item: dict[str, Any] = {"label": label, "window_action": window_action}
+            if window_value is not None:
+                action_item["window_value"] = window_value
+            return action_item
         if command is None:
             if args is not None:
                 raise _fail("menu_item.args", "needs command")

@@ -19,6 +19,7 @@ from bastproxy.libs.api import AddAPI
 from bastproxy.libs.logger import log_to
 from bastproxy.libs.packageversion import proxy_version
 from bastproxy.libs.validators import int_range
+from bastproxy.libs.webview import window_action_problem
 
 # 3rd Party
 # Project
@@ -52,6 +53,7 @@ from bastproxy.plugins.core.web.libs._tls import (
     parse_bind_addresses,
     validate_bind_address,
 )
+from bastproxy.plugins.core.web.libs._window import broadcast, window_action_message
 from bastproxy.plugins.core.web.libs._ws import CLOSE_SESSION_ENDED, SocketConnection
 
 
@@ -713,6 +715,44 @@ class WebPlugin(BasePlugin):
     def _api_web_provider_list(self) -> list[str]:
         """Return the topics of all providers, sorted."""
         return self.routes.topics()
+
+    @AddAPI(
+        "web.window.action.send",
+        description="show, hide or set an option on a provider's window in web clients",
+    )
+    def _api_web_window_action(
+        self, owner: str, topic: str, action: str, value: object = None
+    ) -> bool:
+        """Send a window action to every connected web client.
+
+        @Yowner@w   = the plugin id; it must be the calling plugin
+        @Ytopic@w   = the topic of one of the caller's providers
+        @Yaction@w  = show, hide, toggle, front, back, shade, lock, titlebar, tabline, resize,
+                      header_shade, max_lines, max_tabs or position
+        @Yvalue@w   = the action's value, see ``bastproxy.libs.webview.window_action_problem``
+
+        A client ignores an action it does not support. Returns False (and logs an error, sending
+        nothing) for another plugin's topic, an unknown topic, or a bad action or value; True
+        otherwise, also when no client is connected.
+        """
+        caller = self.api("libs.api:caller.owner.get")(ignore_owner_list=[self.plugin_id])
+        route = self.routes.provider_for_topic(topic) if isinstance(topic, str) else None
+        problem = window_action_problem(action, value)
+        if owner != caller or route is None or route.owner != owner:
+            problem = "not a provider topic of the calling plugin"
+        if problem is not None:
+            log_to(
+                [self.plugin_id, caller],
+                logging.ERROR,
+                "web window action %r on %r refused for %s: %s",
+                action,
+                topic,
+                owner,
+                problem,
+            )
+            return False
+        broadcast(self.server.sockets, window_action_message(topic, action, value))
+        return True
 
     def _sync_provider_events(self, before: set[str]) -> None:
         """Register for the events providers now follow and drop those no one follows.
