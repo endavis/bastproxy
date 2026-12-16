@@ -627,7 +627,14 @@ def test_a_link_and_a_menu_item_accept_a_hint() -> None:
 
 
 @pytest.mark.parametrize(
-    "hint", [5, "", "a\nb", "a\rb", "x" * (webview.MAX_LINK_HINT + 1)], ids=repr
+    "hint",
+    [
+        pytest.param(5, id="int"),
+        pytest.param("", id="empty"),
+        pytest.param("a\nb", id="newline"),
+        pytest.param("a\rb", id="carriage-return"),
+        pytest.param("x" * (webview.MAX_LINK_HINT + 1), id="too-long"),
+    ],
 )
 def test_a_bad_hint_is_refused(hint: Any) -> None:
     link = {"command": "x.goto", "hint": hint}
