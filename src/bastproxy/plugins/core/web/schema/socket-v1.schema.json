@@ -235,6 +235,15 @@
             "minLength": 1,
             "maxLength": 128
           }
+        },
+        "options": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
         }
       },
       "required": [

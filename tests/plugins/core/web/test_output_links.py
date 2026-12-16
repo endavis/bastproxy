@@ -345,3 +345,22 @@ def test_the_socket_schema_accepts_multi_fields_and_refuses_bad_ones() -> None:
     tab = {"name": "t", "label": "T", "choices": [{"value": "a", "label": "A", "fill": ["x"]}]}
     assert check(tab) == []
     assert check({**tab, "choices": [{"value": "a", "label": "A", "fill": [5]}]})
+
+
+# --- prompt option list per choice (#1098) ---
+
+
+def test_the_socket_schema_accepts_options_and_refuses_bad_ones() -> None:
+    def check(choices: list[dict[str, Any]]) -> list[str]:
+        field = {"name": "t", "label": "T", "choices": choices}
+        link = {**GOTO, "prompt": [field]}
+        return errors(DEFS["output"], _output([_span(link=link)]), ROOT)
+
+    base = {"value": "a", "label": "A"}
+    assert check([{**base, "options": ["x", "y"]}]) == []
+    assert check([{**base, "options": []}]) == []
+    assert check([{**base, "options": "x"}])
+    assert check([{**base, "options": [5]}])
+    assert check([{**base, "options": [""]}])
+    assert check([{**base, "options": ["o" * 129]}])
+    assert check([{**base, "options": [f"v{i}" for i in range(257)]}])
