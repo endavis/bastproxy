@@ -17,6 +17,7 @@ from bastproxy.plugins.core.colors.plugin._colors import ColorsPlugin
 from bastproxy.plugins.core.commands.plugin._commands import CALL_REASONS
 from bastproxy.plugins.core.web.libs import _proxyclient, _ws
 from bastproxy.plugins.core.web.libs._call import MAX_COMMAND_LENGTH, MAX_ID_LENGTH, Calls
+from bastproxy.plugins.core.web.libs._ping import Pings
 from bastproxy.plugins.core.web.libs._proxyclient import MAX_DIMENSION, SocketClient, SocketClients
 from bastproxy.plugins.core.web.libs._request import Requests, RequestTable
 from bastproxy.plugins.core.web.libs._server import WebApp, WebServer
@@ -45,8 +46,18 @@ SERVER_TYPES = {
     "result",
     "response",
     "error",
+    "pong",
 }
-CLIENT_TYPES = {"input", "cols", "subscribe", "unsubscribe", "call", "request", "tab_selected"}
+CLIENT_TYPES = {
+    "input",
+    "cols",
+    "subscribe",
+    "unsubscribe",
+    "call",
+    "request",
+    "tab_selected",
+    "ping",
+}
 OWNER = "plugins.test.caller"
 TOPIC = "test.caller.mobs"
 OPEN_TIMEOUT = 5
@@ -133,6 +144,7 @@ def test_client_types_equal_the_registered_handlers() -> None:
     subscriptions = Subscriptions(hub, RouteTable, ProviderListeners())
     Calls(hub, lambda command, arguments: None, lambda text: [])
     Requests(hub, RequestTable)
+    Pings(hub)
     TabSelections(hub, RouteTable, lambda: subscriptions, lambda *_a: None)
     assert set(hub.handlers) == CLIENT_TYPES == type_names("clientMessage")
 
@@ -288,6 +300,25 @@ async def test_a_live_socket_sends_valid_hello_and_error_messages(live: Live) ->
             error = await receive(conn)
             assert error["type"] == "error"
             assert_valid(error)
+
+
+async def test_a_live_socket_answers_a_ping_with_a_valid_pong(live: Live) -> None:
+    Pings(live.server.sockets)
+    async with await live.open() as conn:
+        await receive(conn)
+        for ping_id in ("p1", 7):
+            ping = {"v": 1, "type": "ping", "id": ping_id}
+            assert_valid(ping)
+            await conn.send(json.dumps(ping))
+            pong = await receive(conn)
+            assert pong == {"v": 1, "type": "pong", "id": ping_id}
+            assert_valid(pong)
+        await conn.send(json.dumps({"v": 1, "type": "ping"}))
+        error = await receive(conn)
+        assert error["type"] == "error"
+        assert error["code"] == "bad_message"
+        assert error["for"] == "ping"
+        assert_valid(error)
 
 
 async def test_a_live_socket_accepts_the_sample_client_messages(live: Live) -> None:
@@ -574,6 +605,11 @@ MALFORMED_CLIENT: list[tuple[str, dict[str, Any]]] = [
     ("call long command", {"v": 1, "type": "call", "id": "1", "command": "c" * 257}),
     ("call args number", {"v": 1, "type": "call", "id": "1", "command": "c", "args": 5}),
     ("call args mixed list", {"v": 1, "type": "call", "id": "1", "command": "c", "args": ["a", 1]}),
+    ("ping without id", {"v": 1, "type": "ping"}),
+    ("ping empty id", {"v": 1, "type": "ping", "id": ""}),
+    ("ping long id", {"v": 1, "type": "ping", "id": "x" * 65}),
+    ("ping bool id", {"v": 1, "type": "ping", "id": True}),
+    ("ping list id", {"v": 1, "type": "ping", "id": [1]}),
 ]
 
 # the schema is stricter than the server here: the server ignores extra fields
@@ -583,6 +619,7 @@ EXTRA_FIELDS: list[dict[str, Any]] = [
     {"v": 1, "type": "subscribe", "topic": TOPIC, "extra": 1},
     {"v": 1, "type": "unsubscribe", "topic": TOPIC, "extra": 1},
     {"v": 1, "type": "call", "id": "1", "command": "c", "extra": 1},
+    {"v": 1, "type": "ping", "id": "1", "extra": 1},
 ]
 
 
@@ -627,12 +664,14 @@ async def test_the_server_refuses_the_malformed_handler_messages() -> None:
     call = CallEnv()
     clients_hub = _ws.SocketHub()
     SocketClients(clients_hub)
+    ping_hub = _ws.SocketHub()
+    Pings(ping_hub)
     refused = 0
     for label, message in MALFORMED_CLIENT:
         kind = message.get("type")
         if type(message.get("v")) is not int or message["v"] != 1 or kind not in CLIENT_TYPES:
             continue
-        for hub in (sub.hub, call.hub, clients_hub):
+        for hub in (sub.hub, call.hub, clients_hub, ping_hub):
             if kind in hub.handlers:
                 connection = FakeConnection()
                 if kind in {"input", "cols"}:
@@ -697,6 +736,11 @@ async def test_the_server_refuses_the_malformed_handler_messages() -> None:
         {"v": 1, "type": "error", "code": "bad_json"},
         {"v": 2, "type": "error", "code": "bad_json", "message": "m"},
         {"type": "error", "code": "view_only", "message": "m"},
+        {"v": 1, "type": "pong"},
+        {"v": 1, "type": "pong", "id": ""},
+        {"v": 1, "type": "pong", "id": True},
+        {"v": 1, "type": "pong", "id": "1", "extra": 1},
+        {"v": 2, "type": "pong", "id": "1"},
     ],
 )
 def test_malformed_server_messages_fail_the_schema(message: dict[str, Any]) -> None:

@@ -265,7 +265,7 @@
       "additionalProperties": false
     },
     "callId": {
-      "description": "The id a client picks for a call; the result and a refusal carry it back.",
+      "description": "The id a client picks for a call, request or ping; the result, response, pong and a refusal carry it back.",
       "oneOf": [
         {
           "type": "string",
@@ -365,6 +365,9 @@
         },
         {
           "$ref": "#/$defs/error"
+        },
+        {
+          "$ref": "#/$defs/pong"
         }
       ]
     },
@@ -391,6 +394,9 @@
         },
         {
           "$ref": "#/$defs/tab_selected"
+        },
+        {
+          "$ref": "#/$defs/ping"
         }
       ]
     },
@@ -1017,6 +1023,48 @@
               "type": "null"
             }
           ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ping": {
+      "description": "A heartbeat. The proxy answers at once with one pong carrying the same id and sends nothing else. A connection may send at most 5 pings at once and then one per second; extra pings are dropped without an answer. A client may ping while idle and should treat a missing pong within its own timeout as a dead connection. A proxy that predates ping answers with an unknown_type error.",
+      "type": "object",
+      "required": [
+        "v",
+        "type",
+        "id"
+      ],
+      "properties": {
+        "v": {
+          "$ref": "#/$defs/version"
+        },
+        "type": {
+          "const": "ping"
+        },
+        "id": {
+          "$ref": "#/$defs/callId"
+        }
+      },
+      "additionalProperties": false
+    },
+    "pong": {
+      "description": "The answer to a ping, with the id of the ping.",
+      "type": "object",
+      "required": [
+        "v",
+        "type",
+        "id"
+      ],
+      "properties": {
+        "v": {
+          "$ref": "#/$defs/version"
+        },
+        "type": {
+          "const": "pong"
+        },
+        "id": {
+          "$ref": "#/$defs/callId"
         }
       },
       "additionalProperties": false
