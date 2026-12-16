@@ -682,3 +682,48 @@ def test_a_built_multi_view_passes_the_schema() -> None:
     ]
     view = builder.view(builder.text("hi"), menu=[builder.menu_item("Go", "x.go", prompt=fields)])
     assert CHECKER.is_valid(view)
+
+
+# --- per-choice option list of a multi-select (#1098) ---
+
+
+@pytest.mark.parametrize(
+    ("label", "prompt"),
+    test_webview.PROMPT_OPTIONS_OK,
+    ids=[p[0] for p in test_webview.PROMPT_OPTIONS_OK],
+)
+def test_a_valid_options_prompt_passes_the_schema_everywhere(label: str, prompt: list[Any]) -> None:
+    for _where, data in test_webview.prompt_views(prompt):
+        assert CHECKER.is_valid(data)
+
+
+@pytest.mark.parametrize(
+    ("label", "prompt", "where"),
+    test_webview.PROMPT_OPTIONS_BAD,
+    ids=[p[0] for p in test_webview.PROMPT_OPTIONS_BAD],
+)
+def test_an_invalid_options_prompt_fails_the_validator_and_the_schema_where_it_can(
+    label: str, prompt: Any, where: str
+) -> None:
+    expected = label in test_webview.PROMPT_OPTIONS_SCHEMA_CANNOT_SEE
+    for _where, data in test_webview.prompt_views(prompt):
+        with pytest.raises(ViewError):
+            validate_view(data)
+        assert CHECKER.is_valid(json.loads(json.dumps(data))) is expected
+
+
+def test_the_options_constants_equal_the_code() -> None:
+    options = SCHEMA["$defs"]["promptchoice"]["properties"]["options"]
+    assert options["maxItems"] == webview.MAX_PROMPT_MULTI_CHOICES
+    assert options["items"]["maxLength"] == webview.MAX_PROMPT_TEXT
+    assert options["uniqueItems"] is True
+
+
+def test_the_options_prompt_example_ships() -> None:
+    menu = examples()["prompt.json"]["menu"]
+    assert len(menu) == 7
+    choices = menu[6]["prompt"][0]["choices"]
+    assert choices[0]["options"] == ["one", "two"]
+    assert choices[1]["options"] == ["three"]
+    assert "options" not in choices[2]
+    validate_view(examples()["prompt.json"])

@@ -280,6 +280,10 @@ class _Walk:
             for position, choice in enumerate(choices):
                 fill = choice.get("fill")
                 spot = f"{here}[{index}].choices[{position}].fill"
+                if "options" in choice:
+                    self.prompt_options(
+                        choice, f"{here}[{index}].choices[{position}]", multi, text_targets, allowed
+                    )
                 if isinstance(fill, list):
                     if not multi:
                         raise _fail(spot, "a list fill needs a multiple field with default_from")
@@ -293,6 +297,37 @@ class _Walk:
                             )
                 elif multi and fill is not None:
                     raise _fail(spot, "must be a list when a multiple field uses it")
+
+    @staticmethod
+    def prompt_options(
+        choice: dict[str, Any],
+        spot: str,
+        multi: Sequence[Any],
+        text_targets: Sequence[Any],
+        allowed: set[str],
+    ) -> None:
+        """Check the ``options`` of one source choice against the multiple field it feeds.
+
+        ``options`` is allowed only where a list ``fill`` is: on a choice of a field that feeds a
+        multiple field through ``default_from`` and no text field. Each entry is a choice value of
+        that multiple field, and every list ``fill`` entry of the choice is also an option.
+        """
+        here = f"{spot}.options"
+        if not multi:
+            raise _fail(here, "needs a multiple field with default_from")
+        if text_targets:
+            raise _fail(here, "cannot feed a text field")
+        options = choice["options"]
+        for item_index, item in enumerate(options):
+            if item not in allowed:
+                raise _fail(
+                    f"{here}[{item_index}]", "must be one of the multiple field's choice values"
+                )
+        fill = choice.get("fill")
+        if isinstance(fill, list):
+            for item_index, item in enumerate(fill):
+                if item not in options:
+                    raise _fail(f"{spot}.fill[{item_index}]", "must also be one of the options")
 
     @staticmethod
     def prompt_text(value: object, path: str, *, minimum: int = 1) -> None:
@@ -354,7 +389,7 @@ class _Walk:
         values: set[str] = set()
         for index, entry in enumerate(choices):
             spot = f"{here}[{index}]"
-            choice = self.obj(entry, spot, ("value", "label"), ("fill",))
+            choice = self.obj(entry, spot, ("value", "label"), ("fill", "options"))
             for key in ("value", "label"):
                 self.prompt_text(choice[key], _join(spot, key))
             if "fill" in choice:
@@ -362,6 +397,12 @@ class _Walk:
                     self.prompt_values(choice["fill"], _join(spot, "fill"))
                 else:
                     self.prompt_text(choice["fill"], _join(spot, "fill"), minimum=0)
+            if "options" in choice:
+                if multiple:
+                    raise _fail(
+                        _join(spot, "options"), "is not allowed on the choices of a multiple field"
+                    )
+                self.prompt_values(choice["options"], _join(spot, "options"))
             value = choice["value"]
             if value in values:
                 raise _fail(_join(spot, "value"), f"duplicate choice value {value!r}")
@@ -719,7 +760,12 @@ class ViewBuilder:
         placeholder: str | None = None,
         default: str | Sequence[str] | None = None,
         required: bool = True,
-        choices: Sequence[tuple[str, str] | tuple[str, str, str | Sequence[str]]] | None = None,
+        choices: Sequence[
+            tuple[str, str]
+            | tuple[str, str, str | Sequence[str]]
+            | tuple[str, str, str | Sequence[str] | None, Sequence[str]]
+        ]
+        | None = None,
         default_selected_tab: bool = False,
         default_from: str | None = None,
         multiple: bool = False,
@@ -728,7 +774,9 @@ class ViewBuilder:
 
         ``name`` identifies the field and is never sent to the command. ``choices`` are
         ``(value, label)`` pairs a client shows as a list to pick from; a third element is the
-        choice's ``fill``. ``default_selected_tab`` asks the client to preselect the choice whose
+        choice's ``fill``; a fourth is its ``options`` (use ``None`` as the fill to send none), the
+        subset of the multi-select's choice values the client lists while it is picked.
+        ``default_selected_tab`` asks the client to preselect the choice whose
         value is the shown tab's id. ``default_from`` names an earlier field with ``choices``: the
         client starts this field on the chosen choice's ``fill``, else its label.
 
@@ -769,9 +817,14 @@ class ViewBuilder:
             result["choices"] = []
             for choice in choices:
                 entry: dict[str, Any] = {"value": choice[0], "label": choice[1]}
-                if len(choice) == 3:
+                if len(choice) >= 3 and choice[2] is not None:
                     fill = choice[2]
                     entry["fill"] = fill if isinstance(fill, str) else list(fill)
+                if len(choice) == 4:
+                    options = choice[3]
+                    if isinstance(options, str):
+                        raise _fail("prompt_field.choices", "options must be a list, not text")
+                    entry["options"] = list(options)
                 result["choices"].append(entry)
         if default_selected_tab:
             if choices is None:

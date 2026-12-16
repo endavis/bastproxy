@@ -209,6 +209,67 @@
           "multiple": true
         }
       ]
+    },
+    {
+      "label": "Edit captures by group",
+      "command": "plugins.example:captures",
+      "prompt": [
+        {
+          "name": "tab",
+          "label": "Tab",
+          "choices": [
+            {
+              "value": "group-a",
+              "label": "Group A",
+              "fill": [
+                "one"
+              ],
+              "options": [
+                "one",
+                "two"
+              ]
+            },
+            {
+              "value": "group-b",
+              "label": "Group B",
+              "fill": [],
+              "options": [
+                "three"
+              ]
+            },
+            {
+              "value": "everything",
+              "label": "Everything",
+              "fill": [
+                "one",
+                "two",
+                "three"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "channels",
+          "label": "Channels",
+          "required": false,
+          "choices": [
+            {
+              "value": "one",
+              "label": "One"
+            },
+            {
+              "value": "two",
+              "label": "Two"
+            },
+            {
+              "value": "three",
+              "label": "Three"
+            }
+          ],
+          "default_from": "tab",
+          "multiple": true
+        }
+      ]
     }
   ]
 }

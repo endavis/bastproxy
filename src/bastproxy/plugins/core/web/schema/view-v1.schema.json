@@ -341,7 +341,7 @@
       }
     },
     "promptchoice": {
-      "description": "One choice: the value a client sends and the label it shows, each single-line text. fill is optional single-line text of 0 to 128 characters (empty allowed): the text a field with default_from starts on when this choice is picked, in place of the label. For the source of a multiple field's default_from, fill is instead a list of 0 to 256 unique single-line texts of 1 to 128 characters: the choice values that field starts ticked.",
+      "description": "One choice: the value a client sends and the label it shows, each single-line text. fill is optional single-line text of 0 to 128 characters (empty allowed): the text a field with default_from starts on when this choice is picked, in place of the label. For the source of a multiple field's default_from, fill is instead a list of 0 to 256 unique single-line texts of 1 to 128 characters: the choice values that field starts ticked. options (#1098) is optional and allowed only there: a list of 0 to 256 unique single-line texts of 1 to 128 characters, the multiple field's choice values the client lists while this choice is picked (absent: the whole list; empty: none); every fill entry must be one of them. The schema cannot check that the entries are choice values of the multiple field or where options is allowed; the proxy does.",
       "type": "object",
       "properties": {
         "value": {
@@ -371,6 +371,19 @@
             "type": "string",
             "pattern": "[\\r\\n]"
           },
+          "maxItems": 256,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "not": {
+              "pattern": "[\\r\\n]"
+            }
+          }
+        },
+        "options": {
+          "type": "array",
           "maxItems": 256,
           "uniqueItems": true,
           "items": {

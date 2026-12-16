@@ -1830,3 +1830,230 @@ def test_a_built_multi_view_validates_and_the_worst_case_fits() -> None:
     )
     validate_view(data)
     assert len(json.dumps(data, separators=(",", ":")).encode()) <= webview.MAX_VIEW_BYTES
+
+
+# --- per-choice option list of a multi-select (#1098) ---
+
+
+def opt_source(**extra: Any) -> dict[str, Any]:
+    """A choices field whose choices a and b carry the given keys, keyed by choice value."""
+    choices = [{"value": v, "label": v.upper(), **extra.get(v, {})} for v in ("a", "b")]
+    return pf("tab", "Tab", choices=choices)
+
+
+def opt_multi() -> dict[str, Any]:
+    return mf(default_from="tab")
+
+
+PROMPT_OPTIONS_OK: list[tuple[str, list[Any]]] = [
+    ("subset", [opt_source(a={"options": ["one", "two"]}), opt_multi()]),
+    ("empty options", [opt_source(a={"options": []}), opt_multi()]),
+    (
+        "fill within options",
+        [opt_source(a={"fill": ["one"], "options": ["one", "two"]}), opt_multi()],
+    ),
+    ("full list", [opt_source(a={"options": ["one", "two", "three"]}), opt_multi()]),
+    (
+        "order of options does not matter",
+        [opt_source(a={"options": ["three", "one"]}), opt_multi()],
+    ),
+    (
+        "mixed with and without options",
+        [
+            opt_source(a={"options": ["one"], "fill": ["one"]}, b={"fill": ["two"]}),
+            opt_multi(),
+        ],
+    ),
+    (
+        "256 of 256",
+        [
+            opt_source(a={"options": [f"v{i}" for i in range(MULTI)]}),
+            mf(choices=many_choices(MULTI), default_from="tab"),
+        ],
+    ),
+    (
+        "empty options with required false",
+        [opt_source(a={"options": []}), mf(default_from="tab", required=False)],
+    ),
+]
+
+PROMPT_OPTIONS_BAD: list[tuple[str, Any, str]] = [
+    ("text options", [opt_source(a={"options": "one"}), opt_multi()], r"choices\[0\]\.options"),
+    (
+        "unknown value",
+        [opt_source(a={"options": ["nope"]}), opt_multi()],
+        r"choices\[0\]\.options\[0\]",
+    ),
+    (
+        "duplicate entry",
+        [opt_source(a={"options": ["one", "one"]}), opt_multi()],
+        r"options\[1\]",
+    ),
+    ("empty entry", [opt_source(a={"options": [""]}), opt_multi()], r"options\[0\]"),
+    ("newline entry", [opt_source(a={"options": ["a\nb"]}), opt_multi()], r"options\[0\]"),
+    (
+        "129 characters",
+        [opt_source(a={"options": ["o" * 129]}), opt_multi()],
+        r"options\[0\]",
+    ),
+    ("non-text entry", [opt_source(a={"options": [5]}), opt_multi()], r"options\[0\]"),
+    (
+        "257 entries",
+        [
+            opt_source(a={"options": [f"v{i}" for i in range(MULTI + 1)]}),
+            mf(choices=many_choices(MULTI), default_from="tab"),
+        ],
+        r"choices\[0\]\.options",
+    ),
+    (
+        "no multi target",
+        [opt_source(a={"options": ["one"]}), pf("name", "Name")],
+        r"choices\[0\]\.options",
+    ),
+    ("plain dropdown", [pf(choices=[{"value": "a", "label": "A", "options": ["x"]}])], r"options"),
+    (
+        "text-feeding source",
+        [
+            opt_source(a={"options": ["one"]}),
+            pf("name", "Name", default_from="tab"),
+            opt_multi(),
+        ],
+        r"cannot feed a text field",
+    ),
+    (
+        "own choices",
+        [
+            mf(
+                choices=[{"value": "one", "label": "One", "options": ["one"]}],
+                default=[],
+            )
+        ],
+        r"choices\[0\]\.options",
+    ),
+    (
+        "fill outside options",
+        [opt_source(a={"fill": ["one", "three"], "options": ["one", "two"]}), opt_multi()],
+        r"fill\[1\]",
+    ),
+]
+
+PROMPT_OPTIONS_SCHEMA_CANNOT_SEE = {
+    "unknown value",
+    "no multi target",
+    "plain dropdown",
+    "text-feeding source",
+    "own choices",
+    "fill outside options",
+}
+
+
+@pytest.mark.parametrize(
+    ("label", "prompt"), PROMPT_OPTIONS_OK, ids=[p[0] for p in PROMPT_OPTIONS_OK]
+)
+def test_a_valid_options_prompt_passes_everywhere(label: str, prompt: list[Any]) -> None:
+    for _where, data in prompt_views(prompt):
+        validate_view(data)
+    validate_link({"command": "x.goto", "prompt": prompt})
+
+
+@pytest.mark.parametrize(
+    ("label", "prompt", "where"), PROMPT_OPTIONS_BAD, ids=[p[0] for p in PROMPT_OPTIONS_BAD]
+)
+def test_an_invalid_options_prompt_is_refused_everywhere(
+    label: str, prompt: Any, where: str
+) -> None:
+    for _where, data in prompt_views(prompt):
+        with pytest.raises(ViewError, match=where):
+            validate_view(data)
+    with pytest.raises(ViewError, match=where):
+        validate_link({"command": "x", "prompt": prompt})
+
+
+def test_an_options_error_names_its_location() -> None:
+    prompt = [opt_source(b={"options": ["one", "nope"]}), opt_multi()]
+    with pytest.raises(ViewError, match=re.escape("prompt[0].choices[1].options[1]")):
+        validate_link({"command": "x", "prompt": prompt})
+
+
+def test_the_builder_makes_options() -> None:
+    builder = ViewBuilder(lambda text: [])
+    fill = ["x"]
+    options = ["x", "y"]
+    field = builder.prompt_field(
+        "t",
+        "T",
+        choices=[("a", "A", fill, options), ("b", "B", None, []), ("c", "C", "text"), ("d", "D")],
+    )
+    fill.append("z")
+    options.append("z")
+    assert field["choices"][0] == {"value": "a", "label": "A", "fill": ["x"], "options": ["x", "y"]}
+    assert field["choices"][1] == {"value": "b", "label": "B", "options": []}
+    assert field["choices"][2] == {"value": "c", "label": "C", "fill": "text"}
+    assert field["choices"][3] == {"value": "d", "label": "D"}
+    multi_field = builder.prompt_field(
+        "p", "P", choices=[("x", "X"), ("y", "Y")], multiple=True, default_from="t"
+    )
+    source_field = dict(field, choices=field["choices"][:2], name="t")
+    validate_link({"command": "x", "prompt": [source_field, multi_field]})
+
+
+def test_the_builder_refuses_text_options() -> None:
+    builder = ViewBuilder(lambda text: [])
+    with pytest.raises(ViewError, match=r"prompt_field\.choices"):
+        builder.prompt_field("t", "T", choices=[("a", "A", None, "xy")])
+
+
+def _options_view(tabs: int, fill: int | None, options: int | None, choices: int) -> dict[str, Any]:
+    """The #1086 worst-case construction with ``options`` added, as a raw view dict."""
+    builder = ViewBuilder(lambda text: [])
+    values = [f"channel_{i:03d}" for i in range(choices)]
+    entries: list[Any] = []
+    for i in range(tabs):
+        entry: tuple[Any, ...] = (
+            f"tab{i}",
+            f"Tab {i}",
+            None if fill is None else values[:fill],
+        )
+        if options is None and fill is None:
+            entry = entry[:2]
+        if options is not None:
+            entry += (values[:options],)
+        entries.append(entry)
+    fields = [
+        builder.prompt_field("tab", "Tab", choices=entries),
+        builder.prompt_field(
+            "ch", "Channels", choices=[(v, v) for v in values], multiple=True, default_from="tab"
+        ),
+    ]
+    menu = [builder.menu_item("Edit", "x.edit", ["a"], prompt=fields)]
+    return {"v": 1, "type": "view", "body": [builder.text("hi")], "menu": menu}
+
+
+def _options_size(tabs: int, fill: int | None, options: int | None, choices: int) -> int:
+    data = _options_view(tabs, fill, options, choices)
+    return len(json.dumps(data, separators=(",", ":")).encode())
+
+
+def test_the_options_worst_case_is_refused_by_the_view_size_limit() -> None:
+    validate_view(_options_view(64, 256, None, 256))
+    with pytest.raises(ViewError, match="bytes, more than"):
+        validate_view(_options_view(64, 256, 256, 256))
+    validate_view(_options_view(64, None, 256, 256))
+    validate_view(_options_view(64, 51, 51, 256))
+
+
+@pytest.mark.parametrize(
+    ("tabs", "fill", "options", "choices", "size"),
+    [
+        (64, 256, None, 256, 244209),
+        (64, 256, 256, 256, 474353),
+        (64, None, 256, 256, 244401),
+        (64, 128, 128, 256, 244977),
+        (64, 51, 51, 51, 97563),
+        (64, 51, 51, 256, 106993),
+    ],
+)
+def test_the_options_size_table(
+    tabs: int, fill: int | None, options: int | None, choices: int, size: int
+) -> None:
+    assert _options_size(tabs, fill, options, choices) == size
