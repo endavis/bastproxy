@@ -34,6 +34,31 @@
             }
           ],
           "align": "left"
+        },
+        {
+          "spans": [
+            {
+              "text": "Set a colour",
+              "fg": null,
+              "bg": null,
+              "bold": false,
+              "link": {
+                "command": "plugins.example:colour",
+                "args": [
+                  "chat"
+                ],
+                "prompt": [
+                  {
+                    "name": "colour",
+                    "label": "Colour",
+                    "kind": "colour",
+                    "default": "@r"
+                  }
+                ]
+              }
+            }
+          ],
+          "align": "left"
         }
       ]
     }

@@ -38,6 +38,10 @@ MAX_PROMPT_TEXT = 128
 MAX_PROMPT_CHOICES = 64
 MAX_PROMPT_MULTI_CHOICES = 256
 _PROMPT_TEXT_KEYS = ("label", "placeholder", "default")
+PROMPT_FIELD_KINDS = ("colour",)
+# one foreground ``@`` colour code: a letter of the 16 colours or ``@x`` and 000 to 255
+PROMPT_COLOUR_PATTERN = r"@(?:[krgybmcwDRGYBMCW]|x(?:[01][0-9]{2}|2[0-4][0-9]|25[0-5]))"
+PROMPT_COLOUR_RE = re.compile(PROMPT_COLOUR_PATTERN)
 _MENU_LEAF_KEYS = ("command", "args", "hint", "checked", "prompt")
 MAX_MENU_LABEL = 64
 MAX_COLUMN_WIDTH = 1000
@@ -190,6 +194,7 @@ class _Walk:
                     "default_selected_tab",
                     "default_from",
                     "multiple",
+                    "kind",
                 ),
             )
             name = field["name"]
@@ -206,6 +211,7 @@ class _Walk:
             if name in seen:
                 raise _fail(_join(where, "name"), f"duplicate field name {name!r}")
             seen.add(name)
+            self.prompt_kind(field, where)
             multiple = self.prompt_multiple(field, where, last=index == len(fields) - 1)
             for key in _PROMPT_TEXT_KEYS:
                 if key in field and not (key == "default" and multiple):
@@ -222,6 +228,30 @@ class _Walk:
             else:
                 optional_seen = True
         self.prompt_fills(fields, here)
+
+    def prompt_kind(self, field: dict[str, Any], where: str) -> None:
+        """Check the optional ``kind`` of one prompt field (only ``colour``).
+
+        A colour field is required, has a ``default`` or ``default_from`` and no choices.
+        """
+        if "kind" not in field:
+            return
+        here = _join(where, "kind")
+        if field["kind"] not in PROMPT_FIELD_KINDS:
+            raise _fail(here, f"must be one of {PROMPT_FIELD_KINDS}")
+        for key in ("choices", "multiple", "default_selected_tab"):
+            if key in field:
+                raise _fail(here, f"a colour field cannot have {key}")
+        if field.get("required", True) is False:
+            raise _fail(_join(where, "required"), "a colour field must be required")
+        if "default" not in field and "default_from" not in field:
+            raise _fail(here, "needs default or default_from")
+        default = field.get("default")
+        if isinstance(default, str) and not PROMPT_COLOUR_RE.fullmatch(default):
+            raise _fail(
+                _join(where, "default"),
+                "must be one colour code: a letter of krgybmcwDRGYBMCW or x000 to x255, after @",
+            )
 
     def prompt_multiple(self, field: dict[str, Any], where: str, *, last: bool) -> bool:
         """Check ``multiple`` of one prompt field; return True when the field is a multi-select.
@@ -277,6 +307,7 @@ class _Walk:
             multi = [(i, t) for i, t in targets if t.get("multiple") is True]
             text_targets = [(i, t) for i, t in targets if t.get("multiple") is not True]
             allowed = {c["value"] for _, t in multi for c in t["choices"]}
+            colour = any(t.get("kind") == "colour" for _, t in targets)
             for position, choice in enumerate(choices):
                 fill = choice.get("fill")
                 spot = f"{here}[{index}].choices[{position}].fill"
@@ -297,6 +328,8 @@ class _Walk:
                             )
                 elif multi and fill is not None:
                     raise _fail(spot, "must be a list when a multiple field uses it")
+                elif colour and not (isinstance(fill, str) and PROMPT_COLOUR_RE.fullmatch(fill)):
+                    raise _fail(spot, "must be a colour code when a colour field uses it")
 
     @staticmethod
     def prompt_options(
@@ -769,6 +802,7 @@ class ViewBuilder:
         default_selected_tab: bool = False,
         default_from: str | None = None,
         multiple: bool = False,
+        kind: str | None = None,
     ) -> dict[str, Any]:
         """One input field of a ``prompt``; ``required`` is sent only when False.
 
@@ -785,6 +819,10 @@ class ViewBuilder:
         values; or ``default_from`` names an earlier field whose choices carry list ``fill``s;
         with neither, ``default`` is ``[]`` (nothing ticked). A client without multi-select
         support skips the whole link or menu item, so send these to supporting clients only.
+
+        ``kind="colour"`` (#1102) makes the field a colour picker: its value is one ``@`` colour
+        code (``@r``, ``@x123``); it needs ``default`` or ``default_from`` and is refused with
+        ``choices``, ``multiple`` or ``required=False``. A client without it shows a text box.
 
         Raises:
             ViewError: ``default_selected_tab`` is True without ``choices``, ``default_from``
@@ -830,6 +868,8 @@ class ViewBuilder:
             if choices is None:
                 raise _fail("prompt_field.default_selected_tab", "needs choices")
             result["default_selected_tab"] = True
+        if kind is not None:
+            result["kind"] = kind
         if default_from is not None:
             if default is not None:
                 raise _fail("prompt_field.default_from", "cannot be used with default")

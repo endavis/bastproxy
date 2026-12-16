@@ -364,3 +364,17 @@ def test_the_socket_schema_accepts_options_and_refuses_bad_ones() -> None:
     assert check([{**base, "options": [""]}])
     assert check([{**base, "options": ["o" * 129]}])
     assert check([{**base, "options": [f"v{i}" for i in range(257)]}])
+
+
+# --- prompt colour field (#1102) ---
+
+
+def test_the_socket_schema_accepts_a_colour_kind_and_refuses_another() -> None:
+    def check(field: dict[str, Any]) -> list[str]:
+        link = {**GOTO, "prompt": [field]}
+        return errors(DEFS["output"], _output([_span(link=link)]), ROOT)
+
+    field = {"name": "c", "label": "C", "kind": "colour", "default": "@r"}
+    assert check(field) == []
+    assert check({**field, "kind": "other"})
+    assert check({**field, "kind": 5})

@@ -200,6 +200,11 @@
         },
         "multiple": {
           "type": "boolean"
+        },
+        "kind": {
+          "enum": [
+            "colour"
+          ]
         }
       },
       "required": [

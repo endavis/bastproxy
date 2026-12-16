@@ -2057,3 +2057,158 @@ def test_the_options_size_table(
     tabs: int, fill: int | None, options: int | None, choices: int, size: int
 ) -> None:
     assert _options_size(tabs, fill, options, choices) == size
+
+
+# --- prompt colour field (#1102) ---
+
+COLOUR_CODES = ["@r", "@D", "@W", "@x000", "@x009", "@x199", "@x255", "@x249"]
+BAD_COLOUR_CODES = ["r", "@", "@x", "@x25", "@x256", "@x1234", "@xabc", "@z", "@rr", "#ff0000", ""]
+
+
+def colour(**extra: Any) -> dict[str, Any]:
+    return pf("c", "Colour", **{"kind": "colour", **extra})
+
+
+COLOUR_SOURCE = [
+    {"value": "a", "label": "A", "fill": "@r"},
+    {"value": "b", "label": "B", "fill": "@x255"},
+]
+
+
+@pytest.mark.parametrize("code", COLOUR_CODES)
+def test_a_colour_field_accepts_every_form_of_code(code: str) -> None:
+    for _where, data in prompt_views([colour(default=code)]):
+        validate_view(data)
+
+
+def test_a_colour_field_accepts_a_placeholder_and_default_from_with_colour_fills() -> None:
+    for _where, data in prompt_views([colour(default="@g", placeholder="pick")]):
+        validate_view(data)
+    for _where, data in prompt_views(
+        [pf("tab", "Tab", choices=COLOUR_SOURCE), colour(default_from="tab")]
+    ):
+        validate_view(data)
+
+
+def test_the_colour_pattern_matches_exactly_the_colour_codes() -> None:
+    for code in COLOUR_CODES:
+        assert webview.PROMPT_COLOUR_RE.fullmatch(code)
+    for code in BAD_COLOUR_CODES:
+        assert not webview.PROMPT_COLOUR_RE.fullmatch(code)
+    assert len([n for n in range(1000) if webview.PROMPT_COLOUR_RE.fullmatch(f"@x{n:03d}")]) == 256
+
+
+def test_the_colour_letters_equal_the_tokenizer_colours() -> None:
+    from bastproxy.plugins.core.colors.libs import _tokenizer
+
+    letters = webview.PROMPT_COLOUR_PATTERN.split("[")[1].split("]")[0]
+    assert sorted(letters) == sorted(_tokenizer.BASIC_COLORS)
+
+
+@pytest.mark.parametrize(
+    ("field", "where", "text"),
+    [
+        (colour(default="@r", kind="other"), "kind", "must be one of"),
+        (colour(default="@r", kind=5), "kind", "must be one of"),
+        (colour(), "kind", "needs default or default_from"),
+        (colour(default="@r", required=False), "required", "must be required"),
+        (colour(default="@r", choices=CHOICES), "kind", "choices"),
+        (colour(default="@r", multiple=True), "kind", "multiple"),
+        (colour(default="@r", default_selected_tab=True), "kind", "default_selected_tab"),
+        (colour(default="@r", multiple=False), "kind", "multiple"),
+    ],
+)
+def test_a_bad_colour_field_is_refused_where_it_is_wrong(
+    field: dict[str, Any], where: str, text: str
+) -> None:
+    for _where, data in prompt_views([field]):
+        with pytest.raises(ViewError, match=re.escape(f"prompt[0].{where}") + ".*" + text):
+            validate_view(data)
+
+
+@pytest.mark.parametrize("code", BAD_COLOUR_CODES)
+def test_a_colour_field_refuses_a_bad_default(code: str) -> None:
+    for _where, data in prompt_views([colour(default=code)]):
+        with pytest.raises(ViewError):
+            validate_view(data)
+
+
+def test_a_colour_default_that_is_not_text_is_refused_as_text() -> None:
+    for _where, data in prompt_views([colour(default=["@r"])]):
+        with pytest.raises(ViewError, match="must be one line of text"):
+            validate_view(data)
+
+
+def test_a_background_code_is_not_a_colour_default() -> None:
+    for _where, data in prompt_views([colour(default="@:r")]):
+        with pytest.raises(ViewError):
+            validate_view(data)
+
+
+@pytest.mark.parametrize(
+    "fill",
+    ["red", "@z", "@x256", "", "@r@g"],
+)
+def test_a_colour_field_refuses_a_source_fill_that_is_not_a_colour_code(fill: str) -> None:
+    source = [{"value": "a", "label": "A", "fill": fill}]
+    prompt = [pf("tab", "Tab", choices=source), colour(default_from="tab")]
+    for _where, data in prompt_views(prompt):
+        with pytest.raises(ViewError, match=r"choices\[0\]\.fill.*must be a colour code"):
+            validate_view(data)
+
+
+def test_a_colour_field_refuses_a_source_choice_without_a_fill() -> None:
+    source = [{"value": "a", "label": "A"}]
+    prompt = [pf("tab", "Tab", choices=source), colour(default_from="tab")]
+    for _where, data in prompt_views(prompt):
+        with pytest.raises(ViewError, match=r"choices\[0\]\.fill.*must be a colour code"):
+            validate_view(data)
+
+
+def test_a_list_fill_into_a_colour_field_still_hits_the_list_refusal() -> None:
+    source = [{"value": "a", "label": "A", "fill": ["x"]}]
+    prompt = [pf("tab", "Tab", choices=source), colour(default_from="tab")]
+    for _where, data in prompt_views(prompt):
+        with pytest.raises(ViewError, match="a list fill needs a multiple field"):
+            validate_view(data)
+
+
+def test_a_text_field_default_from_keeps_accepting_any_fill() -> None:
+    prompt = [pf("tab", "Tab", choices=FILL_CHOICES), pf("name", "Name", default_from="tab")]
+    for _where, data in prompt_views(prompt):
+        validate_view(data)
+
+
+def test_a_colour_field_is_valid_on_an_output_line_link() -> None:
+    validate_link({"command": "x.goto", "prompt": [colour(default="@x123")]})
+    with pytest.raises(ViewError, match="needs default or default_from"):
+        validate_link({"command": "x.goto", "prompt": [colour()]})
+
+
+def test_the_prompt_builder_makes_a_colour_field(builder: ViewBuilder) -> None:
+    field = builder.prompt_field("c", "Colour", kind="colour", default="@r", placeholder="p")
+    assert field == {
+        "name": "c",
+        "label": "Colour",
+        "placeholder": "p",
+        "default": "@r",
+        "kind": "colour",
+    }
+    assert "kind" not in builder.prompt_field("c", "Colour")
+    item = builder.menu_item("Go", "x", prompt=[field])
+    validate_view(builder.view(builder.text("a"), menu=[item]))
+
+
+def test_the_prompt_builder_colour_field_from_a_source_choice(builder: ViewBuilder) -> None:
+    source = builder.prompt_field("tab", "Tab", choices=[("a", "A", "@r"), ("b", "B", "@x255")])
+    field = builder.prompt_field("c", "Colour", kind="colour", default_from="tab")
+    link = builder.link("x.goto", prompt=[source, field])
+    validate_view(builder.view(builder.text("a", link=link)))
+
+
+def test_a_view_with_a_bad_builder_colour_field_is_refused_by_the_view_check(
+    builder: ViewBuilder,
+) -> None:
+    field = builder.prompt_field("c", "Colour", kind="colour")
+    with pytest.raises(ViewError, match="needs default or default_from"):
+        builder.view(builder.text("a"), menu=[builder.menu_item("Go", "x", prompt=[field])])
