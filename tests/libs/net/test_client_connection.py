@@ -266,7 +266,9 @@ async def test_client_telnet_handler_full_lifecycle(
         buf = b""
         async with asyncio.timeout(TIMEOUT):
             while b"hello client" not in buf or (IAC + b"\xf1") not in buf:
-                buf += await reader.read(4096)
+                chunk = await reader.read(4096)
+                assert chunk, f"hello client and IAC GA not seen before EOF; got: {buf!r}"
+                buf += chunk
         assert IAC + WILL + ECHO in buf
 
         # the client hangs up: handler unregisters and the writer is closed
@@ -337,7 +339,9 @@ async def test_client_telnet_handler_banned_client_is_closed(
         data = b""
         async with asyncio.timeout(TIMEOUT):
             while b"banned" not in data:
-                data += await reader.read(4096)
+                chunk = await reader.read(4096)
+                assert chunk, f"'banned' not seen before EOF; got: {data!r}"
+                data += chunk
         # the handler closes the link right after refusing the client, then sleeps one second
         async with asyncio.timeout(TIMEOUT):
             while await reader.read(4096):
