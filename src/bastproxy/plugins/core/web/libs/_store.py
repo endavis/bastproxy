@@ -506,7 +506,14 @@ def socket_fields(provider: Provider, data: Any, prefix: str | None = None) -> d
     return {"data": data}
 
 
-PROVIDER_HINT_KEYS = ("title", "fields", "countdown", "open_on_change", "empty")
+PROVIDER_HINT_KEYS = (
+    "title",
+    "fields",
+    "countdown",
+    "open_on_change",
+    "open_on_first_view",
+    "empty",
+)
 
 
 def _hint_text(hints: Mapping[str, Any], key: str) -> str | None:
@@ -540,13 +547,16 @@ def read_hints(hints: object, title: str | None = None) -> dict[str, Any] | None
     """Check a provider's display hints and return a normalized plain copy.
 
     The vocabulary is ``title`` (text), ``fields`` (a list of ``{name, label}``),
-    ``countdown`` (a list of field names), ``open_on_change`` (a bool) and ``empty`` (text).
+    ``countdown`` (a list of field names), ``open_on_change`` (a bool),
+    ``open_on_first_view`` (a bool) and ``empty`` (text).
+    ``open_on_change`` and ``open_on_first_view`` cannot both be true.
     Core never reads what they mean. ``title`` is filled from the provider's ``title``
     argument when the hints give none, and with no hints at all a title alone gives
     ``{"title": title}``. No hints and no title give None.
 
     Raises:
-        ValueError: The hints are not a mapping, have an unknown key or a bad value.
+        ValueError: The hints are not a mapping, have an unknown key or a bad value, or set
+            both ``open_on_change`` and ``open_on_first_view`` to true.
 
     """
     if hints is None:
@@ -578,6 +588,15 @@ def read_hints(hints: object, title: str | None = None) -> dict[str, Any] | None
             msg = "hint open_on_change must be true or false"
             raise ValueError(msg)
         result["open_on_change"] = open_on_change
+    open_on_first_view = hints.get("open_on_first_view")
+    if open_on_first_view is not None:
+        if not isinstance(open_on_first_view, bool):
+            msg = "hint open_on_first_view must be true or false"
+            raise ValueError(msg)
+        if open_on_first_view and open_on_change is True:
+            msg = "hints open_on_change and open_on_first_view cannot both be true"
+            raise ValueError(msg)
+        result["open_on_first_view"] = open_on_first_view
     empty = _hint_text(hints, "empty")
     if empty is not None:
         result["empty"] = empty

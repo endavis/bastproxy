@@ -141,3 +141,45 @@ def test_no_title_and_no_hints_has_no_topic_hints_entry() -> None:
     add(table)
     assert table.topic_hints() == {}
     assert "topic_hints" not in hinted_hello(table)
+
+
+# ---- open_on_first_view (#1101)
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_open_on_first_view_accepts_a_bool_and_passes_through(value: bool) -> None:
+    assert read_hints({"open_on_first_view": value}) == {"open_on_first_view": value}
+    table = RouteTable()
+    topic = add(table, hints={"open_on_first_view": value})
+    assert table.topic_hints() == {topic: {"open_on_first_view": value}}
+    assert hinted_hello(table)["topic_hints"] == {topic: {"open_on_first_view": value}}
+
+
+@pytest.mark.parametrize("value", [1, 0, "yes", "true", [True]])
+def test_open_on_first_view_refuses_a_non_bool(value: Any) -> None:
+    with pytest.raises(ValueError, match="open_on_first_view must be true or false"):
+        read_hints({"open_on_first_view": value})
+
+
+def test_open_on_first_view_and_open_on_change_cannot_both_be_true() -> None:
+    both = {"open_on_change": True, "open_on_first_view": True}
+    with pytest.raises(ValueError, match="cannot both be true"):
+        read_hints(both)
+    table = RouteTable()
+    with pytest.raises(ValueError, match="cannot both be true"):
+        add(table, hints=both)
+    assert table.providers() == []
+
+
+@pytest.mark.parametrize(
+    "hints",
+    [
+        {"open_on_change": True, "open_on_first_view": False},
+        {"open_on_change": False, "open_on_first_view": True},
+        {"open_on_change": False, "open_on_first_view": False},
+    ],
+)
+def test_open_on_first_view_with_open_on_change_allows_a_false_side(
+    hints: dict[str, bool],
+) -> None:
+    assert read_hints(hints) == hints

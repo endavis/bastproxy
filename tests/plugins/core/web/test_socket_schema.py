@@ -22,6 +22,7 @@ from bastproxy.plugins.core.web.libs._proxyclient import MAX_DIMENSION, SocketCl
 from bastproxy.plugins.core.web.libs._request import Requests, RequestTable
 from bastproxy.plugins.core.web.libs._server import WebApp, WebServer
 from bastproxy.plugins.core.web.libs._store import (
+    PROVIDER_HINT_KEYS,
     PageStore,
     ProviderListeners,
     RouteTable,
@@ -1046,3 +1047,37 @@ async def test_a_live_announcer_message_is_valid(live: Live) -> None:
     assert message["topics"] == ["test.caller.hinted"]
     assert message["packages"] == [{"name": "p", "version": "1"}]
     assert_valid(message)
+
+
+# ---- provider hint open_on_first_view (#1101)
+
+
+def test_the_schema_hint_properties_match_the_provider_hint_keys() -> None:
+    properties = SCHEMA["$defs"]["providerHints"]["properties"]
+    assert set(properties) == set(PROVIDER_HINT_KEYS)
+
+
+@pytest.mark.parametrize(
+    "hints",
+    [
+        {"open_on_first_view": True},
+        {"open_on_first_view": False},
+        {"open_on_change": True, "open_on_first_view": False},
+        {"open_on_change": False, "open_on_first_view": True},
+        {"open_on_change": False, "open_on_first_view": False},
+    ],
+)
+def test_the_schema_accepts_open_on_first_view(hints: dict[str, bool]) -> None:
+    assert_valid({**HINTED_HELLO, "topic_hints": {"a.b": hints}})
+
+
+@pytest.mark.parametrize(
+    "hints",
+    [
+        {"open_on_first_view": "yes"},
+        {"open_on_first_view": 1},
+        {"open_on_change": True, "open_on_first_view": True},
+    ],
+)
+def test_the_schema_refuses_a_bad_open_on_first_view(hints: dict[str, Any]) -> None:
+    assert not valid({**HINTED_HELLO, "topic_hints": {"a.b": hints}})

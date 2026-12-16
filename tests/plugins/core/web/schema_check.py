@@ -14,6 +14,7 @@ CONSTRAINTS = frozenset(
     {
         "$ref",
         "oneOf",
+        "not",
         "type",
         "const",
         "enum",
@@ -99,6 +100,8 @@ def errors(schema: dict[str, Any], value: Any, root: dict[str, Any] | None = Non
         matches = sum(1 for option in schema["oneOf"] if not errors(option, value, root))
         if matches != 1:
             found.append(f"matches {matches} of the oneOf options, not exactly 1")
+    if "not" in schema and not errors(schema["not"], value, root):
+        found.append("matches the not schema")
     if "type" in schema:
         kinds = schema["type"] if isinstance(schema["type"], list) else [schema["type"]]
         if not any(_type_ok(kind, value) for kind in kinds):
