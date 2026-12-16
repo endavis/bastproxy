@@ -625,3 +625,15 @@ def test_tabs_view_menu_has_one_prompted_item_that_runs_the_tabs_command(tmp_pat
     assert "required" not in first
     assert second["name"] == "label"
     assert second["required"] is False
+
+
+def test_window_command_sends_show_shade_and_position_for_the_status_topic(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    result = run(fake, "_command_window")
+    assert result.success
+    assert [(c[1][1:]) for c in fake.calls] == [
+        ("test.cookbook.status", "show"),
+        ("test.cookbook.status", "shade", True),
+        ("test.cookbook.status", "position", "top_right"),
+    ]
+    assert {c[0] for c in fake.calls} == {"plugins.core.web:web.window.action.send"}

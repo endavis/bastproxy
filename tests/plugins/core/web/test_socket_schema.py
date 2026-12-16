@@ -48,6 +48,7 @@ SERVER_TYPES = {
     "response",
     "error",
     "pong",
+    "window_action",
 }
 CLIENT_TYPES = {
     "input",

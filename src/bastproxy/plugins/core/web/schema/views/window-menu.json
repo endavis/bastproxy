@@ -1,0 +1,58 @@
+{
+  "v": 1,
+  "type": "view",
+  "body": [
+    {
+      "type": "text",
+      "lines": [
+        {
+          "spans": [
+            {
+              "text": "Use the window menu to switch auto mode.",
+              "fg": null,
+              "bg": null,
+              "bold": false
+            }
+          ],
+          "align": "left"
+        }
+      ]
+    }
+  ],
+  "title": "Window menu",
+  "menu": [
+    {
+      "label": "Show",
+      "window_action": "show"
+    },
+    {
+      "label": "Hide",
+      "window_action": "hide"
+    },
+    {
+      "label": "Shade",
+      "window_action": "shade",
+      "window_value": true
+    },
+    {
+      "label": "Keep 500 lines",
+      "window_action": "max_lines",
+      "window_value": 500
+    },
+    {
+      "label": "Place",
+      "items": [
+        {
+          "label": "Top right",
+          "window_action": "position",
+          "window_value": "top_right"
+        },
+        {
+          "label": "Center",
+          "window_action": "position",
+          "window_value": "center"
+        }
+      ]
+    }
+  ]
+}

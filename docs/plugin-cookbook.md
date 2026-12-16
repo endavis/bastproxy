@@ -627,3 +627,21 @@ Pass `copy=` to `builder.text` or `builder.line`, and a click on the line copies
 ```
 
 Details: the [web system](claude/web_system.md#views).
+
+### I want to show, hide or shade my plugin's window
+
+Call `web.window.action.send` with the topic of one of your own providers and the action. It goes to every connected web client, including view-only ones, and a client ignores an action it does not support. It returns `False` and logs an error for another plugin's topic, an unknown action or a bad value.
+
+```python
+        topic = "test.cookbook.status"
+        window = self.api("plugins.core.web:web.window.action.send")
+        window(self.plugin_id, topic, "show")
+        window(self.plugin_id, topic, "shade", True)
+        window(self.plugin_id, topic, "position", "top_right")
+```
+
+A window menu item can run an action on the client itself, with no command and so no permission check: pass `window_action="hide"`, or `window_action="max_lines"` with `window_value=500`, to `builder.menu_item`.
+
+The actions are `show`, `hide`, `toggle`, `front`, `back`, `shade`, `lock`, `titlebar`, `tabline`, `resize`, `header_shade`, `max_lines`, `max_tabs` and `position`; see [Client socket](web-server.md#client-socket) for the values.
+
+Details: the [web system](claude/web_system.md#data-providers) and [Views](claude/web_system.md#views).

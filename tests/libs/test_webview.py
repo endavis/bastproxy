@@ -466,6 +466,14 @@ MENU_OK: list[tuple[str, list[Any]]] = [
     ("max label", [item(label="x" * webview.MAX_MENU_LABEL)]),
     ("display only", [{"label": "a"}]),
     ("display only checked", [{"label": "a", "checked": True}]),
+    ("window action", [{"label": "a", "window_action": "show"}]),
+    ("window flag", [{"label": "a", "window_action": "shade", "window_value": False}]),
+    ("window count", [{"label": "a", "window_action": "max_lines", "window_value": 0}]),
+    (
+        "window count max",
+        [{"label": "a", "window_action": "max_tabs", "window_value": webview.MAX_WINDOW_TABS}],
+    ),
+    ("window position", [{"label": "a", "window_action": "position", "window_value": "top"}]),
 ]
 
 
@@ -500,6 +508,60 @@ MENU_BAD: list[tuple[str, Any, str]] = [
     ("non-bool checked", [item(checked="yes")], "menu[0].checked"),
     ("int checked", [item(checked=1)], "menu[0].checked"),
     ("unknown key", [item(extra=1)], "menu[0]"),
+    ("window with command", [item(window_action="show")], "menu[0].command"),
+    (
+        "window with args",
+        [{"label": "a", "window_action": "show", "args": "x"}],
+        "menu[0].args",
+    ),
+    (
+        "window with hint",
+        [{"label": "a", "window_action": "show", "hint": "x"}],
+        "menu[0].hint",
+    ),
+    (
+        "window with prompt",
+        [{"label": "a", "window_action": "show", "prompt": []}],
+        "menu[0].prompt",
+    ),
+    (
+        "window with checked",
+        [{"label": "a", "window_action": "show", "checked": True}],
+        "menu[0].checked",
+    ),
+    ("window value alone", [{"label": "a", "window_value": True}], "menu[0].window_value"),
+    ("unknown window action", [{"label": "a", "window_action": "x"}], "menu[0].window_action"),
+    ("non-text window action", [{"label": "a", "window_action": 1}], "menu[0].window_action"),
+    (
+        "value on plain window action",
+        [{"label": "a", "window_action": "show", "window_value": True}],
+        "menu[0].window_value",
+    ),
+    (
+        "window flag not bool",
+        [{"label": "a", "window_action": "lock", "window_value": 1}],
+        "menu[0].window_value",
+    ),
+    (
+        "window count missing",
+        [{"label": "a", "window_action": "max_lines"}],
+        "menu[0].window_value",
+    ),
+    (
+        "window count bool",
+        [{"label": "a", "window_action": "max_lines", "window_value": True}],
+        "menu[0].window_value",
+    ),
+    (
+        "window count over",
+        [{"label": "a", "window_action": "max_tabs", "window_value": webview.MAX_WINDOW_TABS + 1}],
+        "menu[0].window_value",
+    ),
+    (
+        "window bad position",
+        [{"label": "a", "window_action": "position", "window_value": "middle"}],
+        "menu[0].window_value",
+    ),
 ]
 
 
@@ -1051,6 +1113,7 @@ SUBMENU_OK: list[tuple[str, list[Any]]] = [
         [item() for _ in range(webview.MAX_MENU_ITEMS - 2)] + [sub_of(1)],
     ),
     ("max label", [sub(label="x" * webview.MAX_MENU_LABEL)]),
+    ("inner window action", [sub(items=[{"label": "a", "window_action": "toggle"}])]),
 ]
 
 
@@ -1067,6 +1130,8 @@ SUBMENU_BAD: list[tuple[str, Any, str]] = [
     ("with args", [sub(args="x")], "menu[0].args"),
     ("with hint", [sub(hint="x")], "menu[0].hint"),
     ("with checked", [sub(checked=True)], "menu[0].checked"),
+    ("with window action", [sub(window_action="show")], "menu[0].window_action"),
+    ("with window value", [sub(window_value=True)], "menu[0].window_value"),
     ("inner not an object", [sub(items=["x"])], "menu[0].items[0]"),
     ("inner bad label", [sub(items=[item(label="")])], "menu[0].items[0].label"),
     (
@@ -1080,6 +1145,11 @@ SUBMENU_BAD: list[tuple[str, Any, str]] = [
     ("too many in total", [sub_of(16), sub_of(15)], "menu"),
     ("too many split", [item() for _ in range(webview.MAX_MENU_ITEMS - 1)] + [sub()], "menu"),
     ("submenu bad label", [sub(label="")], "menu[0].label"),
+    (
+        "inner bad window value",
+        [sub(items=[{"label": "a", "window_action": "show", "window_value": 1}])],
+        "menu[0].items[0].window_value",
+    ),
 ]
 
 
@@ -2212,3 +2282,92 @@ def test_a_view_with_a_bad_builder_colour_field_is_refused_by_the_view_check(
     field = builder.prompt_field("c", "Colour", kind="colour")
     with pytest.raises(ViewError, match="needs default or default_from"):
         builder.view(builder.text("a"), menu=[builder.menu_item("Go", "x", prompt=[field])])
+
+
+# --- window actions (#1103) ---
+
+
+def test_window_action_problem_accepts_every_action_with_its_values() -> None:
+    for name in webview.WINDOW_ACTIONS_PLAIN:
+        assert webview.window_action_problem(name, None) is None
+    for name in webview.WINDOW_ACTIONS_FLAG:
+        for flag in (None, True, False):
+            assert webview.window_action_problem(name, flag) is None
+    for name, limit in (
+        ("max_lines", webview.MAX_WINDOW_LINES),
+        ("max_tabs", webview.MAX_WINDOW_TABS),
+    ):
+        assert webview.window_action_problem(name, 0) is None
+        assert webview.window_action_problem(name, limit) is None
+    for position in webview.WINDOW_POSITIONS:
+        assert webview.window_action_problem("position", position) is None
+
+
+WINDOW_PROBLEMS: list[tuple[Any, Any]] = [
+    ("explode", None),
+    (None, None),
+    (3, None),
+    ("show", True),
+    ("show", 0),
+    ("toggle", "x"),
+    ("shade", 1),
+    ("shade", "true"),
+    ("max_lines", None),
+    ("max_lines", -1),
+    ("max_lines", webview.MAX_WINDOW_LINES + 1),
+    ("max_lines", True),
+    ("max_lines", 1.5),
+    ("max_lines", "3"),
+    ("max_tabs", webview.MAX_WINDOW_TABS + 1),
+    ("max_tabs", False),
+    ("position", None),
+    ("position", "middle"),
+    ("position", 1),
+]
+
+
+@pytest.mark.parametrize(("action", "value"), WINDOW_PROBLEMS)
+def test_window_action_problem_refuses(action: Any, value: Any) -> None:
+    assert webview.window_action_problem(action, value)
+
+
+def test_the_menu_item_builder_makes_window_action_items(builder: ViewBuilder) -> None:
+    assert builder.menu_item("Show", window_action="show") == {
+        "label": "Show",
+        "window_action": "show",
+    }
+    assert builder.menu_item("Off", window_action="shade", window_value=False) == {
+        "label": "Off",
+        "window_action": "shade",
+        "window_value": False,
+    }
+    assert builder.menu_item("Zero", window_action="max_lines", window_value=0)["window_value"] == 0
+    inner = [builder.menu_item("Top", window_action="position", window_value="top")]
+    menu = [
+        builder.menu_item("Place", items=inner),
+        builder.menu_item("Hide", window_action="hide"),
+    ]
+    validate_view(builder.view(builder.text("a"), menu=menu))
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "where"),
+    [
+        ({"command": "c", "window_action": "show"}, "menu_item.command"),
+        ({"command": "c", "args": "x", "window_action": "show"}, "menu_item.command"),
+        ({"args": "x", "window_action": "show"}, "menu_item.args"),
+        ({"prompt": [], "window_action": "show"}, "menu_item.prompt"),
+        ({"checked": True, "window_action": "show"}, "menu_item.checked"),
+        ({"window_value": True}, "menu_item.window_value"),
+        ({"window_action": "nope"}, "menu_item.window_action"),
+        ({"window_action": "show", "window_value": True}, "menu_item.window_action"),
+        ({"window_action": "max_lines"}, "menu_item.window_action"),
+        ({"items": [], "window_action": "show"}, "menu_item.items"),
+        ({"items": [], "window_value": True}, "menu_item.items"),
+    ],
+)
+def test_the_builder_refuses_a_bad_window_action_item(
+    builder: ViewBuilder, kwargs: dict[str, Any], where: str
+) -> None:
+    with pytest.raises(ViewError, match=re.escape(where)):
+        builder.menu_item("a", **kwargs)
