@@ -10,8 +10,121 @@ permissions:
 
 jobs:
   mutate:
+    name: mutate (${{ matrix.shard }})
     runs-on: ubuntu-latest
+    # #1088: one job could not finish the ~39,845 mutants within its limit (run
+    # 49549727326 timed out at 38,673), so mutmut runs as a matrix of shards by
+    # source path, each with its own time limit. Every shard still pays the
+    # generation and stats run, since mutmut collects stats for all tests, so a
+    # shard costs about 62 minutes before its first mutant. `mutmut run` takes
+    # fnmatch globs of mutant names (`*` also matches dots); a glob must end in
+    # `.*` or `.x*` so `bastproxy.libs.plugins.*` never matches
+    # `bastproxy.libs.plugininstall`. libs/net is split by module because its
+    # mutants are the slowest. tests/test_mutation_workflow.py fails until every
+    # source module is in exactly one shard.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: net-protocols
+            globs: bastproxy.libs.net.protocols.*
+          - shard: net-mxp
+            globs: bastproxy.libs.net.mxp.*
+          - shard: net-server-naws
+            globs: >-
+              bastproxy.libs.net.server.*
+              bastproxy.libs.net.naws.*
+          - shard: net-conn
+            globs: >-
+              bastproxy.libs.net.client.*
+              bastproxy.libs.net.mud.*
+              bastproxy.libs.net.listeners.*
+              bastproxy.libs.net.address.*
+              bastproxy.libs.net.inflate.*
+              bastproxy.libs.net.publicip.*
+          # Run 49640903382: the one net-telnet shard of these six modules took
+          # 4 h 39 min of the 330-minute step limit, and from 21:51 to 01:12 the
+          # memory samples show only negotiation mutants running (3 minutes each
+          # for the slowest). So negotiation is a shard of its own, and the other
+          # five modules (1,317 of the 2,053 mutants) are the other.
+          - shard: net-negotiation
+            globs: bastproxy.libs.net.negotiation.*
+          - shard: net-telnet
+            globs: >-
+              bastproxy.libs.net.telopt.*
+              bastproxy.libs.net.oob.*
+              bastproxy.libs.net.ntfy.*
+              bastproxy.libs.net.mtts.*
+              bastproxy.libs.net.telnet.*
+          - shard: core-web
+            globs: bastproxy.plugins.core.web.*
+          - shard: client
+            globs: bastproxy.plugins.client.*
+          - shard: libs-data
+            globs: >-
+              bastproxy.libs.webview.*
+              bastproxy.libs.records.*
+              bastproxy.libs.api.*
+          - shard: libs-plugins
+            globs: >-
+              bastproxy.plugins.core.commands.*
+              bastproxy.libs.plugins.*
+              bastproxy.libs.plugininstall.*
+          - shard: core-rest
+            globs: >-
+              bastproxy.plugins.core.clients.*
+              bastproxy.plugins.core.colors.*
+              bastproxy.plugins.core.errors.*
+              bastproxy.plugins.core.events.*
+              bastproxy.plugins.core.fuzzy.*
+              bastproxy.plugins.core.help.*
+              bastproxy.plugins.core.log.*
+              bastproxy.plugins.core.mudcmds.*
+              bastproxy.plugins.core.notify.*
+              bastproxy.plugins.core.pluginm.*
+              bastproxy.plugins.core.proxy.*
+              bastproxy.plugins.core.settings.*
+              bastproxy.plugins.core.sqldb.*
+              bastproxy.plugins.core.ssc.*
+              bastproxy.plugins.core.timers.*
+              bastproxy.plugins.core.triggers.*
+              bastproxy.plugins.core.utils.*
+              bastproxy.plugins.core.watch.*
+              bastproxy.plugins.core.x*
+          - shard: misc
+            globs: >-
+              bastproxy.libs.argp.*
+              bastproxy.libs.asynch.*
+              bastproxy.libs.callback.*
+              bastproxy.libs.commandprefix.*
+              bastproxy.libs.commandsplit.*
+              bastproxy.libs.conditions.*
+              bastproxy.libs.context.*
+              bastproxy.libs.exceptions.*
+              bastproxy.libs.gcfreeze.*
+              bastproxy.libs.info.*
+              bastproxy.libs.logger.*
+              bastproxy.libs.outputlink.*
+              bastproxy.libs.packageversion.*
+              bastproxy.libs.persistentdict.*
+              bastproxy.libs.queue.*
+              bastproxy.libs.scan.*
+              bastproxy.libs.state.*
+              bastproxy.libs.textwidth.*
+              bastproxy.libs.timing.*
+              bastproxy.libs.validators.*
+              bastproxy.plugins._baseplugin.*
+              bastproxy.plugins.debug.*
+              bastproxy.plugins.test.*
+              bastproxy.plugins.web.*
+              bastproxy.plugins.x*
+              bastproxy.__main__.*
+              bastproxy._version.*
+              bastproxy.x*
     env:
+      # The shard's mutant-name globs, space separated; unset runs every mutant.
+      MUTANT_GLOBS: ${{ matrix.globs }}
+      SHARD: ${{ matrix.shard }}
       BASTPROXY_HOME: ${{ github.workspace }}/tmp/bastproxy_home
       # As in ci.yml: no per-example deadline, so a slow runner cannot fail a
       # property test on timing and stop the run.
@@ -58,14 +171,102 @@ jobs:
         # #987: mutmut generates ~35,235 mutants for src/; a 120-minute limit cut
         # every run since 2026-11-08. 330 stays inside the 360-minute job limit
         # (the job sets no timeout of its own, so the default 360 applies).
+        #
+        # #1088: the 2026-12-13 run lost its runner 52 minutes in and left no
+        # log. mutmut starts one child per CPU, 4 on this 4 vCPU / 16 GB
+        # runner; the cause is unconfirmed, memory exhaustion is the suspect.
+        # `--max-children 3` leaves one CPU and a quarter of the memory free
+        # for the runner agent.
+        #
+        # #1088: run 49549727326 kept its runner but stopped at the 330-minute
+        # limit with 38,673 of 39,845 mutants tested, so the run is sharded (see
+        # `strategy` above). A shard's globs come from MUTANT_GLOBS, split into
+        # words without letting the shell expand them against the files on disk.
+        # The 62-minute setup, stats and clean-test phase of that run is paid by
+        # every shard; its mutants ran at about 72 a minute at the slowest, so a
+        # shard of 6,000 mutants needs about 150 minutes in all.
+        #
+        # #1088: the branch run 49524892780 of 2026-12-15 reached 9517/39845
+        # mutants before the runner was lost, and no memory reading exists near
+        # the end; the cause is unconfirmed. Two additions record and limit it:
+        # - `ulimit -v 4194304` caps the virtual memory of each process the step
+        #   starts, mutmut's test children included, at 4 GiB, so a runaway mutant
+        #   is killed instead of the runner. Three children at the cap stay under
+        #   the runner's 16 GB. The test suite passed under caps of 4 GiB and
+        #   2 GiB when run locally, so 4 GiB leaves it room.
+        # - A background sampler logs `free -m` and the five largest processes
+        #   by RSS every 60 s, so the log shows memory up to the point of death.
         timeout-minutes: 330
         run: |
           mkdir -p tmp
+          echo "=== Resources before mutmut ==="
+          free -m
+          df -h
+          # The log shows mutmut's progress as it runs, so a lost runner still
+          # leaves it up to the point of death. tmp/mutmut-run-raw.log keeps the
+          # raw output for the Mutation results step. mutmut draws its spinner
+          # with \r, so the streamed copy puts each update on its own line, drops
+          # the repeating spinner phrases, and shows the progress counter line
+          # once a minute.
+          stream_progress() {
+            local last=-60 line
+            tr '\r' '\n' \
+              | grep -a --line-buffered -v '^[[:space:]]*$' \
+              | grep -avE 'Generating mutants|Running stats|Running clean tests|Running mutation testing|Running forced fail test|__mutmut_' \
+              | while IFS= read -r line; do
+                  if [[ "$line" =~ [0-9]+/[0-9]+ ]]; then
+                    if (( SECONDS - last >= 60 )); then
+                      echo "[$(date -u +%H:%M:%S)] $line"
+                      last=$SECONDS
+                    fi
+                  else
+                    echo "$line"
+                  fi
+                done
+          }
           # Surviving mutants do not fail this step. mutmut exits non-zero only
           # when it cannot test the mutants at all, as when its stats run fails.
           # This line used to end in `|| true`, which kept the job green through
-          # months of runs that checked no mutant (#873).
-          if ! uv run mutmut run > tmp/mutmut-run-raw.log 2>&1; then
+          # months of runs that checked no mutant (#873). The pipe would hide
+          # mutmut's exit status, so it is read from PIPESTATUS, not the
+          # pipeline's own status.
+          #
+          # The sampler is stopped by its PID: the step kills no process it did
+          # not start. MEM_SAMPLE_INTERVAL is only for the tests.
+          SAMPLE_INTERVAL=${MEM_SAMPLE_INTERVAL:-60}
+          sample_memory() {
+            local sleep_pid=""
+            trap '[ -n "$sleep_pid" ] && kill "$sleep_pid" 2>/dev/null; exit 0' TERM
+            while true; do
+              echo "=== Memory sample $(date -u +%H:%M:%S) ==="
+              free -m
+              ps -eo pid,rss,etime,args --sort=-rss | head -6 | cut -c1-160
+              sleep "$SAMPLE_INTERVAL" &
+              sleep_pid=$!
+              wait "$sleep_pid"
+            done
+          }
+          stop_sampler() {
+            if [ -n "${sampler_pid:-}" ]; then
+              kill "$sampler_pid" 2>/dev/null || :
+              wait "$sampler_pid" 2>/dev/null || :
+              sampler_pid=""
+            fi
+          }
+          sample_memory &
+          sampler_pid=$!
+          trap stop_sampler EXIT
+          echo "memory sampler pid ${sampler_pid}"
+          ulimit -v 4194304
+          # An empty MUTANT_GLOBS leaves the array empty and runs every mutant.
+          read -r -a globs <<< "${MUTANT_GLOBS:-}"
+          uv run mutmut run --max-children 3 "${globs[@]}" 2>&1 | tee tmp/mutmut-run-raw.log | stream_progress
+          mutmut_status=${PIPESTATUS[0]}
+          stop_sampler
+          echo "=== Resources after mutmut ==="
+          free -m
+          df -h
+          if [ "$mutmut_status" -ne 0 ]; then
             echo "::error::mutmut could not test the mutants. The Mutation results step prints its log."
             exit 1
           fi
@@ -80,20 +281,40 @@ jobs:
             # drop blank lines, and drop the repeating spinner phrases.
             tr '\r' '\n' < tmp/mutmut-run-raw.log \
               | grep -v '^[[:space:]]*$' \
-              | grep -avE 'Generating mutants|Running stats|Running clean tests|Running mutation testing|Running forced fail test|^[[:space:]]*[^[:alnum:]]*[[:space:]]*[0-9]+/[0-9]+' \
+              | grep -avE 'Generating mutants|Running stats|Running clean tests|Running mutation testing|Running forced fail test|__mutmut_|^[[:space:]]*[^[:alnum:]]*[[:space:]]*[0-9]+/[0-9]+' \
               > tmp/mutmut-run.log || true
             echo "=== Mutation run log ==="
             cat tmp/mutmut-run.log
           fi
           # mutmut leaves killed mutants out of its results unless asked with
           # --all, and without them the run cannot give a score (#878).
-          uv run mutmut results --all true > tmp/mutmut-results.txt 2>/dev/null || true
+          uv run mutmut results --all true > tmp/mutmut-results-all.txt 2>/dev/null || true
+          # mutmut lists every mutant of the project, and those outside this
+          # shard's globs show as not tested, so keep only the shard's own.
+          # The patterns match as fnmatch does for these globs.
+          read -r -a globs <<< "${MUTANT_GLOBS:-}"
+          : > tmp/mutmut-results.txt
+          while IFS= read -r line; do
+            name=${line#"${line%%[![:space:]]*}"}
+            name=${name%%: *}
+            keep=0
+            if [ "${#globs[@]}" -eq 0 ]; then
+              keep=1
+            else
+              for g in "${globs[@]}"; do
+                # shellcheck disable=SC2053
+                if [[ $name == $g ]]; then keep=1; break; fi
+              done
+            fi
+            if [ "$keep" -eq 1 ]; then echo "$line" >> tmp/mutmut-results.txt; fi
+          done < tmp/mutmut-results-all.txt
           echo "=== Mutants not killed ==="
           grep -v ': killed$' tmp/mutmut-results.txt || true
           counts=$(awk -F': ' 'NF {print $NF}' tmp/mutmut-results.txt | sort | uniq -c | sort -rn)
           total=$(grep -c . tmp/mutmut-results.txt || true)
           killed=$(grep -c ': killed$' tmp/mutmut-results.txt || true)
-          # The score as docs/development/ci-cd-testing.md defines it: killed
+          # This shard's score; the report job gives the combined one. As
+          # docs/development/ci-cd-testing.md defines it: killed
           # mutants as a percentage of all mutants generated.
           if [ "$total" -gt 0 ]; then
             score="$(awk -v k="$killed" -v t="$total" 'BEGIN { printf "%.1f%%", 100 * k / t }') (${killed} of ${total} mutants killed)"
@@ -107,7 +328,7 @@ jobs:
           fi
           echo "Mutation score: ${score}"
           {
-            echo "### Mutation testing"
+            echo "### Mutation testing (shard ${SHARD:-all})"
             echo ""
             echo "Mutation score: ${score}"
             if [ -n "$counts" ]; then
@@ -124,7 +345,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mutation-results
+          name: mutation-results-${{ matrix.shard }}
           path: tmp/mutmut-results.txt
           retention-days: 90
 
@@ -142,11 +363,45 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Every shard uploaded its own artifact; without merge-multiple each one
+      # lands in tmp/mutation-results-<shard>/mutmut-results.txt.
       - name: Download mutation results
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: mutation-results
+          pattern: mutation-results-*
           path: tmp
+
+      - name: Combine the shards' results
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(tmp/mutation-results-*/mutmut-results.txt)
+          cat /dev/null "${files[@]}" > tmp/mutmut-results.txt
+          counts=$(awk -F': ' 'NF {print $NF}' tmp/mutmut-results.txt | sort | uniq -c | sort -rn)
+          total=$(grep -c . tmp/mutmut-results.txt || true)
+          killed=$(grep -c ': killed$' tmp/mutmut-results.txt || true)
+          # The score as docs/development/ci-cd-testing.md defines it: killed
+          # mutants as a percentage of all mutants generated, over every shard.
+          if [ "$total" -gt 0 ]; then
+            score="$(awk -v k="$killed" -v t="$total" 'BEGIN { printf "%.1f%%", 100 * k / t }') (${killed} of ${total} mutants killed)"
+          else
+            score="none, as mutmut listed no mutants"
+          fi
+          echo "Shards: ${#files[@]}"
+          echo "Mutation score: ${score}"
+          {
+            echo "### Mutation testing (all shards)"
+            echo ""
+            echo "Mutation score: ${score}"
+            if [ -n "$counts" ]; then
+              echo ""
+              echo "| Status | Mutants |"
+              echo "| :--- | ---: |"
+              echo "$counts" | while read -r count status; do
+                echo "| ${status} | ${count} |"
+              done
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Open, update or close the surviving-mutants issue
         env:

@@ -1122,8 +1122,15 @@ def _outcome_stdout(
 
 
 def _ids(cases: list, desc_index: int) -> list[str]:
-    """Build unique, readable test ids from each case's description."""
-    return [f"{i:03d}-{case[desc_index]}" for i, case in enumerate(cases)]
+    """Build unique, readable test ids from each case's description.
+
+    A backslash is spelled out: pytest 9.2 re-escapes an ``ids=`` entry with
+    one on every collection in the same process, so the id would change
+    between mutmut's two ``pytest.main`` calls (#1091).
+    """
+    return [
+        f"{i:03d}-{case[desc_index]}".replace("\\", "backslash-") for i, case in enumerate(cases)
+    ]
 
 
 @pytest.mark.parametrize(

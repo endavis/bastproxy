@@ -5,6 +5,7 @@ import sqlite3
 import types
 import warnings
 import zipfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,21 @@ COMMANDS = {
     "_command_dbremove",
     "_command_dbbackup",
 }
+
+
+@pytest.fixture(autouse=True)
+def _remove_database_apis() -> Iterator[None]:
+    """Remove the APIs a test registered under its owners, whatever the test order (#1092).
+
+    ``database.add`` registers its APIs in the class-wide API table, which outlives
+    the test. Tests such as the journal-mode ones left theirs behind, so a test that
+    lists an owner's APIs failed whenever one of them ran first, as it did in
+    mutmut's clean pass, which runs the tests in no fixed order.
+    """
+    yield
+    api = API(owner_id="plugins.core.sqldb")
+    for owner in (OWNER, OTHER):
+        api("libs.api:api.toplevel.remove")(owner)
 
 
 def _make(tmp_path: Path, **kwargs: Any) -> Sqldb:

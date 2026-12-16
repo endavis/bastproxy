@@ -16,6 +16,7 @@ so it gave neither the killed count nor a mutation score (#878).
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import re
 import stat
@@ -72,16 +73,23 @@ def _mutmut_run_index() -> int:
 
 
 def _run_script(
-    tmp_path: Path, index: int, uv_stub: str, env: dict[str, str] | None = None
+    tmp_path: Path,
+    index: int,
+    uv_stub: str,
+    env: dict[str, str] | None = None,
+    steps: list[dict[str, Any]] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Run step *index*'s script with *uv_stub* as ``uv`` and *env* added to its environment."""
+    """Run step *index*'s script with *uv_stub* as ``uv`` and *env* added to its environment.
+
+    The step comes from the ``mutate`` job unless *steps* names another job's.
+    """
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     uv = bin_dir / "uv"
     uv.write_text(uv_stub, encoding="utf-8")
     uv.chmod(uv.stat().st_mode | stat.S_IEXEC)
     script = tmp_path / "step.sh"
-    script.write_text(_steps()[index]["run"], encoding="utf-8")
+    script.write_text((steps or _steps())[index]["run"], encoding="utf-8")
     return subprocess.run(
         ["bash", "-e", str(script)],
         cwd=tmp_path,
@@ -160,6 +168,59 @@ def test_a_completed_run_passes_the_step(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     log = tmp_path / "tmp" / "mutmut-run-raw.log"
     assert "stub mutmut output" in log.read_text(encoding="utf-8")
+
+
+def _mutmut_script() -> str:
+    return str(_steps()[_mutmut_run_index()]["run"])
+
+
+def test_mutmut_parallelism_is_bounded() -> None:
+    """mutmut starts one child per CPU; the 2026-12-13 runner was lost 52 minutes in (#1088)."""
+    match = re.search(r"mutmut run\b[^\n|]*--max-children[ =](\d+)", _mutmut_script())
+
+    assert match, "mutmut run has no --max-children"
+    assert 1 <= int(match.group(1)) < 4
+
+
+def test_mutmut_failure_is_not_masked_by_the_pipe() -> None:
+    """The progress pipe must not swallow the exit status (#873)."""
+    lines = [ln for ln in _mutmut_script().splitlines() if "mutmut run" in ln and "|" in ln]
+
+    assert lines, "the mutmut line no longer streams its output"
+    code = [ln for ln in _mutmut_script().splitlines() if not ln.lstrip().startswith("#")]
+    assert not any("|| true" in ln for ln in code)
+    assert "PIPESTATUS[0]" in _mutmut_script() or "pipefail" in _mutmut_script()
+
+
+@needs_bash
+def test_progress_is_streamed_to_the_log_and_kept_raw(tmp_path: Path) -> None:
+    """A lost runner must leave mutmut's progress in the job log (#1088)."""
+    stub = (
+        "#!/bin/bash\n"
+        "printf 'starting\\n'\n"
+        "printf '\\r1/100 killed\\r2/100 killed\\n'\n"
+        "printf 'Running mutation testing\\n'\n"
+        "echo 'done'\n"
+    )
+    result = _run_script(tmp_path, _mutmut_run_index(), stub)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "starting" in result.stdout
+    assert "1/100 killed" in result.stdout
+    assert "Running mutation testing" not in result.stdout
+    raw = (tmp_path / "tmp" / "mutmut-run-raw.log").read_text(encoding="utf-8")
+    assert "Running mutation testing" in raw
+    assert "2/100 killed" in raw
+
+
+@needs_bash
+def test_resources_are_logged_before_and_after_the_run(tmp_path: Path) -> None:
+    """Memory and disk use around the run are the evidence a lost runner needs (#1088)."""
+    result = _run_step(tmp_path, mutmut_status=1)
+
+    assert "Resources before mutmut" in result.stdout
+    assert "Resources after mutmut" in result.stdout
+    assert result.stdout.index("Resources after") < result.stdout.index("::error::")
 
 
 def test_nothing_turns_a_failed_step_green() -> None:
@@ -261,13 +322,347 @@ def test_only_report_can_write_issues() -> None:
 
 
 def test_report_reads_the_uploaded_artifact() -> None:
-    """The download names the upload's artifact, and the script gets the file inside it."""
+    """The download matches every shard's artifact, and the script gets the file inside it."""
     (upload,) = [s for s in _steps() if "upload-artifact" in s.get("uses", "")]
     steps = _jobs()["report"]["steps"]
     (download,) = [s for s in steps if "download-artifact" in s.get("uses", "")]
     (run,) = [s for s in steps if "mutation_issue.py" in s.get("run", "")]
 
-    assert download["with"]["name"] == upload["with"]["name"]
+    # #1088: each shard uploads its own artifact, named after the shard, so the
+    # report downloads them all by the name's fixed prefix.
+    assert download["with"]["pattern"] == upload["with"]["name"].split("${{")[0] + "*"
     assert f"{download['with']['path']}/mutmut-results.txt" in run["run"]
     assert upload["with"]["path"].endswith("mutmut-results.txt")
     assert {"GH_TOKEN", "GH_REPO", "RUN_URL", "OWNER"} <= set(run["env"])
+
+
+def _code_lines(script: str) -> list[str]:
+    return [ln for ln in script.splitlines() if not ln.lstrip().startswith("#")]
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def _sampler_pid(result: subprocess.CompletedProcess[str]) -> int:
+    match = re.search(r"memory sampler pid (\d+)", result.stdout)
+    assert match, f"the step does not log the sampler's pid:\n{result.stdout}"
+    return int(match.group(1))
+
+
+def test_mutmut_children_get_a_memory_cap_before_mutmut_runs() -> None:
+    """A runaway mutant must hit a limit, not the runner (#1088)."""
+    code = _code_lines(_mutmut_script())
+    caps = [i for i, ln in enumerate(code) if re.match(r"\s*ulimit -v \d+\s*$", ln)]
+    runs = [i for i, ln in enumerate(code) if "mutmut run" in ln]
+
+    assert caps, "no `ulimit -v` in the step"
+    assert caps[0] < runs[0]
+    kb = int(code[caps[0]].split()[-1])
+    # Above what the test suite needs (it passes under 2 GiB), and three children
+    # at the cap fit the 16 GB runner.
+    assert 2 * 1024 * 1024 <= kb <= 5 * 1024 * 1024
+
+
+@needs_bash
+def test_the_stub_mutmut_runs_under_the_cap(tmp_path: Path) -> None:
+    """The limit reaches the process that runs mutmut."""
+    stub = '#!/bin/bash\necho "STUB_ULIMIT=$(ulimit -v)"\n'
+    result = _run_script(tmp_path, _mutmut_run_index(), stub)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    match = re.search(r"STUB_ULIMIT=(\w+)", result.stdout)
+    assert match, result.stdout
+    assert match.group(1).isdigit()
+    assert 2 * 1024 * 1024 <= int(match.group(1)) <= 5 * 1024 * 1024
+
+
+@needs_bash
+def test_memory_is_sampled_while_mutmut_runs(tmp_path: Path) -> None:
+    """The log shows free memory and the biggest processes during the run (#1088)."""
+    stub = "#!/bin/bash\necho 'stub start'\nsleep 1.5\necho 'stub end'\n"
+    result = _run_script(tmp_path, _mutmut_run_index(), stub, {"MEM_SAMPLE_INTERVAL": "0.3"})
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    out = result.stdout
+    # The progress filter buffers the stub's own lines, so place the samples
+    # between the resource readings that bracket the run instead.
+    start, end = out.index("Resources before"), out.index("Resources after")
+    samples = [m.start() for m in re.finditer(r"=== Memory sample ", out)]
+    assert len([s for s in samples if start < s < end]) >= 3, out
+    assert re.search(r"^\s*PID\s+RSS\s+ELAPSED\s+COMMAND", out, re.MULTILINE), out
+    assert out.count("Mem:") >= 5  # free -m: before, after and in samples
+
+
+@needs_bash
+def test_the_sampler_starts_before_mutmut(tmp_path: Path) -> None:
+    result = _run_script(tmp_path, _mutmut_run_index(), "#!/bin/bash\necho 'stub start'\n")
+
+    assert result.stdout.index("memory sampler pid") < result.stdout.index("stub start")
+
+
+@needs_bash
+@pytest.mark.parametrize("status", [0, 1])
+def test_the_sampler_is_gone_when_the_step_ends(tmp_path: Path, status: int) -> None:
+    """The step must neither hang on the sampler nor leave it running."""
+    result = _run_step(tmp_path, mutmut_status=status)
+
+    assert result.returncode == (1 if status else 0), result.stdout + result.stderr
+    assert not _pid_alive(_sampler_pid(result))
+
+
+def test_the_step_kills_no_process_by_name() -> None:
+    """Another job's or the owner's process could share a name; kill by PID only."""
+    script = "\n".join(_code_lines(_mutmut_script()))
+
+    assert "pkill" not in script
+    assert "killall" not in script
+    assert "pgrep" not in script
+
+
+# --- #1088: the run is split into shards by source path ---------------------
+
+SRC = Path(__file__).parent.parent / "src"
+
+
+def _shards() -> list[dict[str, str]]:
+    include: list[dict[str, str]] = _job()["strategy"]["matrix"]["include"]
+    return include
+
+
+def _globs(shard: dict[str, str]) -> list[str]:
+    return shard["globs"].split()
+
+
+def _module_keys() -> dict[str, str]:
+    """Return a mutant name of each source module that defines something, by module name.
+
+    mutmut names a mutant ``<dotted module>.x_<function>__mutmut_<n>``, with a
+    class's methods as ``x\u01c1<Class>\u01c1<method>``, and drops a package's
+    ``__init__`` from the dotted name.
+    """
+    keys: dict[str, str] = {}
+    for path in sorted(SRC.rglob("*.py")):
+        if "def " not in path.read_text(encoding="utf-8"):
+            continue
+        parts = list(path.relative_to(SRC).with_suffix("").parts)
+        if parts[-1] == "__init__":
+            parts.pop()
+        module = ".".join(parts)
+        keys[module] = f"{module}.x_f__mutmut_1"
+    return keys
+
+
+def _matching(key: str) -> list[str]:
+    return [
+        shard["shard"]
+        for shard in _shards()
+        if any(fnmatch.fnmatchcase(key, glob) for glob in _globs(shard))
+    ]
+
+
+def test_mutate_runs_a_matrix_of_shards() -> None:
+    """One job could not finish the ~39,845 mutants within its limit (#1088)."""
+    shards = _shards()
+
+    assert len(shards) > 1
+    assert all(shard["shard"] and shard["globs"].strip() for shard in shards)
+    names = [shard["shard"] for shard in shards]
+    assert len(names) == len(set(names))
+    matrix = _job()["strategy"]
+    # One failing shard must not stop the others, or their results are lost.
+    assert matrix["fail-fast"] is False
+    assert _job()["env"]["MUTANT_GLOBS"] == "${{ matrix.globs }}"
+    assert _job()["env"]["SHARD"] == "${{ matrix.shard }}"
+
+
+def test_every_source_module_is_in_exactly_one_shard() -> None:
+    """A module in no shard is never tested; one in two is tested twice."""
+    keys = _module_keys()
+    assert keys, "no source module found"
+
+    wrong = {module: _matching(key) for module, key in keys.items() if len(_matching(key)) != 1}
+
+    assert not wrong, f"each module needs exactly one shard in mutation.yml: {wrong}"
+
+
+def test_every_shard_has_something_to_run() -> None:
+    """mutmut asserts when its globs match no mutant, which fails the job."""
+    keys = _module_keys().values()
+
+    empty = [
+        s["shard"]
+        for s in _shards()
+        if not any(fnmatch.fnmatchcase(k, g) for k in keys for g in _globs(s))
+    ]
+
+    assert not empty
+
+
+def test_a_package_prefix_does_not_catch_a_longer_sibling() -> None:
+    """`libs.plugins.*` must not take `libs.plugininstall`, which `libs.plugins*` would."""
+    assert _matching("bastproxy.libs.plugininstall.x_f__mutmut_1") == ["libs-plugins"]
+    assert _matching("bastproxy.libs.plugins.x_f__mutmut_1") == ["libs-plugins"]
+    assert all(glob.endswith((".*", ".x*")) for shard in _shards() for glob in _globs(shard))
+
+
+def test_libs_net_is_kept_apart_from_the_rest() -> None:
+    """Its mutants are the slow tail, so a shard of it holds nothing else."""
+    for shard in _shards():
+        net = [glob.startswith("bastproxy.libs.net.") for glob in _globs(shard)]
+        assert all(net) or not any(net), shard["shard"]
+    assert sum(1 for s in _shards() if _globs(s)[0].startswith("bastproxy.libs.net.")) > 1
+
+
+def test_the_slowest_net_module_runs_in_a_shard_of_its_own() -> None:
+    """Run 49640903382: net-telnet took 4 h 39 min, nearly all of it negotiation mutants.
+
+    From 21:51 to 01:12 the memory samples show only `negotiation` mutants running, so
+    the module is its own shard and the other telnet modules share another.
+    """
+    by_shard = {shard["shard"]: _globs(shard) for shard in _shards()}
+    assert by_shard["net-negotiation"] == ["bastproxy.libs.net.negotiation.*"]
+    assert "bastproxy.libs.net.negotiation.*" not in by_shard["net-telnet"]
+    assert {"bastproxy.libs.net.telopt.*", "bastproxy.libs.net.oob.*"} <= set(
+        by_shard["net-telnet"]
+    )
+
+
+def _stub_recording_args(tmp_path: Path) -> str:
+    return f'#!/bin/bash\nprintf \'%s\\n\' "$@" > "{tmp_path / "args.txt"}"\n'
+
+
+@needs_bash
+def test_a_shard_passes_its_globs_to_mutmut_unexpanded(tmp_path: Path) -> None:
+    """The shell must not expand the globs against files that happen to match."""
+    (tmp_path / "bastproxy.a.x").write_text("", encoding="utf-8")
+    env = {"MUTANT_GLOBS": "bastproxy.a.* bastproxy.b.x*"}
+    result = _run_script(tmp_path, _mutmut_run_index(), _stub_recording_args(tmp_path), env)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    args = (tmp_path / "args.txt").read_text(encoding="utf-8").split()
+    assert args[-2:] == ["bastproxy.a.*", "bastproxy.b.x*"]
+    assert args[args.index("--max-children") + 1] == "3"
+
+
+@needs_bash
+def test_without_globs_mutmut_runs_every_mutant(tmp_path: Path) -> None:
+    result = _run_script(tmp_path, _mutmut_run_index(), _stub_recording_args(tmp_path))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    args = (tmp_path / "args.txt").read_text(encoding="utf-8").split()
+    assert args[-2:] == ["--max-children", "3"]
+
+
+@needs_bash
+def test_the_per_mutant_listing_stays_out_of_the_streamed_log(tmp_path: Path) -> None:
+    """With names given, mutmut ends by printing a line for each mutant; the log needs no 6,000."""
+    stub = "#!/bin/bash\necho 'starting'\necho '\U0001f389 pkg.a.x_f__mutmut_1'\n"
+    result = _run_script(tmp_path, _mutmut_run_index(), stub)
+
+    assert "starting" in result.stdout
+    assert "__mutmut_" not in result.stdout
+    raw = (tmp_path / "tmp" / "mutmut-run-raw.log").read_text(encoding="utf-8")
+    assert "pkg.a.x_f__mutmut_1" in raw
+
+
+@needs_bash
+def test_a_shard_keeps_only_its_own_results(tmp_path: Path) -> None:
+    """`mutmut results` lists every mutant; those of other shards show as not checked."""
+    lines = [
+        "    pkg.a.x_f__mutmut_1: killed",
+        "    pkg.a.x_f__mutmut_2: survived",
+        "    pkg.b.x_g__mutmut_1: not checked",
+        "    pkg.bb.x_g__mutmut_1: not checked",
+    ]
+    listing = tmp_path / "listing.txt"
+    listing.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+    env = {
+        "STUB_RESULTS": str(listing),
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "step-summary.md"),
+        "MUTANT_GLOBS": "pkg.a.* pkg.c.*",
+        "SHARD": "demo",
+    }
+    result = _run_script(tmp_path, _step_index("mutmut results"), _RESULTS_STUB, env)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    uploaded = (tmp_path / "tmp" / "mutmut-results.txt").read_text(encoding="utf-8")
+    assert uploaded.splitlines() == lines[:2]
+    page = (tmp_path / "step-summary.md").read_text(encoding="utf-8")
+    assert "not checked" not in page
+    assert "Mutation score: 50.0%" in page
+    assert "shard demo" in page
+
+
+def test_each_shard_uploads_its_own_artifact() -> None:
+    """Artifact names are unique within a run, so a matrix needs one per shard."""
+    (upload,) = [s for s in _steps() if "upload-artifact" in s.get("uses", "")]
+
+    assert "${{ matrix.shard }}" in upload["with"]["name"]
+    assert upload["with"]["path"].endswith("mutmut-results.txt")
+    assert "always()" in str(upload["if"])
+
+
+def _report_steps() -> list[dict[str, Any]]:
+    steps: list[dict[str, Any]] = _jobs()["report"]["steps"]
+    return steps
+
+
+def _combine_index() -> int:
+    indexes = [
+        i for i, s in enumerate(_report_steps()) if "mutation-results-*/" in s.get("run", "")
+    ]
+    assert len(indexes) == 1
+    return indexes[0]
+
+
+def test_report_combines_the_shards_before_it_reads_them() -> None:
+    steps = _report_steps()
+    (download,) = [s for s in steps if "download-artifact" in s.get("uses", "")]
+    (issue,) = [i for i, s in enumerate(steps) if "mutation_issue.py" in s.get("run", "")]
+
+    assert "merge-multiple" not in download["with"], "shards would overwrite one another's file"
+    assert steps.index(download) < _combine_index() < issue
+    assert f"{download['with']['path']}/mutmut-results.txt" in steps[_combine_index()]["run"]
+
+
+@needs_bash
+def test_report_combines_the_shards_and_gives_the_overall_score(tmp_path: Path) -> None:
+    """Two shards' files make one file and one score, over all their mutants."""
+    lines = _results_lines(_MUTANTS)
+    for shard, part in (("a", lines[:50]), ("b", lines[50:])):
+        folder = tmp_path / "tmp" / f"mutation-results-{shard}"
+        folder.mkdir(parents=True)
+        (folder / "mutmut-results.txt").write_text(
+            "".join(f"{ln}\n" for ln in part), encoding="utf-8"
+        )
+    env = {"GITHUB_STEP_SUMMARY": str(tmp_path / "step-summary.md")}
+    result = _run_script(
+        tmp_path, _combine_index(), "#!/bin/bash\nexit 2\n", env, steps=_report_steps()
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    combined = (tmp_path / "tmp" / "mutmut-results.txt").read_text(encoding="utf-8")
+    assert combined.splitlines() == lines
+    page = (tmp_path / "step-summary.md").read_text(encoding="utf-8")
+    rows = dict(re.findall(r"^\|\s*([a-z ]+?)\s*\|\s*(\d+)\s*\|$", page, re.MULTILINE))
+    assert rows == {"killed": "74", "survived": "4", "no tests": "2"}
+    assert "Mutation score: 92.5%" in page
+    assert "Shards: 2" in result.stdout
+
+
+@needs_bash
+def test_report_with_no_shard_results_gives_no_score(tmp_path: Path) -> None:
+    env = {"GITHUB_STEP_SUMMARY": str(tmp_path / "step-summary.md")}
+    (tmp_path / "tmp").mkdir()
+    result = _run_script(
+        tmp_path, _combine_index(), "#!/bin/bash\nexit 2\n", env, steps=_report_steps()
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "%" not in result.stdout
+    assert (tmp_path / "tmp" / "mutmut-results.txt").read_text(encoding="utf-8") == ""
