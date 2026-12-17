@@ -67,26 +67,26 @@ dev = [
     "pymdown-extensions>=13.1.2",
     "codespell>=2.4.3",
     "rich>=13.0",
-    "pyproject-fmt>=2.31.3",
+    "pyproject-fmt>=2.31.4",
     "commitizen>=4.20.1",
     "bandit>=1.7.0",
     "pyright>=1.1.414",
     "pyyaml>=6.0.4",
-    "types-pyyaml>=6.0.12.20261122",
+    "types-pyyaml>=6.0.12.20261206",
     "vulture>=2.11",
     "radon>=6.0",
     "griffe>=0.40",
     "pytest-benchmark>=5.3.1",
-    "mutmut>=3.9.0",
-    "hypothesis>=6.170.26",
+    "mutmut>=3.10.0",
+    "hypothesis>=6.170.33",
     "jsonschema>=4.26.0",
 ]
 security = [
     "pip-audit>=2.10.1",
     "bandit>=1.7",
     "pip>=26.3",
-    "pip-licenses>=4.0",
-    "cyclonedx-bom>=9.0.0",
+    "pip-licenses>=6.0.1",
+    "cyclonedx-bom>=9.0.2",
 ]
 
 [project.urls]

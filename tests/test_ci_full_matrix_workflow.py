@@ -4,7 +4,7 @@ These tests are structural asserts on the parsed YAML. They do not execute the
 workflow -- they only verify its shape.
 
 This workflow exists to preserve the ``full-matrix`` label UX (adding the
-label on a PR triggers a run across the middle Python versions) while keeping
+label on a PR triggers a run across every supported Python version on every OS) while keeping
 the ``labeled`` event off the main ``ci.yml`` trigger list (see issue #424).
 The dispatch job is a thin wrapper: a single ``if:`` guard checks the label
 name, then delegates to ``ci.yml`` via ``workflow_call`` with
@@ -127,8 +127,8 @@ class TestDispatchJob:
     def test_dispatch_passes_full_matrix_true(self) -> None:
         """The job must pass ``full_matrix: true`` to the reusable workflow.
 
-        This is what actually flips the matrix from bookend versions to
-        middle versions. If the input is omitted or passed as ``false``,
+        This is what actually flips the matrix from bookend versions to every
+        version (with ``all_os``). If the input is omitted or passed as ``false``,
         the full-matrix label will silently not do anything.
         """
         workflow = _load_workflow()
