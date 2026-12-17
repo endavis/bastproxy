@@ -32,6 +32,7 @@ except ImportError:
 # Project
 import logging
 
+from bastproxy.libs import stalefiles
 from bastproxy.libs.api import AddAPI
 from bastproxy.libs.commandsplit import build_command_split_regex
 from bastproxy.libs.context import get_output_client
@@ -51,6 +52,7 @@ from bastproxy.libs.net.publicip import (
     fetch_public_ip,
     validate_public_ip_url,
 )
+from bastproxy.libs.plugins.loader import reloadable_plugin_module_names
 from bastproxy.libs.records import (
     NetworkData,
     NetworkDataLine,
@@ -117,11 +119,16 @@ class ProxyPlugin(BasePlugin):
         self.public_ip_busy = False
         # why the last lookup failed, None after a success or before any lookup (#992)
         self.public_ip_error: str | None = None
+        # the files the proxy loaded, to list the ones changed on disk (#1107)
+        self.file_snapshot = stalefiles.SNAPSHOT
+        self.client_index_path: Path | None = None
         self.attributes_to_save_on_reload = ["mud_connection"]
 
     @RegisterPluginHook("after_load")
     def _phook_initialize(self) -> None:
         """Initialize the plugin."""
+        # this plugin reloads itself, so its own files are the new baseline (#1107)
+        self._record_plugin_modules(self.plugin_id)
         restartproxymessage = "@RPlease restart the proxy for the changes to take effect.@w"
 
         # the connection raises this event but does not own an events plugin to add it to
@@ -383,6 +390,7 @@ class ProxyPlugin(BasePlugin):
                 template % ("Started", started),
                 template % ("Uptime", uptime),
                 template % ("Public IP", self._public_ip_text()),
+                template % ("Changed files", self._stale_files_text()),
                 "",
                 *self.api("plugins.core.commands:output.header.format")("Mud Info"),
             ),
@@ -435,7 +443,9 @@ class ProxyPlugin(BasePlugin):
 
     @RegisterToEvent(event_name="ev_bastproxy_proxy_ready")
     def _eventcb_proxy_ready(self) -> None:
-        """Start the public IP lookup in the background when a service is set (#992)."""
+        """Record the loaded files, then start the public IP lookup if a service is set (#992)."""
+        self.file_snapshot.record_modules()
+        self._record_data_files()
         url = self.api("plugins.core.settings:setting.get")(self.plugin_id, "publicipurl")
         if not url or self.public_ip_busy:
             return
@@ -495,6 +505,105 @@ class ProxyPlugin(BasePlugin):
         SendDataDirectlyToClient(
             NetworkData([text], owner_id=f"{self.plugin_id}:_public_ip_task"), clients=[client]
         )()
+
+    @AddAPI(
+        "file.stale.list",
+        description="list the loaded files changed on disk, as restart, reload and client lists",
+    )
+    def _api_file_stale_list(self) -> dict[str, list[stalefiles.StaleFile]]:
+        """Return the recorded files that differ on disk, grouped by what picks them up (#1107)."""
+        self._sync_client_file()
+        return self.file_snapshot.stale(self._reloadable_modules())
+
+    def _reloadable_modules(self) -> dict[str, str]:
+        """Map the module names a plugin reload re-imports to their plugin id."""
+        result: dict[str, str] = {}
+        for plugin_id in self.api("libs.plugins.loader:plugin.list.loaded")():
+            instance = self.api("libs.plugins.loader:plugin.instance.get")(plugin_id)
+            if instance is None or not instance.can_reload_f:
+                continue
+            info = self.api("libs.plugins.loader:plugin.info.get")(plugin_id)
+            for name in reloadable_plugin_module_names(info.package_import_location):
+                result[name] = plugin_id
+        return result
+
+    def _record_data_files(self) -> None:
+        """Record the web schemas and the served web client page (#1107)."""
+        schema_dir = stalefiles.PACKAGE_ROOT / "plugins" / "core" / "web" / "schema"
+        for name in ("socket-v1.schema.json", "view-v1.schema.json"):
+            self.file_snapshot.record_data_file(
+                f"schema:{name}", schema_dir / name, stalefiles.GROUP_RESTART
+            )
+        self.client_index_path = None
+        self._sync_client_file()
+
+    def _sync_client_file(self) -> None:
+        """Track the served web client's index.html, following a change of ``clientdir``."""
+        clientdir = self.api("plugins.core.settings:setting.get")("plugins.core.web", "clientdir")
+        path = Path(self.api.BASEHOMEPATH) / clientdir / "index.html" if clientdir else None
+        if path == self.client_index_path:
+            return
+        self.client_index_path = path
+        if path is None:
+            self.file_snapshot.forget_data_file("client:index")
+        else:
+            self.file_snapshot.record_data_file("client:index", path, stalefiles.GROUP_CLIENT)
+
+    def _stale_files_text(self) -> str:
+        """Return the info line for files changed on disk since start (#1107)."""
+        found = self.api(f"{self.plugin_id}:file.stale.list")()
+        count = sum(len(files) for files in found.values())
+        if not count:
+            return "none"
+        command = self.api("plugins.core.commands:command.format")(self.plugin_id, "stale")
+        return f"{count} file(s) changed on disk since start (see {command})"
+
+    @AddParser(description="list files changed on disk since the proxy loaded them")
+    def _command_stale(self) -> CommandResult:
+        """List the changed files, by what picks the change up (#1107)."""
+        found = self.api(f"{self.plugin_id}:file.stale.list")()
+        titles = {
+            stalefiles.GROUP_RELOAD: "Picked up by reloading the plugin",
+            stalefiles.GROUP_RESTART: "Need a proxy restart",
+            stalefiles.GROUP_CLIENT: "Need a web client page refresh",
+        }
+        tmsg: list[str] = []
+        for group, title in titles.items():
+            files = found.get(group, [])
+            if not files:
+                continue
+            tmsg.extend(self.api("plugins.core.commands:output.header.format")(title))
+            for item in files:
+                owner = f" [{item.plugin_id}]" if item.plugin_id else ""
+                tmsg.append(f"{item.path} ({item.reason}){owner}")
+            tmsg.append("")
+        if not tmsg:
+            return CommandResult(True, ["No files changed on disk since the proxy loaded them"])
+        return CommandResult(True, tmsg[:-1])
+
+    def _record_plugin_modules(self, plugin_id: str) -> None:
+        """Record again the reloadable modules of a plugin that was just loaded."""
+        info = self.api("libs.plugins.loader:plugin.info.get")(plugin_id)
+        names = reloadable_plugin_module_names(info.package_import_location)
+        self.file_snapshot.record_modules(names=names, replace=True)
+
+    @RegisterToEvent(event_name="ev_plugin_loaded")
+    def _eventcb_stale_plugin_loaded(self) -> None:
+        """A plugin was loaded: its files are the new baseline."""
+        record = self.api("plugins.core.events:event.current.record.get")()
+        if record:
+            self._record_plugin_modules(record["plugin_id"])
+
+    @RegisterToEvent(event_name="ev_plugin_unloaded")
+    def _eventcb_stale_plugin_unloaded(self) -> None:
+        """A plugin was unloaded: stop tracking the modules the loader removes."""
+        record = self.api("plugins.core.events:event.current.record.get")()
+        if not record:
+            return
+        info = self.api("libs.plugins.loader:plugin.info.get")(record["plugin_id"])
+        self.file_snapshot.forget_modules(
+            reloadable_plugin_module_names(info.package_import_location)
+        )
 
     def _mud_details(self) -> list[str]:
         """Return the block of details for the mud connection."""
