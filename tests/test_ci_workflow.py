@@ -238,18 +238,41 @@ _needs_bash = pytest.mark.skipif(
 )
 
 
-def _run_matrix(tmp_path: Path, *, full_matrix: str, all_os: str) -> list[tuple[str, str]]:
-    """Run the Set matrix script and return its (os, python-version) pairs."""
-    output = tmp_path / "out"
+def _run_matrix_process(
+    tmp_path: Path, *, oldest: str, newest: str, full_matrix: str, all_os: str
+) -> subprocess.CompletedProcess[str]:
+    """Run the Set matrix script and return the finished process (any exit code)."""
     env = {
         **os.environ,
-        "OLDEST": "3.11",
-        "NEWEST": "3.14",
+        "OLDEST": oldest,
+        "NEWEST": newest,
         "FULL_MATRIX": full_matrix,
         "ALL_OS": all_os,
-        "GITHUB_OUTPUT": str(output),
+        "GITHUB_OUTPUT": str(tmp_path / "out"),
     }
-    subprocess.run(["bash", "-e", "-c", _set_matrix_script()], env=env, check=True)
+    return subprocess.run(
+        ["bash", "-e", "-c", _set_matrix_script()],
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def _run_matrix(
+    tmp_path: Path,
+    *,
+    full_matrix: str,
+    all_os: str,
+    oldest: str = "3.11",
+    newest: str = "3.14",
+) -> list[tuple[str, str]]:
+    """Run the Set matrix script and return its (os, python-version) pairs."""
+    result = _run_matrix_process(
+        tmp_path, oldest=oldest, newest=newest, full_matrix=full_matrix, all_os=all_os
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    output = tmp_path / "out"
     line = next(ln for ln in output.read_text().splitlines() if ln.startswith("matrix="))
     include = json.loads(line.removeprefix("matrix="))["include"]
     return [(e["os"], e["python-version"]) for e in include]
@@ -289,9 +312,56 @@ class TestOsMatrix:
 
     @_needs_bash
     def test_full_matrix_runs_middle_versions_only(self, tmp_path: Path) -> None:
+        pairs = _run_matrix(tmp_path, full_matrix="true", all_os="false")
+        assert sorted(pairs) == [("ubuntu-latest", "3.12"), ("ubuntu-latest", "3.13")]
+
+    @_needs_bash
+    def test_full_matrix_with_all_os_runs_every_version_everywhere(self, tmp_path: Path) -> None:
         pairs = _run_matrix(tmp_path, full_matrix="true", all_os="true")
-        assert {v for _, v in pairs} == {"3.12", "3.13"}
+        assert len(pairs) == 12
+        assert set(pairs) == {
+            (os_name, version)
+            for os_name in ("ubuntu-latest", "windows-latest", "macos-latest")
+            for version in ("3.11", "3.12", "3.13", "3.14")
+        }
+
+    @_needs_bash
+    def test_full_matrix_with_all_os_and_two_versions_runs_both_everywhere(
+        self, tmp_path: Path
+    ) -> None:
+        pairs = _run_matrix(
+            tmp_path, full_matrix="true", all_os="true", oldest="3.13", newest="3.14"
+        )
         assert len(pairs) == 6
+        assert set(pairs) == {
+            (os_name, version)
+            for os_name in ("ubuntu-latest", "windows-latest", "macos-latest")
+            for version in ("3.13", "3.14")
+        }
+
+    @_needs_bash
+    def test_full_matrix_without_middle_versions_fails(self, tmp_path: Path) -> None:
+        result = _run_matrix_process(
+            tmp_path, oldest="3.13", newest="3.14", full_matrix="true", all_os="false"
+        )
+        assert result.returncode != 0
+        assert "::error::" in result.stdout
+        assert "oldest=3.13, newest=3.14" in result.stdout
+        output = tmp_path / "out"
+        written = output.read_text() if output.exists() else ""
+        assert "matrix=" not in written
+
+    def test_no_job_is_gated_on_an_empty_matrix(self) -> None:
+        jobs = _load_workflow()["jobs"]
+        for name in ("test", "lint", "docs"):
+            assert '{"include":[]}' not in str(jobs[name].get("if", "")), name
+
+    def test_ci_complete_fails_on_failed_setup_or_skipped_jobs(self) -> None:
+        steps: list[dict[str, Any]] = _load_workflow()["jobs"]["ci-complete"]["steps"]
+        script = "\n".join(str(s.get("run", "")) for s in steps)
+        assert '"$setup_result" != "success"' in script
+        for name in ("test", "lint", "docs"):
+            assert f'"${name}_result" != "skipped"' not in script, name
 
     def test_callers_pass_all_os(self) -> None:
         workflows = Path(__file__).parent.parent / ".github" / "workflows"
