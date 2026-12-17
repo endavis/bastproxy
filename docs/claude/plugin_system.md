@@ -841,6 +841,23 @@ class Plugin(BasePlugin):
 - `ev_<plugin_id>_loaded`, `ev_<plugin_id>_unloaded`, `ev_<plugin_id>_savestate` - Per-plugin versions (`ev_<plugin_id>_loaded` is raised once per load, reload and startup, after `ev_plugin_loaded`; at startup after it for all plugins)
 - `ev_bastproxy.libs.plugins.loader_post_startup_plugins_loaded` - Raised once after the startup load
 
+### Files changed on disk
+
+`src/bastproxy/libs/stalefiles.py` keeps one process-wide snapshot of `(mtime_ns, size)` for every imported
+module that has a real file, the two web schema JSONs and the served web client's `index.html`.
+`plugins.core.proxy` fills it when the proxy is ready, records a plugin's reloadable modules again
+on `ev_plugin_loaded`, and forgets them on `ev_plugin_unloaded` (modules that set
+`CANRELOAD = False` stay tracked).
+
+- API `plugins.core.proxy:file.stale.list` returns `{"restart": [...], "reload": [...], "client": [...]}`
+  of `StaleFile(path, group, reason, module, plugin_id)`, each list sorted by path.
+- Command `#bp.core.proxy.stale` prints the lists; `#bp.core.proxy.info` shows a `Changed files` line.
+- `reload`: a module of a loaded plugin whose instance has `can_reload_f`; reloading the plugin
+  picks it up. `restart`: any other module and the schemas. `client`: the web client page, listed
+  until the proxy restarts or `clientdir` changes.
+- A file is listed when its mtime or size differs in either direction, or when it is gone. Only
+  mtime and size are compared, and no git state is checked, so an edit that keeps both is missed.
+
 ## Best Practices
 
 ### Plugin Design
