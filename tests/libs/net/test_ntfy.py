@@ -28,7 +28,7 @@ def reply(status: int = 200) -> MagicMock:
 
 
 def publish(result: Any = None, **overrides: Any) -> MagicMock:
-    """Run publish_ntfy against a patched urlopen; return the mock."""
+    """Run publish_ntfy against a patched opener; return the mock."""
     kwargs: dict[str, Any] = {
         "server": "https://ntfy.example.test",
         "topic": "my_topic",
@@ -39,7 +39,7 @@ def publish(result: Any = None, **overrides: Any) -> MagicMock:
         "token": "",
     }
     kwargs.update(overrides)
-    with patch.object(ntfy.urllib.request, "urlopen") as urlopen:
+    with patch.object(ntfy._OPENER, "open") as urlopen:
         if isinstance(result, BaseException):
             urlopen.side_effect = result
         else:
@@ -104,14 +104,14 @@ def test_non_ascii_title_goes_out_ascii() -> None:
      "https://x.test?a=1", "https://x.test#f", "x.test", "https://x.test:bad"],
 )  # fmt: skip
 def test_bad_server_raises_before_any_request(server: str) -> None:
-    with patch.object(ntfy.urllib.request, "urlopen") as urlopen, pytest.raises(NtfyError):
+    with patch.object(ntfy._OPENER, "open") as urlopen, pytest.raises(NtfyError):
         publish_ntfy(server, "t", "", "m", 3, [])
     urlopen.assert_not_called()
 
 
 @pytest.mark.parametrize("topic", ["a/b", "a b", "x" * 65, "t?x", "é"])
 def test_bad_topic_raises_before_any_request(topic: str) -> None:
-    with patch.object(ntfy.urllib.request, "urlopen") as urlopen, pytest.raises(NtfyError):
+    with patch.object(ntfy._OPENER, "open") as urlopen, pytest.raises(NtfyError):
         publish_ntfy("https://x.test", topic, "", "m", 3, [])
     urlopen.assert_not_called()
 

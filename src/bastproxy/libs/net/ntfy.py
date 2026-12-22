@@ -29,6 +29,38 @@ class NtfyError(Exception):
     """A publish failed; the message is meant to be shown to the user and holds no secrets."""
 
 
+class _RedirectRefused(Exception):  # noqa: N818  # internal signal, turned into NtfyError
+    """The server answered with a redirect; ``location_host`` is the host it named, or ""."""
+
+    def __init__(self, status: int, location_host: str) -> None:
+        super().__init__(status, location_host)
+        self.status = status
+        self.location_host = location_host
+
+
+class _RefuseRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect (301, 302, 303, 307, 308) so the message goes to one server only."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> None:
+        try:
+            location_host = urlsplit(newurl).hostname or ""
+        except ValueError:
+            location_host = ""
+        fp.close()  # nothing else will read the refused answer
+        raise _RedirectRefused(code, location_host)
+
+
+_OPENER = urllib.request.build_opener(_RefuseRedirect)
+
+
 def validate_ntfy_server(value: Any) -> str:
     """Validate the server setting: an http or https URL without credentials, query or fragment."""
     if not isinstance(value, str):
@@ -138,8 +170,15 @@ def publish_ntfy(  # nosec B107  # the empty token default means "no token", not
         url, data=message.encode("utf-8"), headers=headers, method="POST"
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:  # nosec B310  # scheme limited to http/https above
+        with _OPENER.open(request, timeout=timeout) as response:  # nosec B310  # scheme limited to http/https above
             status = response.status
+    except _RedirectRefused as exc:
+        # only the status and the host of the Location header: its path or query could hold a topic
+        target = f" to {exc.location_host}" if exc.location_host else ""
+        raise NtfyError(
+            f"the ntfy server {host} answered with HTTP status {exc.status}, a redirect{target}; "
+            "redirects are not followed, so set the server setting to the final address"
+        ) from None
     except urllib.error.HTTPError as exc:
         text = f"the ntfy server {host} answered with HTTP status {exc.code}"
         detail = _server_error_text(exc, token)
