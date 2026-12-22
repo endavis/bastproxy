@@ -420,7 +420,7 @@ by calling `plugin.state.save` on each.
        pass
    ```
 
-2. **Base uninitialize hook** (priority 100, always last):
+2. **Base uninitialize hook** (priority 100, always last; it runs even when an earlier hook raised, and each of its steps runs even when an earlier step raised):
    - calls `plugin.state.save`
    - caches `attributes_to_save_on_reload` if `is_reloading_f` is set
    - raises `ev_<plugin_id>_unloaded` and `ev_plugin_unloaded`
@@ -607,8 +607,10 @@ class Plugin(BasePlugin):
 - Hook functions must start with `_phook_` to run
 - A hook that raises in `__init__` fails the load; in `after_load` the loader unloads the plugin
   (clearing its loaded flag first, so it is cleaned up rather than uninitialized); in
-  `uninitialize` the unload stops and returns `False`. A failed `__init__` or `after_load`
-  still has its registrations removed
+  `uninitialize` the failure is logged with the plugin id and the hooks after it, including the
+  base teardown at priority 100, still run; `plugin.unload` then finishes the unload and returns
+  `True` (the plugin is gone), with an ERROR line naming the failed hooks. A failed `__init__` or
+  `after_load` still has its registrations removed
 - `<plugin_id>:plugin.hook.list` lists the same hooks, in the same order, that the plugin runs,
   including hooks that share a priority (fixed for
   [PS-6](plugin_system_findings.md#ps-6-pluginhooklist-drops-hooks-that-share-a-priority))

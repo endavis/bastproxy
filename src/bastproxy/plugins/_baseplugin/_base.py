@@ -434,36 +434,73 @@ class Plugin:  # pylint: disable=too-many-instance-attributes
 
         should be the last thing done in uninitialize
         """
+        # every step runs even when an earlier one raises, so the plugin never stays
+        # half registered; the failures are raised together at the end (#1135)
+        errors: list[Exception] = []
+
+        def step(func: Callable[[], Any]) -> None:
+            try:
+                func()
+            except Exception as exc:  # pylint: disable=broad-except
+                errors.append(exc)
+
         # save the state
-        self.api(f"{self.plugin_id}:plugin.state.save")()
+        step(lambda: self.api(f"{self.plugin_id}:plugin.state.save")())
 
         # save data for reloading
-        if self.is_reloading_f:
-            for item in self.attributes_to_save_on_reload:
-                self.api("libs.plugins.reloadutils:cache.add")(
-                    self.plugin_id, item, self.__getattribute__(item)
-                )
+        def cache_for_reload() -> None:
+            if self.is_reloading_f:
+                for item in self.attributes_to_save_on_reload:
+                    self.api("libs.plugins.reloadutils:cache.add")(
+                        self.plugin_id, item, self.__getattribute__(item)
+                    )
 
-        self.api("plugins.core.events:event.raise")(f"ev_{self.plugin_id}_unloaded")
-        self.api("plugins.core.events:event.raise")(
-            "ev_plugin_unloaded", event_args={"plugin_id": self.plugin_id}
+        step(cache_for_reload)
+
+        step(lambda: self.api("plugins.core.events:event.raise")(f"ev_{self.plugin_id}_unloaded"))
+        step(
+            lambda: self.api("plugins.core.events:event.raise")(
+                "ev_plugin_unloaded", event_args={"plugin_id": self.plugin_id}
+            )
         )
 
         # remove anything out of the api
-        self.api("libs.api:api.toplevel.remove")(self.plugin_id)
+        step(lambda: self.api("libs.api:api.toplevel.remove")(self.plugin_id))
 
         # modules the plugin registered for the mud's Core.Supports.Set leave the union
-        self.api("libs.net.protocols:gmcp.modules.remove.for.owner")(self.plugin_id)
+        step(lambda: self.api("libs.net.protocols:gmcp.modules.remove.for.owner")(self.plugin_id))
 
         # values the plugin published for action conditions are withdrawn
-        self.api("libs.state:state.value.remove.for.owner")(self.plugin_id)
+        step(lambda: self.api("libs.state:state.value.remove.for.owner")(self.plugin_id))
 
         # telnet options the plugin owned go back to the core
-        self.api("libs.net.protocols:telopt.unregister.for.owner")(self.plugin_id)
+        step(lambda: self.api("libs.net.protocols:telopt.unregister.for.owner")(self.plugin_id))
 
-    def uninitialize(self, _: Any = None) -> None:
-        """Uninitialize stuff."""
-        self._process_plugin_hook("uninitialize")
+        if errors:
+            raise ExceptionGroup("base teardown steps failed", errors)
+
+    def uninitialize(self, _: Any = None) -> list[str]:
+        """Run the uninitialize hooks, in priority order.
+
+        A hook that raises is logged with the plugin id and does not stop the
+        hooks after it, so the base teardown (priority 100) always runs (#1135).
+
+        Returns:
+          The names of the hooks that raised, empty when all succeeded.
+        """
+        get_logger(self.plugin_id).debug("uninitialize: running the uninitialize hooks")
+        failed: list[str] = []
+        functions = self._get_plugin_hook_functions(self, "uninitialize")
+        for key in sorted(functions):
+            for func in functions[key]:
+                try:
+                    func()
+                except Exception:  # pylint: disable=broad-except
+                    failed.append(func.__name__)
+                    get_logger(self.plugin_id).exception(
+                        "%s: uninitialize hook %s failed", self.plugin_id, func.__name__
+                    )
+        return failed
 
     @RegisterPluginHook("after_load", priority=1)
     def _phook_base_initialize(self) -> None:

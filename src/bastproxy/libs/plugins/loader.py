@@ -1441,7 +1441,12 @@ class PluginLoader:
                 reload and failed-load cleanup paths pass this.
 
         Returns:
-            True if the plugin was unloaded successfully, False otherwise.
+            True if the plugin was unloaded, False otherwise. A plugin whose
+            uninitialize hooks raised is still torn down completely (the base
+            teardown always runs: state saved, APIs and registrations removed,
+            instance and modules deleted, not listed as loaded), so it returns
+            True; the hook failures are logged at ERROR with the plugin id (#1135).
+            Reload therefore carries on and loads the plugin again.
 
         Raises:
             KeyError: If the plugin ID is not found in the plugins_info dictionary.
@@ -1478,14 +1483,23 @@ class PluginLoader:
 
         try:
             if plugin_info.runtime_info.plugin_instance and plugin_info.runtime_info.is_loaded:
-                plugin_info.runtime_info.plugin_instance.uninitialize()
-                log_to(
-                    [__name__, plugin_info.plugin_id],
-                    logging.INFO,
-                    "%-30s : successfully ran uninitialize method (%s)",
-                    plugin_info.plugin_id,
-                    plugin_info.name,
-                )
+                failed_hooks = plugin_info.runtime_info.plugin_instance.uninitialize()
+                if failed_hooks:
+                    log_to(
+                        [__name__, plugin_info.plugin_id],
+                        logging.ERROR,
+                        "%-30s : uninitialize hooks failed, the plugin is unloaded anyway: %s",
+                        plugin_info.plugin_id,
+                        ", ".join(failed_hooks),
+                    )
+                else:
+                    log_to(
+                        [__name__, plugin_info.plugin_id],
+                        logging.INFO,
+                        "%-30s : successfully ran uninitialize method (%s)",
+                        plugin_info.plugin_id,
+                        plugin_info.name,
+                    )
             else:
                 # never loaded: no uninitialize, but remove what it registered
                 log_to(
