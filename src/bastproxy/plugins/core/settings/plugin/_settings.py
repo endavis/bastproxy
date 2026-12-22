@@ -91,6 +91,9 @@ class SettingsPlugin(BasePlugin):
     @RegisterPluginHook("__init__")
     def _phook_init_plugin(self) -> None:
         """Initialize the instance through common __init__ method."""
+        # unloading it removes the settings APIs the loader and every log line need (#1128)
+        self.can_reload_f = False
+
         # an index of visible setting names to the plugins that own them,
         # in add order. Several plugins may use the same name.
         self.settings_map: dict[str, list[str]] = {}
