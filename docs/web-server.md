@@ -14,7 +14,7 @@ The `plugins.core.web` plugin runs a small web server inside the proxy. Plugins 
 
 The server is **off by default**. The plugin is a core plugin, so it is always loaded, but it only listens when `enabled` is true. How plugins publish pages is in the [web system](claude/web_system.md) page, and the design is in [ADR-0022](decisions/0022-the-web-plugin-serves-token-links-and-session-gated-plugin-routes-over-a-get-only-standard-library-server.md).
 
-The design of issue #424 lands in three pull requests. This page describes the first two: the server with its one-off page links, and plugin routes behind a login session. Table pages come in the last one and will add to this page.
+The server serves one-off pages behind a link, and plugin routes behind a login session, including [tables](claude/web_system.md#tables) you can sort, filter and page through.
 
 ## Quick start
 
