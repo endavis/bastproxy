@@ -215,6 +215,10 @@ class MapperPlugin(BasePlugin):
         self.current_room: str | None = None
         self.walk = Walk()
         self.goto_target: GotoTarget | None = None
+        # one number per goto search: only the newest search sends its path (#1127)
+        self._goto_seq = 0
+        # the number of the goto search still running, None when none is
+        self._goto_pending: int | None = None
         # one id per goto, walk or resume; the callbacks get it in each step dict (#1040)
         self._walk_id = 0
         self.requirement_callbacks: dict[str, Callable[[Any, dict[str, Any]], bool]] = {}
@@ -1263,8 +1267,12 @@ class MapperPlugin(BasePlugin):
 
     @RegisterToEvent(event_name="ev_libs.net.mud_muddisconnect")
     def _eventcb_disconnect(self) -> None:
-        """The MUD connection closed, stop an active walk and withdraw the published room."""
+        """The MUD connection closed: stop the walk and goto, forget the room and withdraw it."""
         self._api_walk_clear("disconnected")
+        self._cancel_goto_search()
+        self.goto_target = None
+        self.current_room = None
+        self._current_changed()
         self.api("libs.state:state.value.remove")(ROOM_CURRENT_STATE)
 
     # paths
@@ -1971,10 +1979,12 @@ class MapperPlugin(BasePlugin):
         """Search a goto path from the current room; return the reply, empty when unknown."""
         if self.current_room is None:
             return ""
+        self._goto_seq += 1
+        self._goto_pending = self._goto_seq
         self._search(
             self.current_room,
             uid,
-            partial(self._goto_found, self.current_room, uid, portals, recalls),
+            partial(self._goto_done, self._goto_seq, self.current_room, uid, portals, recalls),
             "path",
             portals=portals,
             recalls=recalls,
@@ -2005,10 +2015,34 @@ class MapperPlugin(BasePlugin):
         path to <uid>``, ``not going to <uid>: you moved during the search``, ``the path
         search to <uid> failed``). A path with steps raises ``goto_started`` and stores the
         goto target for ``resume`` with these options; the call first clears an earlier
-        goto target.
+        goto target. A newer goto, ``stop`` or a MUD disconnect before the search ends
+        drops its path: only the newest goto sends.
         """
         self.goto_target = None
         return bool(self._goto_search(uid, portals=portals, recalls=recalls))
+
+    def _cancel_goto_search(self) -> bool:
+        """Make a goto search still running drop its result; True when one was running."""
+        running = self._goto_pending is not None
+        self._goto_seq += 1
+        self._goto_pending = None
+        return running
+
+    def _goto_done(
+        self,
+        seq: int,
+        start: str | None,
+        uid: str,
+        portals: bool,
+        recalls: bool,
+        result: Any,
+        error: Exception | None,
+    ) -> None:
+        """Finish a goto search: only the newest, uncancelled search goes on to send."""
+        if seq != self._goto_seq:
+            return
+        self._goto_pending = None
+        self._goto_found(start, uid, portals, recalls, result, error)
 
     def _goto_found(
         self,
@@ -2119,6 +2153,8 @@ class MapperPlugin(BasePlugin):
         """Stop the walk and clear the goto target; the lines say what was stopped."""
         lines: list[str] = []
         goto = self.goto_target
+        if self._cancel_goto_search():
+            lines.append("goto search stopped")
         if self._api_walk_clear("stopped"):
             lines.append("walk stopped")
         if goto is not None:
