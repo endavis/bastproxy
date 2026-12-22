@@ -56,7 +56,15 @@ if TYPE_CHECKING:
 # Project
 from bastproxy.libs.api import API
 from bastproxy.libs.asynch import TaskItem
-from bastproxy.libs.auth import DEFAULT_PASSWORD, check_password, is_loopback_address
+from bastproxy.libs.auth import (
+    DEFAULT_PASSWORD,
+    LOGIN_FAIL_DELAY,
+    LOGIN_LIMITER,
+    LoginLimiter,
+    check_password,
+    client_bucket,
+    is_loopback_address,
+)
 from bastproxy.libs.logger import (
     echo_off_placeholder,
     get_logger,
@@ -80,6 +88,10 @@ logger = get_logger(__name__)
 
 _TERM_DISALLOWED = re.compile(r"[^A-Za-z0-9._+-]")
 _TERM_MAX_LENGTH = 32
+# how long the handler waits for the writer task to send the last message before it closes
+WRITER_FINISH_TIMEOUT = 5.0
+LOCKOUT_MESSAGE = "Too many login attempts. Goodbye."
+THROTTLE_MESSAGE = "Too many failed logins. Please try again later."
 
 
 class ClientConnection:
@@ -88,6 +100,13 @@ class ClientConnection:
     # class defaults, so a connection built without ``__init__`` (as tests do) still counts
     lines_sent: int = 0
     lines_received: int = 0
+    # the failure counter both logins share, and the pause after a wrong password
+    login_limiter: LoginLimiter = LOGIN_LIMITER
+    login_fail_delay: float = LOGIN_FAIL_DELAY
+    # set by the password line: the connection is refused (send the message, then close), or the
+    # password was wrong and the next line waits for ``login_fail_delay``
+    login_refused: bool = False
+    login_failed: bool = False
 
     def __init__(
         self,
@@ -123,7 +142,7 @@ class ClientConnection:
         self.connected: bool = True
         self.state: dict[str, bool] = {"logged in": False}
         self.view_only = False
-        self.send_queue: asyncio.Queue[NetworkDataLine] = asyncio.Queue()
+        self.send_queue: asyncio.Queue[NetworkDataLine | None] = asyncio.Queue()
         self.connected_time = datetime.datetime.now(datetime.UTC)
         self.reader: TelnetReaderUnicode = reader
         self.writer: TelnetWriterUnicode = writer
@@ -402,33 +421,54 @@ class ClientConnection:
 
         """
         # sourcery skip: extract-duplicate-method
+        limiter = self.login_limiter
+        bucket = client_bucket(self.addr)
+        if limiter.locked(bucket):
+            # the password is not checked, so a correct one gets the same answer
+            self._refuse_login()
+            return
+        allowed = limiter.allow_check()
+        if limiter.throttle_started():
+            logger.warning("client_read - password checks are throttled after many failed logins")
+        if not allowed:
+            self._send_prelogin(THROTTLE_MESSAGE)
+            return
         dpw = self.api("plugins.core.proxy:ssc.proxypw.get")()
         vpw = self.api("plugins.core.proxy:ssc.proxypwview.get")()
         loopback = is_loopback_address(self.addr)
         result = check_password(inp.strip(), dpw or "", vpw or "", allow_default_full=loopback)
+        if result is not None:
+            limiter.succeed(bucket)
         if result is False:
             self.data_logger.info("%-12s : %s", "client_login", "IAC WONT ECHO")
             self.writer.iac(WONT, ECHO)
-            networkdata = NetworkData(
-                [NetworkDataLine("You are now logged in.", prelogin=True)],
-                owner_id=f"client:{self.uuid}",
-            )
-            SendDataDirectlyToClient(networkdata, clients=[self.uuid])()
+            self._send_prelogin("You are now logged in.")
             self.api("plugins.core.clients:client.logged.in.set")(self.uuid)
             self._client_ready()
         elif result is True:
             self.data_logger.info("%-12s : %s", "client_login", "IAC WONT ECHO")
             self.writer.iac(WONT, ECHO)
-            networkdata = NetworkData(
-                [NetworkDataLine("You are now logged in as view only user.", prelogin=True)],
-                owner_id=f"client:{self.uuid}",
-            )
-            SendDataDirectlyToClient(networkdata, clients=[self.uuid])()
+            self._send_prelogin("You are now logged in as view only user.")
             self.api("plugins.core.clients:client.logged.in.set.view.only")(self.uuid)
             self._client_ready()
-
-        elif self.login_attempts < 3:
-            self.login_attempts = self.login_attempts + 1
+        else:
+            self.login_attempts += 1
+            if limiter.fail(bucket):
+                logger.warning(
+                    "client_read - %s %s locked out after too many failed logins (%d seconds).",
+                    self.uuid,
+                    format_address(self.addr, self.port),
+                    int(limiter.lockout),
+                )
+                self._refuse_login()
+                return
+            logger.info(
+                "client_read - %s %s wrong password (prompt %d)",
+                self.uuid,
+                format_address(self.addr, self.port),
+                self.login_attempts,
+            )
+            self.login_failed = True
             if dpw == DEFAULT_PASSWORD and not loopback:
                 command = self.api("plugins.core.commands:command.format")(
                     "plugins.core.proxy", "proxypw"
@@ -439,24 +479,24 @@ class ClientConnection:
                 )
             else:
                 message = "Invalid password. Please try again."
-            networkdata = NetworkData(
-                [NetworkDataLine(message, prelogin=True)],
-                owner_id=f"client:{self.uuid}",
-            )
-            SendDataDirectlyToClient(networkdata, clients=[self.uuid])()
+            self._send_prelogin(message)
 
-        else:
-            networkdata = NetworkData(
-                [NetworkDataLine("Too many login attempts. Goodbye.", prelogin=True)],
-                owner_id=f"client:{self.uuid}",
-            )
-            SendDataDirectlyToClient(networkdata, clients=[self.uuid])()
-            logger.warning(
-                "client_read - %s %s too many login attempts. Disconnecting.",
-                self.uuid,
-                format_address(self.addr, self.port),
-            )
-            self.api("plugins.core.clients:client.banned.add")(self.uuid)
+    def _send_prelogin(self, message: str) -> None:
+        """Queue one line for a client that is not logged in."""
+        networkdata = NetworkData(
+            [NetworkDataLine(message, prelogin=True)],
+            owner_id=f"client:{self.uuid}",
+        )
+        SendDataDirectlyToClient(networkdata, clients=[self.uuid])()
+
+    def _refuse_login(self) -> None:
+        """Queue the final message and mark the connection to close once it is written.
+
+        ``connected`` stays True, so the writer still sends the message; ``client_read`` ends and
+        queues the end marker behind it.
+        """
+        self._send_prelogin(LOCKOUT_MESSAGE)
+        self.login_refused = True
 
     def process_data_from_view_only_client(self, inp: str) -> None:
         """Process data from a view-only client.
@@ -543,7 +583,15 @@ class ClientConnection:
             self.lines_received += 1
 
             if not self.state["logged in"]:
+                self.login_failed = False
                 self.process_data_from_not_logged_in_client(inp)
+                if self.login_refused:
+                    # the end marker lands in the queue behind the final message
+                    asyncio.get_running_loop().call_soon(self.send_queue.put_nowait, None)
+                    return
+                if self.login_failed:
+                    # only this connection waits; the others keep running
+                    await asyncio.sleep(self.login_fail_delay)
                 continue
 
             if self.view_only:
@@ -583,7 +631,12 @@ class ClientConnection:
 
         count = 0
         while self.connected and not self.writer.connection_closed:
-            msg_obj: NetworkDataLine = await self.send_queue.get()
+            queued = await self.send_queue.get()
+            if queued is None:
+                # the end marker: everything queued before it has been written
+                self.connected = False
+                break
+            msg_obj: NetworkDataLine = queued
             if msg_obj.is_io:
                 if msg_obj.line:
                     logger.debug(
@@ -623,18 +676,26 @@ class ClientConnection:
         logger.debug("client_write - Ending coroutine for %s", self.uuid)
 
 
+async def _close_refused(connection: "ClientConnection", message: str) -> None:
+    """Write a last line to a connection that is not registered and mark it closed."""
+    connection.writer.write(f"{message}\r\n")
+    with contextlib.suppress(AttributeError):
+        await connection.writer.drain()
+    connection.connected = False
+
+
 async def register_client(connection: "ClientConnection") -> bool:
     """Register a new client connection.
 
     This coroutine registers a new client connection by checking if the client is
-    banned, logging the registration process, and adding the client to the list of
-    active clients.
+    banned or locked out by the login limiter, logging the registration process, and
+    adding the client to the list of active clients.
 
     Args:
         connection: The `ClientConnection` instance to register.
 
     Returns:
-        True if the client is successfully registered, False if the client is banned.
+        True if the client is successfully registered, False if it is banned or locked out.
 
     Raises:
         None
@@ -646,10 +707,16 @@ async def register_client(connection: "ClientConnection") -> bool:
             connection.uuid,
             format_address(connection.addr, connection.port),
         )
-        connection.writer.write("You are banned from this proxy. Goodbye.\r\n")
-        with contextlib.suppress(AttributeError):
-            await connection.writer.drain()
-        connection.connected = False
+        await _close_refused(connection, "You are banned from this proxy. Goodbye.")
+        return False
+
+    if connection.login_limiter.locked(client_bucket(connection.addr)):
+        logger.warning(
+            "register_client - %s %s is locked out after too many failed logins. Closing.",
+            connection.uuid,
+            format_address(connection.addr, connection.port),
+        )
+        await _close_refused(connection, LOCKOUT_MESSAGE)
         return False
 
     logger.debug("register_client - Registering client %s", connection.uuid)
@@ -735,6 +802,11 @@ async def client_telnet_handler(reader: TelnetReaderUnicode, writer: TelnetWrite
         # "completes", we want to ensure we move beyond this point and clean up the
         # tasks associated with this client.
         _, pending = await asyncio.wait(tasks, return_when="FIRST_COMPLETED")
+
+        if connection.login_refused:
+            # the reader ended after queuing the final message; give the writer time to send it
+            await asyncio.wait(tasks[1:], timeout=WRITER_FINISH_TIMEOUT)
+            pending = {task for task in pending if not task.done()}
 
         # Once we reach this point one of our tasks (reader/writer) have completed or
         # failed. Remove client from the registration list and perform connection

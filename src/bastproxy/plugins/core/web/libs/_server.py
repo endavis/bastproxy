@@ -21,6 +21,7 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 
+from bastproxy.libs.auth import LOGIN_FAIL_DELAY
 from bastproxy.libs.logger import get_logger
 
 from . import _http
@@ -80,7 +81,6 @@ LOGIN_PREFIX = "/login/"
 LOGIN_PATH = "/login"
 LOGIN_COOKIE = "bplogin"
 LOGIN_COOKIE_SECONDS = 600
-LOGIN_FAIL_DELAY = 1.0
 SESSION_COOKIE = "bpsession"
 TABLE_SCRIPT_PATH = "/static/table.js"
 SOCKET_PATH = "/ws"

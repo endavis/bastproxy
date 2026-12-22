@@ -7,8 +7,9 @@ from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from telnetlib3.telopt import ECHO, GA, IAC, WILL, WONT
+from telnetlib3.telopt import ECHO, GA, IAC, MCCP2_COMPRESS, WILL, WONT
 
+from bastproxy.libs.auth import LOGIN_LIMITER, LoginLimiter
 from bastproxy.libs.net import client as client_mod
 from bastproxy.libs.net.client import (
     ClientConnection,
@@ -19,6 +20,7 @@ from bastproxy.libs.net.client import (
 from bastproxy.libs.net.server import create_server
 from bastproxy.libs.records import NetworkDataLine
 from bastproxy.libs.records.enums import LineType
+from tests.libs.net.clients import ScriptedClient
 
 TIMEOUT = 5
 
@@ -238,18 +240,21 @@ def test_login_with_view_only_password(fake_api: FakeApi, sent: list[list[str]])
     assert fake_api.names()[-1] == "plugins.core.clients:client.logged.in.set.view.only"
 
 
-def test_wrong_password_counts_attempts_then_bans(fake_api: FakeApi, sent: list[list[str]]) -> None:
+def test_wrong_password_counts_attempts_then_locks_out(
+    fake_api: FakeApi, sent: list[list[str]]
+) -> None:
     conn, writer = _conn()
-    conn.login_attempts = 1
-    conn.process_data_from_not_logged_in_client("nope")
-    conn.process_data_from_not_logged_in_client("nope")
-    assert conn.login_attempts == 3
-    assert sent == [["Invalid password. Please try again."]] * 2
-    assert "plugins.core.clients:client.banned.add" not in fake_api.names()
+    for _ in range(4):
+        conn.process_data_from_not_logged_in_client("nope")
+    assert sent == [["Invalid password. Please try again."]] * 4
+    assert not conn.login_refused
+    assert not conn.login_limiter.locked("127.0.0.1")
 
     conn.process_data_from_not_logged_in_client("nope")
     assert sent[-1] == ["Too many login attempts. Goodbye."]
-    assert fake_api.calls[-1] == ("plugins.core.clients:client.banned.add", (conn.uuid,))
+    assert conn.login_refused
+    assert conn.login_limiter.locked("127.0.0.1")
+    assert "plugins.core.clients:client.banned.add" not in fake_api.names()
     writer.iac.assert_not_called()
 
 
@@ -624,3 +629,362 @@ async def test_client_read_masks_the_value_of_a_secret_setting(
     assert all("tk_CLIENT_do_not_log" not in r.getMessage() for r in caplog.records)
     data = [r.getMessage() for r in caplog.records if r.name == f"data.client.{conn.uuid}"]
     assert any("clienttoken ********" in m for m in data)
+
+
+# --- the login limiter shared with the web login (#1113) ---
+
+FINAL = "Too many login attempts. Goodbye."
+THROTTLED = "Too many failed logins. Please try again later."
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    """A fake clock behind the limiter every connection uses, with no pause after a failure."""
+    fake = Clock()
+    monkeypatch.setattr(ClientConnection, "login_limiter", LoginLimiter(clock=fake))
+    monkeypatch.setattr(ClientConnection, "login_fail_delay", 0.0)
+    return fake
+
+
+def _fail(conn: ClientConnection, count: int) -> None:
+    for _ in range(count):
+        conn.process_data_from_not_logged_in_client("nope")
+
+
+def test_connections_use_the_shared_limiter() -> None:
+    conn, _ = _conn()
+    assert conn.login_limiter is LOGIN_LIMITER
+
+
+def test_correct_password_during_a_lockout_is_refused_without_a_check(
+    fake_api: FakeApi, sent: list[list[str]], clock: Clock
+) -> None:
+    conn, _ = _conn()
+    _fail(conn, 5)
+    fake_api.calls.clear()
+    sent.clear()
+    other, _ = _conn()
+    other.process_data_from_not_logged_in_client("secret\r\n")
+    assert sent == [[FINAL]]
+    assert other.login_refused
+    assert fake_api.calls == []
+    assert "plugins.core.clients:client.logged.in.set" not in fake_api.names()
+
+
+def test_a_good_login_clears_the_failures_of_the_bucket(
+    fake_api: FakeApi, sent: list[list[str]], clock: Clock
+) -> None:
+    conn, _ = _conn()
+    _fail(conn, 4)
+    conn.process_data_from_not_logged_in_client("secret\r\n")
+    assert "plugins.core.clients:client.logged.in.set" in fake_api.names()
+    again, _ = _conn()
+    _fail(again, 4)
+    assert not again.login_refused
+    assert not again.login_limiter.locked("127.0.0.1")
+
+
+def test_a_good_view_login_clears_the_failures_of_the_bucket(
+    fake_api: FakeApi, sent: list[list[str]], clock: Clock
+) -> None:
+    conn, _ = _conn()
+    _fail(conn, 4)
+    conn.process_data_from_not_logged_in_client("viewpw\r\n")
+    again, _ = _conn()
+    _fail(again, 4)
+    assert not again.login_refused
+
+
+def test_failures_add_up_across_connections(
+    fake_api: FakeApi, sent: list[list[str]], clock: Clock
+) -> None:
+    first, _ = _conn(REMOTE)
+    _fail(first, 3)
+    second, _ = _conn(REMOTE)
+    _fail(second, 1)
+    assert not second.login_refused
+    third, _ = _conn(REMOTE)
+    _fail(third, 1)
+    assert third.login_refused
+    assert sent[-1] == [FINAL]
+
+
+def test_failures_add_up_across_addresses_in_one_ipv6_network(
+    fake_api: FakeApi, sent: list[list[str]], clock: Clock
+) -> None:
+    for index in range(4):
+        conn, _ = _conn(f"2001:db8:1:2::{index + 1}")
+        _fail(conn, 1)
+    last, _ = _conn("2001:db8:1:2:ffff::9")
+    _fail(last, 1)
+    assert last.login_refused
+    other, _ = _conn("2001:db8:1:3::1")
+    _fail(other, 1)
+    assert not other.login_refused
+
+
+def test_throttled_line_is_not_checked_or_counted(
+    fake_api: FakeApi, sent: list[list[str]], clock: Clock
+) -> None:
+    limiter = ClientConnection.login_limiter
+    for index in range(limiter.threshold):
+        limiter.fail(f"10.0.{index // 200}.{index % 200}")
+    for _ in range(limiter.burst):
+        assert limiter.allow_check()
+    conn, _ = _conn(REMOTE)
+    fake_api.calls.clear()
+    conn.process_data_from_not_logged_in_client("secret\r\n")
+    assert sent == [[THROTTLED]]
+    assert fake_api.calls == []
+    assert not conn.login_refused
+    assert not conn.login_failed
+    assert conn.login_attempts == 0
+    assert not limiter.locked(REMOTE)
+
+
+class Live:
+    """A real listener whose connections register in a dict and send through ``send_to``."""
+
+    def __init__(self, api: FakeApi, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.api = api
+        self.conns: dict[str, ClientConnection] = {}
+        self.banned: set[str] = set()
+        self.closed = 0
+        live = self
+
+        class _Send:
+            def __init__(self, data: Any, clients: list[str] | None = None) -> None:
+                self.lines = list(data)
+                self.clients = clients or []
+
+            def __call__(self) -> None:
+                for uuid in self.clients:
+                    if uuid in live.conns:
+                        for line in self.lines:
+                            live.conns[uuid].send_to(line)
+
+        monkeypatch.setattr(client_mod, "SendDataDirectlyToClient", _Send)
+        monkeypatch.setattr(client_mod, "API", lambda owner_id: self)
+
+    def __call__(self, name: str) -> Callable[..., Any]:
+        if name == "plugins.core.clients:client.add":
+
+            def add(conn: ClientConnection) -> None:
+                self.conns[conn.uuid] = conn
+
+            return add
+        if name == "plugins.core.clients:client.remove":
+
+            def remove(conn: ClientConnection) -> None:
+                self.conns.pop(conn.uuid, None)
+                self.closed += 1
+
+            return remove
+        if name == "plugins.core.clients:client.is.banned":
+            return lambda addr: addr in self.banned
+        return self.api(name)
+
+
+@pytest.fixture
+def live(fake_api: FakeApi, monkeypatch: pytest.MonkeyPatch, clock: Clock) -> Live:
+    return Live(fake_api, monkeypatch)
+
+
+async def _listen(compression: bool = False) -> Any:
+    return await create_server(
+        host="127.0.0.1",
+        port=0,
+        shell=client_telnet_handler,
+        encoding="utf8",
+        compression=compression,
+        force_binary=True,
+        encoding_errors="replace",
+        connect_maxwait=0.2,
+    )
+
+
+async def _read_to_end(reader: asyncio.StreamReader) -> bytes:
+    return await asyncio.wait_for(reader.read(-1), TIMEOUT)
+
+
+async def _wrong_passwords(writer: asyncio.StreamWriter, count: int) -> None:
+    for _ in range(count):
+        writer.write(b"nope\r\n")
+    await writer.drain()
+
+
+async def test_final_message_is_delivered_before_the_close(live: Live) -> None:
+    srv = await _listen()
+    port = srv.sockets[0].getsockname()[1]
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    try:
+        await _wrong_passwords(writer, 5)
+        data = await _read_to_end(reader)
+        assert data.count(b"Invalid password. Please try again.") == 4
+        assert data.rstrip().endswith(FINAL.encode())
+        await until(lambda: live.closed == 1)
+    finally:
+        writer.close()
+        srv.close()
+        await srv.wait_closed()
+
+
+async def test_final_message_is_delivered_over_a_compressed_stream(live: Live) -> None:
+    srv = await _listen(compression=True)
+    port = srv.sockets[0].getsockname()[1]
+    client = ScriptedClient(agree={MCCP2_COMPRESS})
+    await client.connect(port)
+    try:
+        await until(lambda: b"Please enter your password." in bytes(client.text))
+        for _ in range(5):
+            client.send(b"nope\r\n")
+        await client.wait_for(lambda: FINAL.encode() in bytes(client.text))
+        assert client.mccp2_starts == 1
+        assert client._task is not None
+        await asyncio.wait_for(client._task, TIMEOUT)
+    finally:
+        await client.close()
+        srv.close()
+        await srv.wait_closed()
+
+
+async def test_new_connection_during_a_lockout_is_refused_and_not_listed(live: Live) -> None:
+    for _ in range(5):
+        ClientConnection.login_limiter.fail("127.0.0.1")
+    srv = await _listen()
+    port = srv.sockets[0].getsockname()[1]
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    try:
+        data = await _read_to_end(reader)
+        assert FINAL.encode() in data
+        assert live.conns == {}
+        assert "plugins.core.clients:client.add" not in live.api.names()
+    finally:
+        writer.close()
+        srv.close()
+        await srv.wait_closed()
+
+
+async def test_open_connection_is_refused_on_its_next_password_line(live: Live) -> None:
+    srv = await _listen()
+    port = srv.sockets[0].getsockname()[1]
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    try:
+        await until(lambda: len(live.conns) == 1)
+        for _ in range(5):
+            ClientConnection.login_limiter.fail("127.0.0.1")
+        writer.write(b"secret\r\n")
+        await writer.drain()
+        data = await _read_to_end(reader)
+        assert FINAL.encode() in data
+        assert "plugins.core.clients:client.logged.in.set" not in live.api.names()
+    finally:
+        writer.close()
+        srv.close()
+        await srv.wait_closed()
+
+
+async def test_login_works_again_after_the_lockout_ends(live: Live, clock: Clock) -> None:
+    for _ in range(5):
+        ClientConnection.login_limiter.fail("127.0.0.1")
+    clock.now += 15 * 60 + 1
+    srv = await _listen()
+    port = srv.sockets[0].getsockname()[1]
+    _reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    try:
+        await until(lambda: len(live.conns) == 1)
+        writer.write(b"secret\r\n")
+        await writer.drain()
+        await until(lambda: "plugins.core.clients:client.logged.in.set" in live.api.names())
+    finally:
+        writer.close()
+        srv.close()
+        await srv.wait_closed()
+
+
+async def test_banned_address_still_gets_the_ban_message(live: Live) -> None:
+    live.banned.add("127.0.0.1")
+    srv = await _listen()
+    port = srv.sockets[0].getsockname()[1]
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    try:
+        data = await _read_to_end(reader)
+        assert b"You are banned from this proxy. Goodbye." in data
+        assert live.conns == {}
+    finally:
+        writer.close()
+        srv.close()
+        await srv.wait_closed()
+
+
+async def test_one_failure_delay_does_not_hold_other_connections(
+    live: Live, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ClientConnection, "login_fail_delay", 30.0)
+    srv = await _listen()
+    port = srv.sockets[0].getsockname()[1]
+    first = await asyncio.open_connection("127.0.0.1", port)
+    second = await asyncio.open_connection("127.0.0.1", port)
+    try:
+        await until(lambda: len(live.conns) == 2)
+        first[1].write(b"nope\r\n")
+        await first[1].drain()
+        await until(lambda: any(c.login_attempts == 2 for c in live.conns.values()))
+        second[1].write(b"secret\r\n")
+        await second[1].drain()
+        await until(lambda: "plugins.core.clients:client.logged.in.set" in live.api.names())
+    finally:
+        first[1].close()
+        second[1].close()
+        srv.close()
+        await srv.wait_closed()
+
+
+async def test_failure_delay_pauses_the_next_line_of_the_same_connection(
+    live: Live, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ClientConnection, "login_fail_delay", 0.3)
+    srv = await _listen()
+    port = srv.sockets[0].getsockname()[1]
+    _reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    try:
+        await until(lambda: len(live.conns) == 1)
+        started = asyncio.get_running_loop().time()
+        writer.write(b"nope\r\nsecret\r\n")
+        await writer.drain()
+        await until(lambda: "plugins.core.clients:client.logged.in.set" in live.api.names())
+        assert asyncio.get_running_loop().time() - started >= 0.25
+    finally:
+        writer.close()
+        srv.close()
+        await srv.wait_closed()
+
+
+async def test_a_writer_that_never_finishes_does_not_hold_the_handler(
+    live: Live, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(client_mod, "WRITER_FINISH_TIMEOUT", 0.2)
+
+    async def stuck(self: ClientConnection) -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(ClientConnection, "client_write", stuck)
+    srv = await _listen()
+    port = srv.sockets[0].getsockname()[1]
+    _reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    try:
+        await until(lambda: len(live.conns) == 1)
+        await _wrong_passwords(writer, 5)
+        await until(lambda: live.closed == 1)
+    finally:
+        writer.close()
+        srv.close()
+        await srv.wait_closed()

@@ -85,6 +85,8 @@ The proxy listens on `localhost` only, so a client on another machine cannot rea
 
 The default proxy password (`defaultpass`) is accepted only from the machine the proxy runs on, and the default view password is never accepted. Set both with `#bp.core.proxy.proxypw` and `#bp.core.proxy.proxypwview` on that machine before the proxy is reached from elsewhere.
 
+Wrong passwords are limited the same way for the telnet and the web login: 5 wrong passwords from one address (an IPv6 /64 network counts as one address) within 15 minutes lock that address out for 15 minutes. A client that is locked out sees `Too many login attempts. Goodbye.` and is disconnected, and a new connection from that address gets the same message, even with the right password. The lockout ends by itself, or when the proxy restarts. Clients on the machine the proxy runs on all share the address `127.0.0.1`. This is separate from `#bp.core.clients.ban`, which bans an address by hand and has its own list.
+
 The proxy password is the only protection for a MUD-client connection, and telnet is not encrypted. Bind a public interface only on a network you trust, or put the proxy behind a VPN or an SSH tunnel. The web listener has its own address settings, see [Web Server](web-server.md).
 
 ## I used the old proxy and something behaves differently

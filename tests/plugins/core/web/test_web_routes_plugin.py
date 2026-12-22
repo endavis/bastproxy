@@ -113,6 +113,24 @@ async def test_init_keeps_routes_and_sessions_across_a_reload() -> None:
         assert hasattr(plugin, name)
 
 
+def test_init_uses_the_shared_login_limiter_and_keeps_its_lockout() -> None:
+    from bastproxy.libs.auth import LOGIN_LIMITER
+
+    LOGIN_LIMITER.reset()
+    try:
+        first = SimpleNamespace()
+        WebPlugin._phook_init_plugin(first)
+        assert first.login_limiter is LOGIN_LIMITER
+        for _ in range(5):
+            first.login_limiter.fail("192.0.2.1")
+        second = SimpleNamespace()
+        WebPlugin._phook_init_plugin(second)
+        assert second.login_limiter is LOGIN_LIMITER
+        assert second.login_limiter.locked("192.0.2.1")
+    finally:
+        LOGIN_LIMITER.reset()
+
+
 def test_sessionhours_setting(stub: Any) -> None:
     WebPlugin._phook_initialize(stub)
     assert stub.added["sessionhours"] == 12
