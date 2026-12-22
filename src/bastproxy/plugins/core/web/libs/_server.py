@@ -466,6 +466,8 @@ class WebServer:
         self._app: WebApp | None = None
         self._writers: set[asyncio.StreamWriter] = set()
         self._socket_writers: set[asyncio.StreamWriter] = set()
+        # connections whose request is not complete, with the address bucket of each
+        self._pending: dict[asyncio.StreamWriter, str] = {}
         self.sockets = SocketHub()
 
     @property
@@ -519,10 +521,15 @@ class WebServer:
     async def _on_connection(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
-        if len(self._writers) >= _http.MAX_CONNECTIONS:
+        peer = writer.get_extra_info("peername")
+        bucket = client_bucket(str(peer[0])) if peer else ""
+        in_request = len(self._writers) - len(self._socket_writers)
+        same_address = sum(1 for held in self._pending.values() if held == bucket)
+        if in_request >= _http.MAX_CONNECTIONS or same_address >= _http.MAX_CONNECTIONS_PER_ADDRESS:
             writer.transport.abort()
             return
         self._writers.add(writer)
+        self._pending[writer] = bucket
         try:
             if self._cert is not None:
                 await writer.start_tls(
@@ -539,6 +546,7 @@ class WebServer:
             get_logger(LOGGER_NAME).error("web request failed", exc_info=True)
         finally:
             self._writers.discard(writer)
+            self._pending.pop(writer, None)
             self._socket_writers.discard(writer)
             writer.close()
             with contextlib.suppress(OSError):
@@ -570,6 +578,8 @@ class WebServer:
             except HttpError as exc:
                 return message_response(exc.status)
             request = dataclasses.replace(request, form=form)
+        # the request is complete: the connection no longer uses its address's share
+        self._pending.pop(writer, None)
         if request.method == "GET" and request.path == SOCKET_PATH and is_upgrade(request):
             return await self._socket(self._app, head, request, reader, writer)
         return await self._app.dispatch(request)
@@ -589,6 +599,8 @@ class WebServer:
         view_only = app.session_state(request)
         if view_only is None:
             return app._unauthorized()
+        if len(self._socket_writers) >= _http.MAX_SOCKETS:
+            return message_response(HTTPStatus.SERVICE_UNAVAILABLE)
         try:
             protocol, status = handshake(head)
         except ValueError:
@@ -596,9 +608,13 @@ class WebServer:
         if status != HTTPStatus.SWITCHING_PROTOCOLS:
             extra = [("Upgrade", "websocket")] if status == HTTPStatus.UPGRADE_REQUIRED else None
             return message_response(status, extra=extra)
+        # counted as a socket from here on, so no other upgrade passes the cap meanwhile
+        self._socket_writers.add(writer)
         for chunk in protocol.data_to_send():
             writer.write(chunk)
         await writer.drain()
+        if self._server is None:
+            return None  # the listener was closed while the upgrade was written
         connection = SocketConnection(
             protocol,
             reader,
@@ -610,7 +626,6 @@ class WebServer:
             view_only=view_only,
             resume=request.query.get("resume"),
         )
-        self._socket_writers.add(writer)
         self.sockets.add(connection)
         try:
             await connection.run()

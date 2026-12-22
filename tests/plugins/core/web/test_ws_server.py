@@ -11,7 +11,7 @@ from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidStatus
 
 from bastproxy.plugins.core.web.libs import _ws
-from bastproxy.plugins.core.web.libs._http import CSP, MAX_CONNECTIONS
+from bastproxy.plugins.core.web.libs._http import CSP, MAX_SOCKETS
 from bastproxy.plugins.core.web.libs._server import WebApp, WebServer
 from bastproxy.plugins.core.web.libs._store import PageStore, SessionStore
 
@@ -324,12 +324,12 @@ async def test_a_live_client_stays_connected_across_keepalive_ticks(
         assert (await recv_json(conn))["code"] == "unknown_type"
 
 
-async def test_sockets_count_against_the_connection_cap(env: Env) -> None:
-    conns = [await env.open() for _ in range(MAX_CONNECTIONS)]
+async def test_sockets_are_capped_apart_from_the_request_connections(env: Env) -> None:
+    conns = [await env.open() for _ in range(MAX_SOCKETS)]
     try:
         for conn in conns:
             await recv_json(conn)
-        with pytest.raises((OSError, ConnectionClosed, InvalidMessage)):
+        with pytest.raises((OSError, ConnectionClosed, InvalidMessage, InvalidStatus)):
             await env.open()
     finally:
         for conn in conns:
