@@ -398,10 +398,10 @@ class TestSerializable:
 
 
 class TestKeyConversion:
-    """Keys that look like integers are stored as integers (#610)."""
+    """Keys that look like integers become integers only with ``int_keys`` (#610, #1130)."""
 
     def test_int_like_keys_become_ints(self, temp_data_dir: Path) -> None:
-        pd = PersistentDict("test_owner", temp_data_dir / "test.json")
+        pd = PersistentDict("test_owner", temp_data_dir / "test.json", int_keys=True)
         pd["1_000"] = "a"
         pd["007"] = "b"
         pd[True] = "c"
@@ -411,10 +411,26 @@ class TestKeyConversion:
         assert pd[1] == "c"
         assert pd["abc"] == "d"
 
-    def test_none_key_is_stored_as_is(self, temp_data_dir: Path) -> None:
+    def test_keys_stay_text_by_default(self, temp_data_dir: Path) -> None:
         pd = PersistentDict("test_owner", temp_data_dir / "test.json")
-        pd[None] = 1
-        assert pd[None] == 1
+        names = ["123", "+5", "-5", "1_0", "007", " 5 "]
+        for name in names:
+            pd[name] = name
+        assert list(pd) == names
+        pd.sync()
+        assert list(PersistentDict("test_owner", temp_data_dir / "test.json")) == names
+
+    def test_int_keys_converts_on_load_including_nested(self, temp_data_dir: Path) -> None:
+        path = temp_data_dir / "test.json"
+        path.write_text('{"1": {"2": "a"}, "x": 1}', encoding="utf-8")
+        assert dict(PersistentDict("test_owner", path, int_keys=True)) == {1: {2: "a"}, "x": 1}
+        assert dict(PersistentDict("test_owner", path)) == {"1": {"2": "a"}, "x": 1}
+
+    def test_none_key_is_stored_as_is(self, temp_data_dir: Path) -> None:
+        for int_keys in (False, True):
+            pd = PersistentDict("test_owner", temp_data_dir / "test.json", int_keys=int_keys)
+            pd[None] = 1
+            assert pd[None] == 1
 
     def test_convert_keys_to_int_handles_none_and_nested(self) -> None:
         assert convert_keys_to_int({None: 1, "2": {"3": "a"}}) == {None: 1, 2: {3: "a"}}
@@ -461,7 +477,7 @@ class TestRemovedOptions:
     def test_removed_arguments_raise(self, temp_data_dir: Path, name: str, value: str) -> None:
         path = temp_data_dir / "removed.json"
         with pytest.raises(TypeError, match=name):
-            PersistentDict("test_owner", path, **{name: value})
+            PersistentDict("test_owner", path, **dict[str, Any]({name: value}))
         assert not path.exists()
 
     def test_no_pickle_or_pload(self) -> None:
@@ -488,7 +504,7 @@ class TestLoadExisting:
             assert len(pd) > 0
             assert filepath.exists()
         log = PersistentDict("test_owner", temp_data_dir / "log.json")
-        assert log[1] == {"level": "info"}
+        assert log["1"] == {"level": "info"}
         assert list(temp_data_dir.glob("*.corrupt-*")) == []
 
     def test_flag_n_ignores_existing_file(self, temp_data_dir: Path) -> None:

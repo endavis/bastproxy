@@ -209,12 +209,12 @@ def test_upgrade_old_file(tmp_path: Path) -> None:
     old.sync()
     p = _plugin(tmp_path)
     p._upgrade()
-    # PersistentDict turns a digit-only key into an int on load and on every set
-    assert set(p.aliases) == {"zeta", "alpha", 12}
-    assert [p.aliases[name]["id"] for name in (12, "alpha", "zeta")] == [1, 2, 3]
+    # a digit-only name stays text (#1130)
+    assert set(p.aliases) == {"zeta", "alpha", "12"}
+    assert [p.aliases[name]["id"] for name in ("12", "alpha", "zeta")] == [1, 2, 3]
     assert all(item["hits"] == 0 for item in p.aliases.values())
     assert PersistentDict("x", tmp_path / "state.txt", "c")["next_id"] == 4
-    assert p._resolve("1") == 12
+    assert p._resolve("1") == "12"
     assert p._resolve("2") == "alpha"
     assert p._resolve("nope") is None
 

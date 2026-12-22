@@ -152,6 +152,7 @@ class PersistentDict(dict):
         file_name: "Path",
         flag: str = "c",
         *args: Any,
+        int_keys: bool = False,
         **kwargs: Any,
     ) -> None:
         """Initialize the PersistentDict.
@@ -165,6 +166,10 @@ class PersistentDict(dict):
             file_name: The name of the file where the dictionary data is stored.
             flag: The mode in which to open the file.
             *args: Additional positional arguments to pass to the dict constructor.
+            int_keys: True to turn every key that ``int()`` accepts into an integer, on
+                load and on every store (nested dicts are converted on load only). The
+                default keeps keys as given, so a user-chosen name such as ``"+5"``
+                or ``"007"`` stays text. Set it only for a dict whose keys are numbers.
             **kwargs: Additional keyword arguments to pass to the dict constructor.
 
         Returns:
@@ -183,6 +188,7 @@ class PersistentDict(dict):
                 )
                 raise TypeError(msg)
         self.owner_id = owner_id
+        self.int_keys = int_keys
         self._dump_shallow_attrs = ["api"]
         self.api = API(owner_id=f"{self.owner_id}:libs.persistentdict:{file_name}")
 
@@ -388,7 +394,7 @@ class PersistentDict(dict):
             with self.file_name.open("r", encoding="utf-8") as tfile:
                 tstuff = json.load(tfile)
 
-            nstuff = convert_keys_to_int(tstuff)
+            nstuff = convert_keys_to_int(tstuff) if self.int_keys else tstuff
             self.update(nstuff)
             # what was loaded is what is on disk, so nothing needs writing
             self._dirty = False
@@ -453,9 +459,10 @@ class PersistentDict(dict):
 
         This method overrides the default `__setitem__` behavior to ensure that
         keys and values are converted to appropriate types before being stored
-        in the dictionary. It attempts to convert the key to an integer (a key
-        that cannot be converted, such as ``None``, is stored as is) and the
-        value to a suitable type using the `convert` function.
+        in the dictionary. With ``int_keys`` it attempts to convert the key to an
+        integer (a key that cannot be converted, such as ``None``, is stored as is);
+        without it the key is stored as given. The value is converted to a suitable
+        type using the `convert` function.
 
         Args:
             key: The key for the dictionary entry. It can be a string or integer.
@@ -468,9 +475,12 @@ class PersistentDict(dict):
             TypeError: If the key or value contains a tuple.
 
         """
-        try:
-            key = int(key)
-        except (ValueError, TypeError):
+        if self.int_keys:
+            try:
+                key = int(key)
+            except (ValueError, TypeError):
+                key = convert(key)
+        else:
             key = convert(key)
         val = convert(val)
         super().__setitem__(key, val)
