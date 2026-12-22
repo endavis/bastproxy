@@ -971,6 +971,21 @@ async def test_live_output_is_logged_as_client_write(env: Env) -> None:
     sockets.close()
 
 
+async def test_masked_output_is_logged_as_a_placeholder_only(env: Env) -> None:
+    sockets, sock, client = _open_with(None)
+    assert client.task is not None
+    client.task.cancel()
+    await _settle()
+    client.connected = True
+    client.send_to(_line("one-time-text", mask_log=True))
+    with _collect(client) as handler:
+        await asyncio.wait_for(_run_writer(client), 0.1)
+    assert handler.messages == [f"{'client_write':<12} : <output not logged, 13 chars>"]
+    # the client still gets the line
+    assert any("one-time-text" in json.dumps(m) for m in sock.waited)
+    sockets.close()
+
+
 async def test_replay_is_not_logged_as_client_write(env: Env) -> None:
     buffer = OutputBuffer(10)
     buffer.add(_payload("old"))

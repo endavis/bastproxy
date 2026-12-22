@@ -65,7 +65,12 @@ from bastproxy.libs.auth import (
     client_bucket,
     is_loopback_address,
 )
-from bastproxy.libs.logger import echo_off_placeholder, get_logger, input_placeholder
+from bastproxy.libs.logger import (
+    echo_off_placeholder,
+    get_logger,
+    input_placeholder,
+    masked_output_placeholder,
+)
 from bastproxy.libs.net import mxp, telnet
 from bastproxy.libs.net.address import format_address, local_port
 from bastproxy.libs.net.naws import WINDOW_SIZE
@@ -640,7 +645,11 @@ class ClientConnection:
             if msg_obj.is_io:
                 if msg_obj.line:
                     logger.debug(
-                        "client_write - Writing message to client %s: %s", self.uuid, msg_obj.line
+                        "client_write - Writing message to client %s: %s",
+                        self.uuid,
+                        masked_output_placeholder(msg_obj.line)
+                        if msg_obj.mask_log
+                        else msg_obj.line,
                     )
                     logger.debug("client_write - type of msg_obj.msg = %s", type(msg_obj.line))
                     # each client gets its own copy: MXP kept or stripped (#61)
@@ -648,7 +657,11 @@ class ClientConnection:
                     self.writer.write(cast(str, out))
                     msg_obj.was_sent = True
                     self.lines_sent += 1
-                    self.data_logger.info("%-12s : %s", "client_write", out)
+                    self.data_logger.info(
+                        "%-12s : %s",
+                        "client_write",
+                        masked_output_placeholder(msg_obj.line) if msg_obj.mask_log else out,
+                    )
                 else:
                     logger.debug("client_write - No message to write to client.")
                 # A client that agreed to EOR gets IAC EOR and never a GA. Others get

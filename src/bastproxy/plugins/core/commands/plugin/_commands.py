@@ -1732,10 +1732,14 @@ class CommandsPlugin(BasePlugin):
 
                     # run_finish always returns the output as a list of lines.
                     if result.message:
-                        SendDataDirectlyToClient(
-                            NetworkData(result.message, owner_id="run_internal_command_from_event"),
-                            clients=clients,
-                        )()
+                        reply = NetworkData(
+                            result.message, owner_id="run_internal_command_from_event"
+                        )
+                        if command_item.secret_reply is True:
+                            # the lines keep the flag through formatting and sending
+                            for reply_line in reply:
+                                reply_line.mask_log = True
+                        SendDataDirectlyToClient(reply, clients=clients)()
             except Exception:
                 log_to(
                     [self.plugin_id],

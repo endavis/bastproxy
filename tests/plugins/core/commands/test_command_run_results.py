@@ -168,3 +168,36 @@ def test_internal_command_failure_records_reason_and_sends(
 
     assert "run_command returned error: function returned False" in updates
     assert sent
+
+
+@pytest.mark.parametrize("masked", [True, False])
+def test_internal_command_reply_lines_carry_the_mask_flag(
+    monkeypatch: pytest.MonkeyPatch, masked: bool
+) -> None:
+    sent: list[Any] = []
+
+    def fake_send(data: Any, clients: Any = None) -> Any:
+        sent.append(data)
+        return lambda: None
+
+    monkeypatch.setattr(_commands, "SendDataDirectlyToClient", fake_send)
+    record: Any = MagicMock()
+    record.__getitem__.side_effect = lambda key: {
+        "client_id": None,
+        "showinhistory": True,
+        "line": MagicMock(line="#bp.x"),
+    }[key]
+    command_item = MagicMock()
+    command_item.format = False
+    command_item.secret_reply = masked
+    command_item.run.return_value = CommandRunResult(True, ["one", "two"], "ok")
+    stub = MagicMock()
+    stub.plugin_id = "plugins.core.commands"
+    stub.api = lambda name: lambda: record
+    stub.find_command.return_value = CommandLookup(command_item, "", True, "", [])
+
+    CommandsPlugin.run_internal_command_from_event(stub)
+
+    lines = list(sent[-1])
+    assert len(lines) == 2
+    assert [line.mask_log for line in lines] == [masked, masked]

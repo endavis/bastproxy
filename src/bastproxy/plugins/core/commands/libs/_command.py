@@ -75,6 +75,7 @@ class CommandClass:
         shelp: str = "",
         literal_args: bool = False,
         secret_args: bool | str = False,
+        secret_reply: bool = False,
         owner_id: str | None = None,
     ) -> None:
         self.name = name
@@ -93,6 +94,8 @@ class CommandClass:
         # of it, or the full name of an API called as ``api(arg_string) -> int | None`` that
         # returns where the secret text starts
         self.secret_args = secret_args
+        # the reply holds a secret (#1151): the client gets it, the data log a placeholder
+        self.secret_reply = secret_reply
         self.full_cmd = self.api("plugins.core.commands:command.format")(self.plugin_id, name)
         self.short_help = shelp
         self.count = 0  # lifetime count, carried over when the plugin reloads

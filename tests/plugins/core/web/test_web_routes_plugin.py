@@ -239,6 +239,11 @@ async def test_logout_reports_one_dropped_link_in_the_singular(stub: Any) -> Non
     assert WebPlugin._command_logout(stub).message[1] == "dropped 1 unused login link"
 
 
+def test_the_login_commands_declare_their_reply_secret() -> None:
+    for command in (WebPlugin._command_login, WebPlugin._command_viewlogin):
+        assert command.command_data.command["kwargs"]["secret_reply"] is True
+
+
 async def test_status_shows_routes_by_owner_and_sessions(stub: Any) -> None:
     await stub._restart(0)
     add(stub, subpath="one")
