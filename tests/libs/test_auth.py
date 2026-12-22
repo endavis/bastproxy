@@ -72,3 +72,47 @@ def test_loopback_addresses(addr: str) -> None:
 )
 def test_not_loopback_addresses(addr: object) -> None:
     assert is_loopback_address(addr) is False
+
+
+def test_the_shared_limiter_is_one_instance_with_the_web_rules() -> None:
+    assert isinstance(auth.LOGIN_LIMITER, auth.LoginLimiter)
+    assert auth.LOGIN_LIMITER.max_failures == 5
+    assert auth.LOGIN_LIMITER.window == 15 * 60
+    assert auth.LOGIN_LIMITER.lockout == 15 * 60
+    assert auth.LOGIN_FAIL_DELAY == 1.0
+
+
+def test_the_web_module_reexports_the_same_objects() -> None:
+    from bastproxy.plugins.core.web.libs import _auth
+
+    assert _auth.LOGIN_LIMITER is auth.LOGIN_LIMITER
+    assert _auth.LoginLimiter is auth.LoginLimiter
+    assert _auth.client_bucket is auth.client_bucket
+    assert _auth.LOGIN_FAIL_DELAY == auth.LOGIN_FAIL_DELAY
+
+
+def test_reset_clears_failures_lockouts_and_throttle_state() -> None:
+    limiter = auth.LoginLimiter(threshold=2, burst=1)
+    for _ in range(5):
+        limiter.fail("203.0.113.7")
+    limiter.fail("198.51.100.1")
+    assert limiter.locked("203.0.113.7")
+    assert limiter.throttling()
+    assert limiter.allow_check()
+    assert not limiter.allow_check()
+    limiter.reset()
+    assert not limiter.locked("203.0.113.7")
+    assert not limiter.throttling()
+    assert limiter.allow_check()
+    assert not limiter.throttle_started()
+    # one failure after a reset starts from zero
+    assert limiter.fail("198.51.100.1") is False
+
+
+def test_the_shared_limiter_is_reset_between_tests_in_this_module() -> None:
+    auth.LOGIN_LIMITER.reset()
+    for _ in range(5):
+        auth.LOGIN_LIMITER.fail("192.0.2.9")
+    assert auth.LOGIN_LIMITER.locked("192.0.2.9")
+    auth.LOGIN_LIMITER.reset()
+    assert not auth.LOGIN_LIMITER.locked("192.0.2.9")

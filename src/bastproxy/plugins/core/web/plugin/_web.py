@@ -16,6 +16,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from bastproxy.libs.api import AddAPI
+from bastproxy.libs.auth import LOGIN_LIMITER
 from bastproxy.libs.logger import log_to
 from bastproxy.libs.packageversion import proxy_version
 from bastproxy.libs.validators import int_range
@@ -26,7 +27,7 @@ from bastproxy.libs.webview import window_action_problem
 from bastproxy.plugins._baseplugin import BasePlugin, RegisterPluginHook
 from bastproxy.plugins.core.commands import AddCommand, AddParser, CommandResult
 from bastproxy.plugins.core.events import RegisterToEvent
-from bastproxy.plugins.core.web.libs._auth import FormTokens, LoginLimiter
+from bastproxy.plugins.core.web.libs._auth import FormTokens
 from bastproxy.plugins.core.web.libs._call import Calls
 from bastproxy.plugins.core.web.libs._ping import Pings
 from bastproxy.plugins.core.web.libs._proxyclient import (
@@ -84,7 +85,7 @@ class WebPlugin(BasePlugin):
         self.provider_listeners = ProviderListeners()
         self.logins = LoginTokens()
         self.sessions = SessionStore()
-        self.login_limiter = LoginLimiter()
+        self.login_limiter = LOGIN_LIMITER
         self.login_forms = FormTokens()
         self.server = WebServer()
         # a lazy lookup: self.routes is replaced when the plugin reloads
