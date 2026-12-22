@@ -1,6 +1,6 @@
 ---
 title: "ADR-0017: User aliases expand the first word on the input path at priority 55"
-description: Aliases expand the first word of client input at priority 55, in place or by re-sending, with %1-%9 and %* arguments and a depth bound of 10.
+description: Aliases expand the first word of client input at priority 55, in place or by re-sending, with %1-%9 and %* arguments, a chain depth bound of 10 and a total budget of 200 expansions per typed line.
 date: 2026-11-21
 audience:
   - contributors
@@ -27,7 +27,7 @@ Issue #708 asks for user aliases. Actions (#709) and loop (#711) need the same a
 - An expansion that contains the command separator or starts with the command prefix is re-sent: the typed line gets `send = False` and the expansion goes through `plugins.core.commands:command.line.run(text, show_in_history=False)`. The separator split, `#bp` commands and alias matching then apply to each part, and variables expands the new lines at 60. The history keeps the typed line only.
 - The `add` command stores a doubled separator (`||`) as a single one, because a typed line is split on a single separator before the command runs. The `alias.add` API stores the expansion as passed.
 - Arguments are `%1` to `%9` (whitespace-separated words, a missing one is empty) and `%*` (the rest of the line, stripped). `%%1` and `%%*` give the literal text. Substitution is one `re.sub` pass, so an argument is not substituted again. With no reference in the expansion, typed arguments are appended after a space. Digits are read one at a time, so `%10` is `%1` followed by `0`. Actions and loop reuse this syntax.
-- Expansion is bounded by `MAX_DEPTH = 10`, counted across in-place chains and nested re-sends. Past it the line is not sent, a WARNING names the alias, and the client is told.
+- Expansion is bounded two ways. `MAX_DEPTH = 10` bounds the depth of a chain, counted across in-place chains and nested re-sends. `MAX_TOTAL = 200` bounds the number of expansions one typed line makes in total, so a self-doubling alias such as `x` = `say hi|x|x` cannot fan out to about 2^10 sends (#1126). The budget is set when a top-level line enters the callback and is shared by the parts it re-sends. Past either bound the line is not sent, a WARNING names the alias, and the client is told once for the typed line. Refusing or warning at `add` time for a self-referencing expansion is not decided here.
 - The plugin does not expand variables itself, so variables is an optional plugin and there is one expansion pass.
 - Lines starting with the command prefix, lines with `send` false, masked lines and non-I/O lines are not expanded.
 

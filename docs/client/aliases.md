@@ -69,7 +69,7 @@ The exact match and the appended arguments are improvements the owner kept on pu
 
 ## Recursion limit
 
-One typed line goes through at most 10 expansions, counted across chains and re-sends. An alias that expands to itself stops there: the line is not sent, a warning is logged with the alias name and the client gets `alias <name>: expansion stopped after 10 levels`.
+Two limits apply to one typed line. A chain of expansions, counting in-place steps and re-sends together, stops after 10 levels. The line as a whole stops after 200 expansions, which bounds an alias that expands to itself more than once. When a limit is reached, nothing from that expansion is sent, a warning is logged with the alias name, and the client is told once for the typed line: `alias <name>: expansion stopped after 10 levels` or `alias <name>: expansion stopped after 200 expansions in one line`.
 
 ## Commands
 

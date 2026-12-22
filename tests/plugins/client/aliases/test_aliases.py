@@ -21,6 +21,7 @@ from bastproxy.plugins.client.aliases.plugin import _aliases as aliases_module
 from bastproxy.plugins.client.aliases.plugin._aliases import (
     ALIAS_PRIORITY,
     MAX_DEPTH,
+    MAX_TOTAL,
     AliasesPlugin,
     substitute_arguments,
 )
@@ -448,6 +449,33 @@ def test_resend_recursion_is_bounded(tmp_path: Path) -> None:
     assert p.run.call_count == MAX_DEPTH
     assert depths == list(range(1, MAX_DEPTH + 1))
     assert p._resend_depth == 0
+
+
+def test_self_doubling_alias_stops_at_total_budget(tmp_path: Path) -> None:
+    """An alias that expands to itself twice sends at most MAX_TOTAL lines, telling the client once."""
+    p = _plugin(tmp_path)
+    p._api_alias_add("x", "say hi|x|x")
+    sent: list[str] = []
+
+    def run(text: str, show_in_history: bool = False) -> None:
+        # the input path splits on the separator and runs each part
+        for part in text.split("|"):
+            line, _ = _run(p, part)
+            if line.send:
+                sent.append(line.line)
+
+    p.run.side_effect = run
+    with (
+        patch.object(aliases_module, "SendDataDirectlyToClient") as send,
+        patch.object(aliases_module, "log_to") as log,
+    ):
+        line, _ = _run(p, "x")
+    assert line.send is False
+    assert p.session_hits == {"x": MAX_TOTAL}
+    assert len(sent) <= MAX_TOTAL
+    assert all(text == "say hi" for text in sent)
+    send.assert_called_once()
+    log.assert_called_once()
 
 
 def test_resend_depth_restored_when_run_raises(tmp_path: Path) -> None:

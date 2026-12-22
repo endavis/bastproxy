@@ -27,8 +27,12 @@ GROUP_RE = re.compile(r"[A-Za-z0-9_]*")
 # runs after the commands plugin's callback (50) and before variables (60)
 ALIAS_PRIORITY = 55
 
-# the most expansions one typed line may go through, across chains and re-sends
+# the most nested expansions one typed line may go through, along a chain of re-sends
 MAX_DEPTH = 10
+
+# the most expansions one typed line may make in total, across chains and re-sends;
+# a self-doubling alias would otherwise fan out to about 2 ** MAX_DEPTH sends
+MAX_TOTAL = 200
 
 
 def substitute_arguments(expansion: str, rest: str) -> str:
@@ -77,6 +81,8 @@ class AliasesPlugin(BasePlugin):
         )
         self.session_hits: dict[str, int] = {}
         self._resend_depth = 0
+        self._line_budget = MAX_TOTAL
+        self._line_stopped = False
         self._upgrade()
 
     @RegisterPluginHook("save")
@@ -504,22 +510,28 @@ class AliasesPlugin(BasePlugin):
         regex = self.api.command_split_regex
         return regex is not None and len(re.split(regex, text)) > 1
 
-    def _stop(self, event_record: Any, name: str) -> None:
-        """Drop a line whose expansion went past MAX_DEPTH and tell the client."""
+    def _stop(self, event_record: Any, name: str, limit: str) -> None:
+        """Drop a line whose expansion went past a limit, and tell the client once per typed line.
+
+        ``limit`` names the limit that was reached, for example ``after 10 levels``.
+        """
         event_record["line"].send = False
+        event_record.addupdate(UpdateFlag.MODIFY, "alias expansion stopped", savedata=False)
+        if self._line_stopped:
+            return
+        self._line_stopped = True
         log_to(
             [self.plugin_id],
             logging.WARNING,
-            "alias %s: expansion stopped after %s levels",
+            "alias %s: expansion stopped %s",
             name,
-            MAX_DEPTH,
+            limit,
         )
-        event_record.addupdate(UpdateFlag.MODIFY, "alias expansion stopped", savedata=False)
         client_id = event_record["client_id"]
         if client_id:
             SendDataDirectlyToClient(
                 NetworkData(
-                    [f"alias {name}: expansion stopped after {MAX_DEPTH} levels"],
+                    [f"alias {name}: expansion stopped {limit}"],
                     owner_id=self.plugin_id,
                 ),
                 clients=[client_id],
@@ -537,11 +549,17 @@ class AliasesPlugin(BasePlugin):
         text = line.line
         if starts_with_command_prefix(text, command_prefix):
             return
+        if self._resend_depth == 0:
+            # a top-level line starts a new budget; re-sent parts share the one already running
+            self._line_budget = MAX_TOTAL
+            self._line_stopped = False
         outcome, text, depth, name = self._expand_chain(
             text, self._resend_depth, command_prefix, count_hits=True
         )
         if outcome == "stop":
-            self._stop(event_record, name)
+            self._stop(event_record, name, f"after {MAX_DEPTH} levels")
+        elif outcome == "budget":
+            self._stop(event_record, name, f"after {MAX_TOTAL} expansions in one line")
         elif outcome == "resend":
             self._resend(event_record, text, name, depth)
         elif outcome == "inplace":
@@ -556,8 +574,10 @@ class AliasesPlugin(BasePlugin):
         Returns ``(outcome, text, depth, name)``. The outcome is ``"none"`` when the
         first word is not an enabled alias, ``"inplace"`` when the result is one line
         to send, ``"resend"`` when the result contains the command separator or
-        starts with the command prefix, and ``"stop"`` when the chain went past
-        ``MAX_DEPTH``. ``name`` is the last alias expanded, or the one that stopped.
+        starts with the command prefix, ``"stop"`` when the chain went past
+        ``MAX_DEPTH``, and ``"budget"`` when the typed line has used ``MAX_TOTAL``
+        expansions. ``name`` is the last alias expanded, or the one that stopped.
+        Only ``count_hits`` expansions use up the line's budget.
         """
         name = ""
         outcome = "none"
@@ -575,6 +595,10 @@ class AliasesPlugin(BasePlugin):
                 name, tail = matched
             if depth >= MAX_DEPTH:
                 return "stop", text, depth, name
+            if count_hits:
+                if self._line_budget <= 0:
+                    return "budget", text, depth, name
+                self._line_budget -= 1
             depth += 1
             outcome = "inplace"
             item = self.aliases[name]
