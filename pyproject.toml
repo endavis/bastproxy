@@ -319,11 +319,10 @@ omit = ["tools/pyproject_template/*"]
 skip_covered = false
 show_missing = true
 precision = 2
-# Measured at 32.53% over bastproxy + tools (branch) when the gate was adopted
-# in #7. The ~3pp margin is deliberate: a threshold set exactly at the measured
+# Measured at 92.81% over bastproxy + tools (branch) in #1139. The ~3pp margin is deliberate: a threshold set exactly at the measured
 # value fails on trivial variation. Raise it as coverage improves; treat
 # lowering it as a change that needs justification.
-fail_under = 29
+fail_under = 90
 exclude_lines = [
     "pragma: no cover",
     "if TYPE_CHECKING:",
