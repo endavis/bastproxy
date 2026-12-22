@@ -234,6 +234,7 @@ Each non-hidden setting gets its own event:
   - `var`: Setting name
   - `newvalue`: New value
   - `oldvalue`: Old value
+- **Secret settings (#1146)**: for a setting added with `secret=True`, `newvalue` and `oldvalue` hold the mask `********`, so the value never reaches the event's record or log line. An empty value stays `""` and the `__init__` old value of `setting.event.raise.all` stays `__init__`. The event is still raised when the value changed, even if both masks are equal. Read the real value with `self.api("plugins.core.settings:setting.get")(plugin_id, setting)`.
 
 ### Changed By A Client (#934)
 

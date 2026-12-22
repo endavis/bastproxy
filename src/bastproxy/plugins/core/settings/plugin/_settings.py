@@ -34,6 +34,25 @@ from bastproxy.plugins.core.settings.libs._settinginfo import (
 logger = get_logger(__name__)
 
 
+# what a secret setting shows in place of its value (#919)
+SECRET_MASK = "********"  # nosec B105  # a display mask, not a password
+
+# the old value of the event raised when a plugin's settings are first announced
+INIT_OLD_VALUE = "__init__"
+
+
+def _event_value(secret: bool, value: Any) -> Any:
+    """Return the value to put in a setting-changed event.
+
+    A secret setting carries the mask in place of its value (#1146). An empty
+    value and the initial-announce marker stay as they are, because plugins
+    compare with them. A plugin reads the real value with setting.get.
+    """
+    if secret and value not in ("", INIT_OLD_VALUE):
+        return SECRET_MASK
+    return value
+
+
 def _store_and_notify(plugin: Any, plugin_id: str, setting: str, value: Any) -> bool:
     """Store a converted value, sync it, and raise the modified event.
 
@@ -65,14 +84,15 @@ def _store_and_notify(plugin: Any, plugin_id: str, setting: str, value: Any) -> 
     new_value = plugin.api("plugins.core.settings:setting.get")(plugin_id, setting)
 
     event_name = f"ev_{plugin_id}_var_{setting}_modified"
+    secret = bool(getattr(plugin.settings_info[plugin_id][setting], "secret", False))
 
     if plugin.api("libs.api:api.exists")("plugins.core.events:event.raise"):
         plugin.api("plugins.core.events:event.raise")(
             event_name,
             event_args={
                 "var": setting,
-                "newvalue": new_value,
-                "oldvalue": old_value,
+                "newvalue": _event_value(secret, new_value),
+                "oldvalue": _event_value(secret, old_value),
             },
         )
 
@@ -80,9 +100,6 @@ def _store_and_notify(plugin: Any, plugin_id: str, setting: str, value: Any) -> 
 
 
 SETTING_CHANGED_BY_USER_EVENT = "ev_plugins.core.settings_setting_changed_by_user"
-
-# what a secret setting shows in place of its value (#919)
-SECRET_MASK = "********"  # nosec B105  # a display mask, not a password
 
 
 class SettingsPlugin(BasePlugin):
@@ -389,8 +406,9 @@ class SettingsPlugin(BasePlugin):
                 description=[f"An event to modify the setting {i}"],
                 arg_descriptions={
                     "var": "the variable that was modified",
-                    "newvalue": "the new value",
-                    "oldvalue": "the old value",
+                    "newvalue": "the new value; the mask for a secret setting, read the "
+                    "real value with setting.get",
+                    "oldvalue": "the old value; the mask for a secret setting",
                 },
             )
 
@@ -437,16 +455,20 @@ class SettingsPlugin(BasePlugin):
             "Raising events for all settings in %s",
             plugin_id,
         )
-        old_value = "__init__"
         for i in self.settings_info.get(plugin_id, {}):
             if self.api("plugins.core.settings:setting.is.hidden")(plugin_id, i):
                 continue
             event_name = f"ev_{plugin_id}_var_{i}_modified"
             new_value = self.api("plugins.core.settings:setting.get")(plugin_id, i)
+            secret = bool(getattr(self.settings_info[plugin_id][i], "secret", False))
 
             self.api("plugins.core.events:event.raise")(
                 event_name,
-                event_args={"var": i, "newvalue": new_value, "oldvalue": old_value},
+                event_args={
+                    "var": i,
+                    "newvalue": _event_value(secret, new_value),
+                    "oldvalue": INIT_OLD_VALUE,
+                },
             )
 
     @AddAPI("setting.is.hidden", description="check if a plugin setting is flagged hidden")

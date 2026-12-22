@@ -26,6 +26,7 @@ The web client needs a Plugin menu: the loaded plugins, their help, settings and
 - It adds one data topic, `web.plugins.state`, a full snapshot of the plugin list and the values of the visible, non-secret settings. It is pushed again when a plugin loads or unloads and when a followed setting changes.
 - `SettingInfo` gains a `secret` flag, `False` by default and set with `setting.add(..., secret=True)`. A hidden setting is never listed. A secret setting is listed with `secret: true` and no value or default, is left out of the topic, and a change of it answers with no value or message. A refused value of a secret setting gets a generic message so the value is not echoed.
 - The flag also masks the value as `********` in `format_setting_for_print`, so the `settings` command, the reply of `set` and the changed-by-user broadcast show the mask, not the value. No setting uses the flag yet: the proxy and MUD passwords are not settings.
+- The changed-setting event `ev_<plugin_id>_var_<setting>_modified` carries the mask as `newvalue` and `oldvalue` for a secret setting, so the value stays out of the event's record and log line. An empty value and the `__init__` old value are not masked, because plugins compare with them. The event is raised whenever the value changed, even when both masks are equal. A plugin reads the real value with `setting.get`.
 
 ## Rationale
 

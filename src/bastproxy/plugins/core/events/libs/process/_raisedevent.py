@@ -66,7 +66,9 @@ class ProcessRaisedEvent(BaseRecord):
         self.times_invoked += 1
         # callbacks run for this item; fresh per item so every item runs every callback
         self.done = set()
-        self.addupdate(UpdateFlag.INFO, "Invoked", extra={"data": f"{dict(self.event_data)}"})
+        # The data is not copied into the update: building its text cost time on every
+        # raise, and the record's own data shows it when it is displayed.
+        self.addupdate(UpdateFlag.INFO, "Invoked")
 
         # log the event if the log_savestate setting is True or if the event is not a
         # _savestate event
