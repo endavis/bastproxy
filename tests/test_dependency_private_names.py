@@ -114,8 +114,9 @@ def _bound_private_names(node: ast.ClassDef) -> set[str]:
     return {name for name in bound if _is_private(name)}
 
 
+@pytest.mark.asyncio  # the classes take the running event loop when they are made
 @pytest.mark.parametrize(("filename", "class_name", "factory"), CLASSES)
-def test_inherited_private_telnetlib3_names_exist(
+async def test_inherited_private_telnetlib3_names_exist(
     filename: str, class_name: str, factory: Callable[[], object]
 ) -> None:
     node = _class_node(filename, class_name)
@@ -125,8 +126,9 @@ def test_inherited_private_telnetlib3_names_exist(
     assert not missing, f"{class_name} uses private names telnetlib3 no longer has: {missing}"
 
 
+@pytest.mark.asyncio  # the classes take the running event loop when they are made
 @pytest.mark.parametrize(("class_name", "spec"), list(SHADOWED.items()))
-def test_shadowed_private_telnetlib3_names_exist(
+async def test_shadowed_private_telnetlib3_names_exist(
     class_name: str, spec: tuple[Callable[[], object], tuple[str, ...]]
 ) -> None:
     make_base, names = spec
