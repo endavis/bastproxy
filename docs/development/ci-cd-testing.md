@@ -276,7 +276,7 @@ both properties.
 
 ### Coverage Requirements
 
-- **Enforced threshold**: `fail_under = 70` in `pyproject.toml`
+- **Enforced threshold**: `fail_under` in `pyproject.toml`
 - **Measured scope**: `package_name` **and** `tools/`
 - **Artifacts**: Upload HTML coverage reports for review
 - **Integration**: Use Codecov or similar service for tracking
@@ -307,8 +307,8 @@ the same statements with the same tests: a spawned project now sees the number t
 sees, rather than one 19 points lower that it had no way to raise. There is one figure to track,
 not two.
 
-Run `doit code_coverage` for the current value. The gate is `fail_under` in `pyproject.toml` — 70 at the
-time of writing — and CI fails below it.
+Run `doit code_coverage` for the current value. The gate is `fail_under` in `pyproject.toml`,
+and CI fails below it.
 
 Statement counts and percentages are deliberately **not** quoted here. They move with every merge:
 the figures this section used to carry were stale within days, and a number in prose that no test
