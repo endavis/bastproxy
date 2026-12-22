@@ -1512,12 +1512,12 @@ def test_walk_restart_api_unchanged_for_goto_changes(test_map: Harness) -> None:
     assert p._api_walk_restart() is True
 
 
-def test_disconnect_keeps_the_goto_target(test_map: Harness) -> None:
-    """The MUD disconnect event leaves a stored goto target alone."""
+def test_disconnect_clears_the_goto_target(test_map: Harness) -> None:
+    """The MUD disconnect event clears a stored goto target (#1127)."""
     p = test_map.plugin
     p.goto_target = GotoTarget("C")
     p._eventcb_disconnect()
-    assert p.goto_target == GotoTarget("C")
+    assert p.goto_target is None
 
 
 def test_arrival_clears_only_the_matching_goto_target(test_map: Harness) -> None:
@@ -1572,3 +1572,82 @@ def test_localdepth_setting_is_added() -> None:
     assert validator(0) != ""
     assert validator(51) != ""
     assert validator(True) != ""
+
+
+# goto searches overlapping in worker threads (#1127)
+async def test_newest_goto_sends_alone(test_map: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two gotos started before the first search ends send only the second path."""
+    p = test_map.plugin
+    p._api_room_current_set("A")
+    gate = threading.Event()
+    monkeypatch.setattr(mapper_module, "find_path", _blocking_find(gate, []))
+    assert p._api_goto_start("C") is True
+    assert p._api_goto_start("D") is True
+    gate.set()
+    await _finish(test_map)
+    assert test_map.mud == ["n", "n", "e"]
+    assert p.goto_target == GotoTarget("D", True, True)
+    assert [a["target"] for n, a in test_map.events if n.endswith("_goto_started")] == ["D"]
+
+
+async def test_stop_during_goto_search_sends_nothing(
+    test_map: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """stop during a search says it stopped the search and the path is not sent."""
+    p = test_map.plugin
+    p._api_room_current_set("A")
+    gate = threading.Event()
+    monkeypatch.setattr(mapper_module, "find_path", _blocking_find(gate, []))
+    assert p._api_goto_start("C") is True
+    assert p._stop_lines() == ["goto search stopped"]
+    gate.set()
+    await _finish(test_map)
+    assert test_map.mud == []
+    assert p.goto_target is None
+    assert "goto_started" not in test_map.names()
+    assert p._stop_lines() == []
+
+
+async def test_goto_after_stop_sends(test_map: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A goto started after stop is the newest and sends its path."""
+    p = test_map.plugin
+    p._api_room_current_set("A")
+    gate = threading.Event()
+    monkeypatch.setattr(mapper_module, "find_path", _blocking_find(gate, []))
+    p._api_goto_start("C")
+    p._stop_lines()
+    p._api_goto_start("B")
+    gate.set()
+    await _finish(test_map)
+    assert test_map.mud == ["n"]
+
+
+async def test_disconnect_during_goto_search_sends_nothing(
+    test_map: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A MUD disconnect during a search drops the path."""
+    p = test_map.plugin
+    p._api_room_current_set("A")
+    gate = threading.Event()
+    monkeypatch.setattr(mapper_module, "find_path", _blocking_find(gate, []))
+    p._api_goto_start("C")
+    p._eventcb_disconnect()
+    gate.set()
+    await _finish(test_map)
+    assert test_map.mud == []
+    assert p.goto_target is None
+
+
+def test_disconnect_forgets_the_room_and_goto_target(test_map: Harness) -> None:
+    """A disconnect clears the current room and goto target, and the providers cope."""
+    p = test_map.plugin
+    p._api_room_current_set("A")
+    p.goto_target = GotoTarget("C", True, True)
+    p._eventcb_disconnect()
+    assert p.current_room is None
+    assert p.goto_target is None
+    assert p._api_room_current_get() is None
+    assert p._provider_room() is None
+    assert p._current_area() is None
+    assert p.published_area is None
+    assert p._api_goto_start("C") is False
