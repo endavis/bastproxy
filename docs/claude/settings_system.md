@@ -133,7 +133,7 @@ class MyPlugin(BasePlugin):
             self.plugin_id,           # Plugin ID
             "my_setting",             # Setting name
             "default_value",          # Default value
-            "str",                    # Type
+            str,                      # Type
             "Help text for setting",  # Help text
             readonly=False,           # Optional: make readonly
             hidden=False,            # Optional: hide from users
@@ -197,7 +197,7 @@ self.api("plugins.core.settings:setting.reset")(
 Plugins can react to setting changes:
 
 ```python
-@RegisterToEvent(event_name="ev_myplugin_var_mysetting_modified")
+@RegisterToEvent(event_name="ev_{plugin_id}_var_mysetting_modified")
 def _eventcb_setting_changed(self):
     event_record = self.api("plugins.core.events:event.current.record.get")()
     var_name = event_record["var"]
@@ -228,7 +228,7 @@ Settings are automatically persisted:
 ### Per-Setting Events
 
 Each non-hidden setting gets its own event:
-- **Event name**: `ev_{plugin_id}_var_{setting_name}_modified`
+- **Event name**: `ev_{plugin_id}_var_{setting_name}_modified`, with the dotted plugin id (for example `ev_plugins.core.triggers_var_enabled_modified`). In `RegisterToEvent`, write `{plugin_id}` and the decorator fills it from the plugin instance.
 - **When raised**: When the value of a loaded plugin's setting changes. It is not raised for hidden settings, during startup, or while the plugin is not loaded. Changes made while a plugin is loading are covered by the single `setting.event.raise.all` on `ev_plugin_loaded`.
 - **Event args**:
   - `var`: Setting name
@@ -324,7 +324,7 @@ class MyPlugin(BasePlugin):
             self.plugin_id,
             "server_url",
             "http://localhost",
-            "str",
+            str,
             "The server URL to connect to"
         )
 
@@ -333,7 +333,7 @@ class MyPlugin(BasePlugin):
             self.plugin_id,
             "max_retries",
             3,
-            "int",
+            int,
             "Maximum number of connection retries"
         )
 
@@ -342,7 +342,7 @@ class MyPlugin(BasePlugin):
             self.plugin_id,
             "enable_logging",
             True,
-            "bool",
+            bool,
             "Enable detailed logging"
         )
 
@@ -360,7 +360,7 @@ class MyPlugin(BasePlugin):
             self.plugin_id,
             "internal_state",
             "",
-            "str",
+            str,
             "Internal state variable",
             hidden=True
         )
@@ -370,7 +370,7 @@ class MyPlugin(BasePlugin):
             self.plugin_id,
             "version",
             "1.0.0",
-            "str",
+            str,
             "Plugin version",
             readonly=True
         )
@@ -402,7 +402,7 @@ class MyPlugin(BasePlugin):
 
 ```python
 class MyPlugin(BasePlugin):
-    @RegisterToEvent(event_name="ev_plugins_myplugin_var_server_url_modified")
+    @RegisterToEvent(event_name="ev_{plugin_id}_var_server_url_modified")
     def _eventcb_server_url_changed(self):
         event_record = self.api("plugins.core.events:event.current.record.get")()
         new_url = event_record["newvalue"]
@@ -413,7 +413,7 @@ class MyPlugin(BasePlugin):
         # Reconnect with new URL
         self.reconnect()
 
-    @RegisterToEvent(event_name="ev_plugins_myplugin_var_enable_logging_modified")
+    @RegisterToEvent(event_name="ev_{plugin_id}_var_enable_logging_modified")
     def _eventcb_logging_changed(self):
         event_record = self.api("plugins.core.events:event.current.record.get")()
         enabled = event_record["newvalue"]
@@ -510,7 +510,7 @@ self.api("plugins.core.settings:setting.add")(
     self.plugin_id,
     "log_level",
     "INFO",
-    "str",
+    str,
     "Logging level (DEBUG, INFO, WARNING, ERROR)",
     aftersetmessage="Restart required for logging changes to take full effect"
 )
@@ -557,7 +557,7 @@ class Plugin(BasePlugin):
             self.plugin_id,
             "api_key",
             "",
-            "str",
+            str,
             "API key for external service"
         )
 
@@ -565,7 +565,7 @@ class Plugin(BasePlugin):
             self.plugin_id,
             "poll_interval",
             60,
-            "int",
+            int,
             "Seconds between polling the service"
         )
 
@@ -573,7 +573,7 @@ class Plugin(BasePlugin):
             self.plugin_id,
             "enabled",
             True,
-            "bool",
+            bool,
             "Enable/disable the service"
         )
 
@@ -603,7 +603,7 @@ class Plugin(BasePlugin):
         self.service = ExternalService(api_key, poll_interval)
         self.service.start()
 
-    @RegisterToEvent(event_name="ev_plugins_myservice_var_enabled_modified")
+    @RegisterToEvent(event_name="ev_{plugin_id}_var_enabled_modified")
     def _eventcb_enabled_changed(self):
         event_record = self.api("plugins.core.events:event.current.record.get")()
         if event_record["newvalue"]:
@@ -613,7 +613,7 @@ class Plugin(BasePlugin):
                 self.service.stop()
                 self.service = None
 
-    @RegisterToEvent(event_name="ev_plugins_myservice_var_poll_interval_modified")
+    @RegisterToEvent(event_name="ev_{plugin_id}_var_poll_interval_modified")
     def _eventcb_interval_changed(self):
         if self.service:
             event_record = self.api("plugins.core.events:event.current.record.get")()

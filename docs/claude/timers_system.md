@@ -259,7 +259,7 @@ def _phook_initialize(self):
         enabled=False,  # Start disabled
     )
 
-@RegisterToEvent(event_name="ev_plugins_myplugin_var_feature_enabled_modified")
+@RegisterToEvent(event_name="ev_{plugin_id}_var_feature_enabled_modified")
 def _eventcb_feature_changed(self):
     """Enable/disable timer based on setting."""
     event_record = self.api("plugins.core.events:event.current.record.get")()
