@@ -267,4 +267,4 @@ def test_internal_line_to_client_keeps_preamble(plugin_stand_ins: StandIns) -> N
     plugin_stand_ins.logged_in = {"c1"}
     SendDataDirectlyToClient(NetworkData("hello"))()
     assert plugin_stand_ins.sent_to_clients
-    assert str(plugin_stand_ins.sent_to_clients[0][1]).startswith("ANSI(@C#BP@w: hello")
+    assert str(plugin_stand_ins.sent_to_clients[0][1]).startswith("\x1b[1;36m#BP\x1b[0;37m: hello")

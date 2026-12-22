@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from bastproxy.libs.api import API
+from tests.real_colors import CODE_TO_ANSICODE, colorcode_to_ansicode
 
 SPLIT_REGEX = r"(?<=[^\|])\|(?=[^\|])"
 
@@ -86,9 +87,6 @@ def plugin_stand_ins() -> Iterator[StandIns]:
         holder.api_calls.append("preamble.color.get")
         return "@R" if error else "@C"
 
-    def to_ansicode(text: str) -> str:
-        return f"ANSI({text})"
-
     def id_is_valid(_plugin_id: str) -> bool:
         return False
 
@@ -101,7 +99,7 @@ def plugin_stand_ins() -> Iterator[StandIns]:
         "plugins.core.proxy:mud.connection.get": mud_connection_get,
         "plugins.core.proxy:preamble.get": preamble_get,
         "plugins.core.proxy:preamble.color.get": preamble_color_get,
-        "plugins.core.colors:colorcode.to.ansicode": to_ansicode,
+        CODE_TO_ANSICODE: colorcode_to_ansicode,
         "libs.plugins.loader:plugin.id.is.valid": id_is_valid,
     }
     saved = {name: API._class_api.get(name) for name in stand_ins}

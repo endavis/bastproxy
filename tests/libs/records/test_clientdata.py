@@ -80,9 +80,13 @@ def test_process_exec_end_to_end(plugin_stand_ins: StandIns) -> None:
     assert plugin_stand_ins.sent_to_clients == [
         ("u1", "from mud\r\n"),
         ("u1", b"\xff\xfb"),
-        ("u1", "ANSI(@C#BP@w: internal)\r\n"),
+        ("u1", "\x1b[1;36m#BP\x1b[0;37m: internal\x1b[0m\r\n"),
     ]
-    assert read.snapshot == ["from mud\r\n", b"\xff\xfb", "ANSI(@C#BP@w: internal)\r\n"]
+    assert read.snapshot == [
+        "from mud\r\n",
+        b"\xff\xfb",
+        "\x1b[1;36m#BP\x1b[0;37m: internal\x1b[0m\r\n",
+    ]
     assert message.locked
 
 
@@ -120,7 +124,7 @@ def test_process_exec_line_send_false_is_skipped(plugin_stand_ins: StandIns) -> 
     ProcessDataToClient(_mud_message())()
     assert [line for _uuid, line in plugin_stand_ins.sent_to_clients] == [
         b"\xff\xfb",
-        "ANSI(@C#BP@w: internal)\r\n",
+        "\x1b[1;36m#BP\x1b[0;37m: internal\x1b[0m\r\n",
     ]
 
 

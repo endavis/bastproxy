@@ -56,9 +56,8 @@ class Wired:
 
     @property
     def sent(self) -> list[str]:
-        # the colour stand-in wraps the text as ANSI(...) and the line ends in CRLF
-        texts = [str(line.line).rstrip("\r\n") for line in self.connection.sent]
-        return [text.removeprefix("ANSI(").removesuffix(")") for text in texts]
+        # the real colour conversion leaves plain text alone; the line ends in CRLF
+        return [str(line.line).rstrip("\r\n") for line in self.connection.sent]
 
 
 class _Api:

@@ -19,20 +19,20 @@ def _identity_ansicode() -> None:
 def test_format_internal_with_preamble(plugin_stand_ins: StandIns) -> None:
     line = NetworkDataLine("hello")
     line.format()
-    assert line.line == "ANSI(@C#BP@w: hello)\r\n"
+    assert line.line == "\x1b[1;36m#BP\x1b[0;37m: hello\x1b[0m\r\n"
 
 
 def test_format_internal_without_preamble(plugin_stand_ins: StandIns) -> None:
     line = NetworkDataLine("hello", preamble=False)
     line.format()
-    assert line.line == "ANSI(hello)\r\n"
+    assert line.line == "hello\r\n"
     assert "preamble.get" not in plugin_stand_ins.api_calls
 
 
 def test_format_client_line_fixes_double_separator(plugin_stand_ins: StandIns) -> None:
     line = NetworkDataLine("a||b", originated="client")
     line.format()
-    assert line.line == "ANSI(a|b)\r\n"
+    assert line.line == "a|b\r\n"
 
 
 def test_format_telnet_bytes_untouched(plugin_stand_ins: StandIns) -> None:
@@ -66,7 +66,7 @@ def test_color_line_with_color(plugin_stand_ins: StandIns, text: str, expected: 
 def test_color_line_without_color_converts_only(plugin_stand_ins: StandIns) -> None:
     line = NetworkDataLine("plain", originated="mud")
     line.color_line()
-    assert line.line == "ANSI(plain)"
+    assert line.line == "plain"
 
 
 def test_color_line_early_returns(plugin_stand_ins: StandIns) -> None:
