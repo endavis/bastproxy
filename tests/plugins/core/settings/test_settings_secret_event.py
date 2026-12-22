@@ -22,6 +22,8 @@ from bastproxy.plugins.core.settings.plugin._settings import SECRET_MASK, Settin
 OWNER = "plugins.test.owner"
 TYPED_TEXT = "s3cr3t-value-1146"
 OTHER_VALUE = "plain-value-1146"
+# the APIs the fixture registers itself
+REPLACED = ("libs.plugins.loader:", "plugins.")
 
 
 def _info(plugin_id: str, data_dir: Path) -> PluginInfo:
@@ -31,8 +33,17 @@ def _info(plugin_id: str, data_dir: Path) -> PluginInfo:
 
 
 @pytest.fixture
-def plugins(tmp_path: Path) -> Iterator[tuple[SettingsPlugin, EventsPlugin]]:
+def plugins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[SettingsPlugin, EventsPlugin]]:
     """The real settings and events plugins, with a plugin that owns two settings."""
+    # an API registry of its own: other tests in this process may have registered the real
+    # loader or these plugins, and a second registration is refused
+    monkeypatch.setattr(
+        API,
+        "_class_api",
+        {name: item for name, item in API._class_api.items() if not name.startswith(REPLACED)},
+    )
     settings = SettingsPlugin("plugins.core.settings", _info("plugins.core.settings", tmp_path))
     events = EventsPlugin("plugins.core.events", _info("plugins.core.events", tmp_path))
     (tmp_path / "owner").mkdir()
@@ -65,22 +76,10 @@ def plugins(tmp_path: Path) -> Iterator[tuple[SettingsPlugin, EventsPlugin]]:
     settings.api("plugins.core.settings:setting.add")(
         "plugins.core.events", "log_savestate", False, bool, "stand-in"
     )
-    saved = API.startup
-    API.startup = False
-    try:
-        yield settings, events
-    finally:
-        API.startup = saved
-        for name in (
-            "libs.plugins.loader:plugin.is.loaded",
-            "libs.plugins.loader:plugin.is.instantiated",
-            "libs.plugins.loader:plugin.id.is.valid",
-            "plugins.core.utils:object.dump",
-            f"{OWNER}:data.directory.get",
-        ):
-            API._class_api.pop(name, None)
-        for toplevel in ("plugins.core.settings", "plugins.core.events"):
-            api("libs.api:api.toplevel.remove")(toplevel)
+    monkeypatch.setattr(API, "startup", False)
+    yield settings, events
+    for toplevel in ("plugins.core.settings", "plugins.core.events"):
+        api("libs.api:api.toplevel.remove")(toplevel)
 
 
 def _add_settings(settings: SettingsPlugin) -> None:
