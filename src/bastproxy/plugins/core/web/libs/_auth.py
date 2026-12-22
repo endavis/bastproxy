@@ -17,12 +17,11 @@ import urllib.parse
 from collections import OrderedDict, deque
 from collections.abc import Callable
 
+from bastproxy.libs.auth import DEFAULT_PASSWORD, DEFAULT_VIEW_PASSWORD, check_password
+
 CANRELOAD = False
 
-# the shipped defaults of plugins/core/proxy/plugin/_proxy.py (the ssc "proxypw" and
-# "proxypwview" settings); a login with either one is refused
-DEFAULT_PASSWORD = "defaultpass"  # nosec B105  # the shipped placeholder, refused as a login
-DEFAULT_VIEW_PASSWORD = "defaultviewpass"  # nosec B105  # the shipped placeholder, refused as a login
+__all__ = ["DEFAULT_PASSWORD", "DEFAULT_VIEW_PASSWORD", "check_password"]
 
 MAX_FAILURES = 5
 FAILURE_WINDOW = 15 * 60
@@ -214,25 +213,3 @@ def safe_next(value: str | None) -> str:
     if parts.scheme or parts.netloc:
         return "/"
     return value
-
-
-def _same(submitted: bytes, expected: str) -> bool:
-    return hmac.compare_digest(submitted, expected.encode("utf-8"))
-
-
-def check_password(submitted: str, full: str, view: str) -> bool | None:
-    """Compare a submitted password with the full and view passwords.
-
-    Returns None for no match, else True when the match is the view password. Both candidates
-    are always compared, in constant time. A view password that is the default or empty is
-    not a candidate.
-    """
-    data = submitted.encode("utf-8")
-    full_match = _same(data, full) and bool(full)
-    view_ok = bool(view) and view != DEFAULT_VIEW_PASSWORD
-    view_match = _same(data, view) and view_ok
-    if full_match:
-        return False
-    if view_match:
-        return True
-    return None

@@ -78,7 +78,7 @@ MCCP (#58, ADR-0001): each link negotiates compression on its own. On the MUD li
 |--------|-------------|
 | `setup_client()` | Sends `WILL ECHO` through `writer.iac(WILL, ECHO)` (telnetlib3 records the option, so it is sent once) and the password prompt (#66) |
 | `client_read()` | Reader coroutine: one `readline()` per line (counted in `lines_received`), then login handling or `ProcessDataToMud` |
-| `process_data_from_not_logged_in_client()` | Compares the input with the proxy and view-only passwords; on a match sends `WONT ECHO` through `writer.iac(WONT, ECHO)` |
+| `process_data_from_not_logged_in_client()` | Compares the input with the proxy and view-only passwords through the shared check in `bastproxy.libs.auth` (the default proxy password is accepted only from a loopback peer, the default view password never); on a match sends `WONT ECHO` through `writer.iac(WONT, ECHO)` |
 | `process_data_from_view_only_client()` | Refuses input from view-only clients |
 | `send_to()` | Puts a `NetworkDataLine` on `send_queue` through `loop.call_soon_threadsafe` |
 | `client_write()` | Writer coroutine: writes queued lines, sends `IAC EOR` through `writer.send_eor()` after lines marked `is_prompt` when the client agreed to EOR, otherwise `IAC GA` through `writer.send_ga()` (nothing is sent when the client agreed to suppress go-ahead; a client never gets both) (#272), sets `was_sent` and counts each written line in `lines_sent` |

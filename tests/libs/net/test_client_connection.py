@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -57,6 +57,7 @@ def fake_api(monkeypatch: pytest.MonkeyPatch) -> FakeApi:
             "plugins.core.proxy:ssc.proxypw.get": "secret",
             "plugins.core.proxy:ssc.proxypwview.get": "viewpw",
             "plugins.core.clients:client.is.banned": False,
+            "plugins.core.commands:command.format": "#bp.core.proxy.proxypw",
         }
     )
     monkeypatch.setattr(client_mod, "API", lambda owner_id: api)
@@ -88,9 +89,137 @@ def _writer() -> MagicMock:
     return writer
 
 
-def _conn() -> tuple[ClientConnection, MagicMock]:
+def _conn(addr: str = "127.0.0.1") -> tuple[ClientConnection, MagicMock]:
     writer = _writer()
-    return ClientConnection("127.0.0.1", "5555", "telnet", MagicMock(), writer), writer
+    return ClientConnection(addr, "5555", "telnet", MagicMock(), writer), writer
+
+
+SETUP_MESSAGE = (
+    "This proxy has no password set. Set it with #bp.core.proxy.proxypw "
+    "from the machine the proxy runs on."
+)
+REMOTE = "203.0.113.7"
+
+
+def _use_passwords(fake_api: FakeApi, full: str, view: str) -> None:
+    fake_api.values["plugins.core.proxy:ssc.proxypw.get"] = full
+    fake_api.values["plugins.core.proxy:ssc.proxypwview.get"] = view
+
+
+@pytest.mark.parametrize("addr", ["127.0.0.1", "::1"])
+def test_default_password_logs_in_from_loopback(
+    fake_api: FakeApi, sent: list[list[str]], addr: str
+) -> None:
+    _use_passwords(fake_api, "defaultpass", "defaultviewpass")
+    conn, _ = _conn(addr)
+    conn.process_data_from_not_logged_in_client("defaultpass\r\n")
+    assert sent == [["You are now logged in."]]
+    assert "plugins.core.clients:client.logged.in.set" in fake_api.names()
+
+
+def test_default_password_from_remote_gets_setup_message(
+    fake_api: FakeApi, sent: list[list[str]]
+) -> None:
+    _use_passwords(fake_api, "defaultpass", "defaultviewpass")
+    conn, _ = _conn(REMOTE)
+    conn.process_data_from_not_logged_in_client("defaultpass\r\n")
+    assert sent == [[SETUP_MESSAGE]]
+    assert "plugins.core.clients:client.logged.in.set" not in fake_api.names()
+    assert conn.login_attempts == 1
+
+
+@pytest.mark.parametrize("addr", ["127.0.0.1", REMOTE])
+def test_default_view_password_is_refused(
+    fake_api: FakeApi, sent: list[list[str]], addr: str
+) -> None:
+    _use_passwords(fake_api, "secret", "defaultviewpass")
+    conn, _ = _conn(addr)
+    conn.process_data_from_not_logged_in_client("defaultviewpass\r\n")
+    assert sent == [["Invalid password. Please try again."]]
+    assert "plugins.core.clients:client.logged.in.set.view.only" not in fake_api.names()
+
+
+@pytest.mark.parametrize("line", ["\r\n", "   \r\n"])
+def test_empty_stored_passwords_refuse_blank_lines(
+    fake_api: FakeApi, sent: list[list[str]], line: str
+) -> None:
+    _use_passwords(fake_api, "", "")
+    conn, _ = _conn()
+    conn.process_data_from_not_logged_in_client(line)
+    assert sent == [["Invalid password. Please try again."]]
+    assert not any(n.startswith("plugins.core.clients:client.logged") for n in fake_api.names())
+
+
+def test_set_password_is_accepted_from_remote(fake_api: FakeApi, sent: list[list[str]]) -> None:
+    conn, _ = _conn(REMOTE)
+    conn.process_data_from_not_logged_in_client("secret\r\n")
+    assert sent == [["You are now logged in."]]
+
+
+def test_wrong_password_from_remote_with_set_password(
+    fake_api: FakeApi, sent: list[list[str]]
+) -> None:
+    conn, _ = _conn(REMOTE)
+    conn.process_data_from_not_logged_in_client("nope\r\n")
+    assert sent == [["Invalid password. Please try again."]]
+
+
+@pytest.mark.parametrize(
+    ("peer", "password", "expected"),
+    [
+        ("127.0.0.1", "defaultpass", "You are now logged in."),
+        (REMOTE, "defaultpass", SETUP_MESSAGE),
+        ("127.0.0.1", "defaultviewpass", "Invalid password. Please try again."),
+    ],
+)
+async def test_listener_applies_the_shared_password_rules(
+    fake_api: FakeApi,
+    sent: list[list[str]],
+    peer: str,
+    password: str,
+    expected: str,
+) -> None:
+    """A real listener applies the loopback rule to the peer address of the socket."""
+    _use_passwords(fake_api, "defaultpass", "defaultviewpass")
+
+    class _PeerWriter:
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+
+        def get_extra_info(self, name: str, default: Any = None) -> Any:
+            if name == "peername":
+                return (peer, 40000)
+            return self._inner.get_extra_info(name, default)
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._inner, name)
+
+    async def shell(reader: Any, writer: Any) -> None:
+        await client_telnet_handler(reader, cast(Any, _PeerWriter(writer)))
+
+    srv = await create_server(
+        host="127.0.0.1",
+        port=0,
+        shell=shell,
+        encoding="utf8",
+        compression=False,
+        force_binary=True,
+        encoding_errors="replace",
+        connect_maxwait=0.2,
+    )
+    port = srv.sockets[0].getsockname()[1]
+    _, writer = await asyncio.open_connection("127.0.0.1", port)
+    try:
+        await until(lambda: bool(sent))
+        writer.write(f"{password}\r\n".encode())
+        await writer.drain()
+        await until(lambda: [expected] in sent)
+        logged_in = "plugins.core.clients:client.logged.in.set" in fake_api.names()
+        assert logged_in is (expected == "You are now logged in.")
+    finally:
+        writer.close()
+        srv.close()
+        await srv.wait_closed()
 
 
 def test_login_with_main_password(fake_api: FakeApi, sent: list[list[str]]) -> None:

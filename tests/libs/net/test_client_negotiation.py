@@ -236,6 +236,8 @@ def test_server_override_does_not_call_super() -> None:
 def _login_client() -> tuple[ClientConnection, MagicMock, list[Any]]:
     conn = object.__new__(ClientConnection)
     conn.uuid = "u1"
+    conn.addr = "127.0.0.1"
+    conn.port = "40000"
     writer = MagicMock()
     conn.writer = writer
     conn.data_logger = MagicMock()

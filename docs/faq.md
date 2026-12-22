@@ -83,6 +83,8 @@ The proxy listens on `localhost` only, so a client on another machine cannot rea
 
 `0.0.0.0` binds every IPv4 interface. To bind one interface, give its address instead, for example `192.168.1.10`. IPv6 is off by default; turn it on with `#bp.core.proxy.set ipv6 true` and set `ipv6address` the same way.
 
+The default proxy password (`defaultpass`) is accepted only from the machine the proxy runs on, and the default view password is never accepted. Set both with `#bp.core.proxy.proxypw` and `#bp.core.proxy.proxypwview` on that machine before the proxy is reached from elsewhere.
+
 The proxy password is the only protection for a MUD-client connection, and telnet is not encrypted. Bind a public interface only on a network you trust, or put the proxy behind a VPN or an SSH tunnel. The web listener has its own address settings, see [Web Server](web-server.md).
 
 ## I used the old proxy and something behaves differently

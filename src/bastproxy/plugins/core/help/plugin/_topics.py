@@ -30,13 +30,16 @@ TOPICS: tuple[Topic, ...] = (
         "connect a client to the proxy and the proxy to the MUD",
         (
             "Point your client at the proxy's host and port (default localhost:9999).",
-            "Log in with the proxy password (default: defaultpass).",
-            "The view password (default: defaultviewpass) gives a view-only session.",
+            "First run: connect from the machine the proxy runs on and log in with the"
+            " default proxy password (defaultpass). The default works only from that machine.",
+            "From any other machine, set the proxy password first.",
+            "The view password gives a view-only session. The default view password is never"
+            " accepted, so set one before using it.",
             "Then tell the proxy where the MUD is and connect:",
             "  {prefix}.core.proxy.set mudhost 'host'",
             "  {prefix}.core.proxy.set mudport 'port'",
             "  {prefix}.core.proxy.connect",
-            "Change both default passwords:",
+            "Set both passwords from the proxy's own machine:",
             "  {prefix}.core.proxy.proxypw '...'",
             "  {prefix}.core.proxy.proxypwview '...'",
             "Also see {prefix}.core.proxy.disconnect, {prefix}.core.proxy.restart"

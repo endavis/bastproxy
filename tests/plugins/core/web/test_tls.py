@@ -20,7 +20,9 @@ from bastproxy.plugins.core.web.libs._tls import (
 from .conftest import MakeCert, needs_openssl
 
 
-@pytest.mark.parametrize("addr", ["127.0.0.1", "127.1.2.3", "::1", "localhost", "LOCALHOST"])
+@pytest.mark.parametrize(
+    "addr", ["127.0.0.1", "127.1.2.3", "::1", "::ffff:127.0.0.1", "localhost", "LOCALHOST"]
+)
 def test_loopback(addr: str) -> None:
     assert is_loopback(addr) is True
 
