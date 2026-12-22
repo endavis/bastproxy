@@ -357,7 +357,8 @@ class NetworkDataLine(TrackedRecordMixin, TrackedAttr):
 
         With ``to_mud`` a client line gets its doubled command separator collapsed and its
         line endings, nothing else: the text the user typed reaches the MUD as typed, so
-        ``@R``, ``@@`` and an e-mail address are not converted (#1124).
+        ``@R``, ``@@`` and an e-mail address are not converted (#1124). A line typed with echo
+        off keeps its doubled separator too (#1116).
         """
         if self._line_locked:
             return
@@ -372,7 +373,9 @@ class NetworkDataLine(TrackedRecordMixin, TrackedAttr):
                 if self.preamble:
                     self.add_preamble()
             else:  # the line came from a client
-                self.fix_double_command_seperator()
+                # a line typed with echo off reaches the mud as typed (#1116)
+                if not self.mask_log:
+                    self.fix_double_command_seperator()
                 if to_mud:  # typed text is not colour markup (#1124)
                     self.add_line_endings()
                     return
