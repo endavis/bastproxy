@@ -83,6 +83,9 @@ jobs:
             for ((i=oldest_minor+1; i<newest_minor; i++)); do
               versions+=("3.$i")
             done
+          elif [[ "$oldest" == "$newest" ]]; then
+            # One supported version: list it once, not as both bookends (#1459).
+            versions=("$newest")
           else
             versions=("$oldest" "$newest")
           fi

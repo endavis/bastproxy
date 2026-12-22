@@ -31,10 +31,10 @@ classifiers = [
     "Topic :: System :: Networking",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
-    "Programming Language :: Python :: 3 :: Only",
     "Operating System :: OS Independent",
     "Environment :: Console",
     "Framework :: AsyncIO",
@@ -229,6 +229,7 @@ module = [
     "repo_settings",
     "settings",
     "setup_repo",
+    "three_way",
     "utils",
 ]
 ignore_missing_imports = true
@@ -238,7 +239,7 @@ ignore_missing_imports = true
 # (`from agent_roster import ...`); pytest finds them via `pythonpath`. tests/
 # is a package here, so adding it to mypy_path makes mypy see each helper under
 # two module names. Suppress the bare-name import instead.
-module = ["agent_roster", "doc_scan", "hook_loader", "test_merge_pr_skill"]
+module = ["agent_roster", "doc_scan", "hook_loader", "skill_doc", "test_merge_pr_skill"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
@@ -287,6 +288,8 @@ addopts = [
     "--benchmark-warmup=on",
 ]
 testpaths = ["tests"]
+# "tests" lets the test files import the shared helpers (tests/agent_roster.py) by bare
+# name; with a tests/__init__.py, pytest's rootdir insertion no longer provides that (#1448).
 pythonpath = ["src", ".", "tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
@@ -377,9 +380,13 @@ version_provider = "scm"
 update_changelog_on_bump = true
 major_version_zero = true
 merge_prerelease = true
-bump_pattern = "^(feat|fix|refactor|perf)"
-bump_map = { "feat" = "MINOR", "fix" = "PATCH", "refactor" = "PATCH", "perf" = "PATCH" }
 change_type_order = ["BREAKING CHANGE", "feat", "fix", "refactor", "perf"]
+
+[tool.pyproject-fmt]
+# Keep the classifiers declared above. Without this, pyproject-fmt adds a
+# classifier for the newest Python it knows, which can be one the project
+# does not support yet (#1418).
+generate_python_version_classifiers = false
 
 [tool.pyright]
 # LSP support for Claude Code - provides fast code navigation and type checking
@@ -390,8 +397,9 @@ include = [
     "tools",          # Tools directory
     ".github",        # Any Python in GitHub workflows/scripts
 ]
-# tests/ is not a package, so pytest puts it on sys.path; mirror that here so
-# shared test helpers resolve for the LSP too.
+# pytest puts tests/ on sys.path (pythonpath in [tool.pytest.ini_options], #1448),
+# with or without a tests/__init__.py; mirror that here so shared test helpers
+# (tests/agent_roster.py) resolve for the LSP too.
 extraPaths = ["tests"]
 exclude = [
     "**/__pycache__",
