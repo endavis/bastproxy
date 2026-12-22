@@ -793,6 +793,12 @@ of at least 1>` to override the setting for one type. On a timeout `afterf` and
 `cmd_<type>_completed` do not run, because the output was not read. The `cmd_<type>_timeout`
 event is raised with `cmd` and `seconds`, so register to it to turn off trigger groups.
 
+When the MUD disconnects, the queue and the current command are dropped and the timeout timer is
+removed, so nothing of the old session is sent into the next one. The client is not told. The
+current command's owner gets `cmd_<type>_timeout` with `cmd`, `seconds` 0 and `reason` set to
+`"disconnect"`; `afterf` and `cmd_<type>_completed` do not run. Queue the command again after the
+reconnect.
+
 ### Hiding a command's output
 
 Set `hide_output=True` to keep a queued command's reply from the client. Only a command the queue
