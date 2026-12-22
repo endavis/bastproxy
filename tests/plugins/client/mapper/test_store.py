@@ -1,7 +1,9 @@
 """Tests for the map store, on a real database."""
 
 import json
+import sqlite3
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -281,3 +283,63 @@ def test_set_room_flags(store: MapStore) -> None:
     assert (room["name"], room["area"], room["x"]) == ("Hall", "a", 4)
     assert room["flags"] == ["shop", "ignoreexits"]
     assert store.load_graph().room_flags("1") == frozenset({"shop", "ignoreexits"})
+
+
+def _fill_areas(store: MapStore) -> None:
+    store.add_area("a", "Area", [], {})
+    for uid, area in (("1", "a"), ("2", "a"), ("3", "a"), ("9", "b")):
+        store.upsert_room({"uid": uid, "area": area})
+    for fromuid, direction, touid in (("1", "n", "2"), ("2", "e", "9"), ("9", "w", "3")):
+        store.db.modify(
+            "INSERT INTO exits(fromuid, dir, touid) VALUES(?, ?, ?)", (fromuid, direction, touid)
+        )
+    store.set_note("1", "note one")
+    store.set_note("9", "note nine")
+
+
+def test_remove_area_removes_exits_and_notes_of_its_rooms(store: MapStore) -> None:
+    """The exits from and to the area's rooms and their notes go; other rooms keep theirs."""
+    _fill_areas(store)
+    assert sorted(store.remove_area("a")) == ["1", "2", "3"]
+    assert store.db.select("SELECT * FROM exits") == []
+    assert store.get_note("1") is None
+    assert store.get_note("9") == "note nine"
+    assert store.get_area("a") is None
+    assert store.get_room("9") is not None
+
+
+def test_remove_area_failure_leaves_the_area_unchanged(
+    store: MapStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A delete that raises part way undoes the earlier deletes (#1131)."""
+    _fill_areas(store)
+    real = store.db.modify
+
+    def failing(sql: str, data: Any = None) -> Any:
+        if sql.startswith("DELETE FROM rooms"):
+            raise sqlite3.OperationalError("disk I/O error")
+        return real(sql, data)
+
+    monkeypatch.setattr(store.db, "modify", failing)
+    with pytest.raises(sqlite3.OperationalError):
+        store.remove_area("a")
+    monkeypatch.undo()
+    assert store.get_area("a") is not None
+    assert sorted(r["uid"] for r in store.list_rooms(area="a")) == ["1", "2", "3"]
+    assert len(store.db.select("SELECT * FROM exits")) == 3
+    assert store.get_note("1") == "note one"
+
+
+def test_backup_writes_a_zip_in_the_archive(store: MapStore, tmp_path: Path) -> None:
+    """backup returns the zip file it wrote."""
+    store.upsert_room({"uid": "1"})
+    path = store.backup("first")
+    assert path == store.backup_path("first")
+    assert path is not None
+    assert path.is_file()
+    assert path.parent == tmp_path / "archive"
+
+
+def test_backup_returns_none_when_it_fails(store: MapStore) -> None:
+    """A refused name gives None."""
+    assert store.backup("../escape") is None
