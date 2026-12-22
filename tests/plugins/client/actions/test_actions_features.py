@@ -120,7 +120,7 @@ def test_command_add_takes_send(tmp_path: Path) -> None:
 
 
 def test_color_reference_in_each_target(tmp_path: Path) -> None:
-    """%c is the colour-coded line: raw for client, `@` doubled in MUD parts, quoted in commands."""
+    """%c is the colour-coded line: raw for client, as it is in MUD parts, quoted in commands."""
     colored = "@rred@w text"
     assert (
         expand_text("%c|%1", ("a@b",), {}, "plain", colored, escape_at=True) == "@rred@w text|a@@b"
@@ -136,7 +136,7 @@ def test_color_reference_in_each_target(tmp_path: Path) -> None:
         prefix="#bp",
         colorline=colored,
     )
-    assert parts == ["say @@rred@@w text", "#bp.client.actions.show '@rred@w text'"]
+    assert parts == ["say @rred@w text", "#bp.client.actions.show '@rred@w text'"]
 
 
 def test_escaped_color_reference_is_literal() -> None:

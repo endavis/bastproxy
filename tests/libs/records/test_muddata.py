@@ -70,10 +70,10 @@ def test_process_exec_end_to_end(plugin_stand_ins: StandIns) -> None:
     assert modify.snapshot == ["say a", "say b"]
     assert read.name == TO_MUD_DATA_READ
     assert [line.line for line in plugin_stand_ins.connection.sent] == [
-        "ANSI(say a)\r\n",
-        "ANSI(say b)\r\n",
+        "say a\r\n",
+        "say b\r\n",
     ]
-    assert read.snapshot == ["ANSI(say a)\r\n", "ANSI(say b)\r\n"]
+    assert read.snapshot == ["say a\r\n", "say b\r\n"]
     assert message.locked
     assert all(line.parents == [message] for line in message)
 

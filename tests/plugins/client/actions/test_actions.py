@@ -109,7 +109,7 @@ def test_expand_escapes_mud_part() -> None:
     """In a MUD part the separator is doubled, %{ and @ are literal, CR/LF dropped."""
     assert _expand("say %1", ("a|b",)) == ["say a||b"]
     assert _expand("say %1", ("%{x}",)) == ["say %%{x}"]
-    assert _expand("say %1", ("@r",)) == ["say @@r"]
+    assert _expand("say %1", ("@r",)) == ["say @r"]
     assert _expand("say %1", ("a\r\nb",)) == ["say ab"]
 
 
