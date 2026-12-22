@@ -17,7 +17,7 @@ from bastproxy.plugins.core.commands.plugin._commands import CommandsPlugin
 from bastproxy.plugins.core.fuzzy.plugin._fuzzy import FuzzyPlugin
 
 PLUGIN = "plugins.core.proxy"
-SECRET = "tk_SECRET_do_not_log"
+TYPED_TEXT = "tk_SECRET_do_not_log"
 
 
 @pytest.fixture(autouse=True)
@@ -104,23 +104,23 @@ def _logged(line: str, declared_only: bool = False) -> str:
     ],
 )
 def test_the_secret_argument_is_masked_for_each_form(command_word: str) -> None:
-    logged = _logged(f"{command_word} {SECRET}")
-    assert SECRET not in logged
+    logged = _logged(f"{command_word} {TYPED_TEXT}")
+    assert TYPED_TEXT not in logged
     assert logged.endswith(TYPED_VALUE_MASK)
     assert logged.lstrip().lower().startswith("#bp")
 
 
 def test_a_tab_after_the_name_does_not_expose_the_argument() -> None:
-    assert SECRET not in _logged(f"#bp.core.proxy.proxypw\t{SECRET}")
+    assert TYPED_TEXT not in _logged(f"#bp.core.proxy.proxypw\t{TYPED_TEXT}")
 
 
 def test_a_longer_word_that_still_matches_does_not_expose_the_argument() -> None:
-    for line in (f"#bp.core.proxy.proxypwx {SECRET}", f"#bp.core.proxy.proxypw.x {SECRET}"):
-        assert SECRET not in _logged(line)
+    for line in (f"#bp.core.proxy.proxypwx {TYPED_TEXT}", f"#bp.core.proxy.proxypw.x {TYPED_TEXT}"):
+        assert TYPED_TEXT not in _logged(line)
 
 
 def test_the_mask_follows_the_command_word_and_one_space() -> None:
-    assert _logged(f"#bp.core.proxy.proxypw {SECRET}") == "#bp.core.proxy.proxypw ********"
+    assert _logged(f"#bp.core.proxy.proxypw {TYPED_TEXT}") == "#bp.core.proxy.proxypw ********"
 
 
 def test_a_declaring_command_with_no_argument_is_unchanged() -> None:
@@ -134,10 +134,10 @@ def test_a_declaring_command_with_no_argument_is_unchanged() -> None:
         "#bp.core.proxy.info",
         "#bp.core.proxy.info -h",
         "#bp.core.proxy",
-        f"#bp.core.proxy {SECRET}",  # a bare plugin shows its help
+        f"#bp.core.proxy {TYPED_TEXT}",  # a bare plugin shows its help
         "#bp",
         "#bp.",
-        f"say {SECRET}",
+        f"say {TYPED_TEXT}",
         "",
     ],
 )
@@ -148,20 +148,20 @@ def test_lines_that_run_no_secret_command_are_logged_as_typed(line: str) -> None
 @pytest.mark.parametrize(
     "line",
     [
-        f"#bp.zzz.proxy.proxypw {SECRET}",  # no such package
-        f"#bp.core.zzz.proxypw {SECRET}",  # no such plugin
-        f"#bp.core.proxy.zzzzzz {SECRET}",  # no such command
+        f"#bp.zzz.proxy.proxypw {TYPED_TEXT}",  # no such package
+        f"#bp.core.zzz.proxypw {TYPED_TEXT}",  # no such plugin
+        f"#bp.core.proxy.zzzzzz {TYPED_TEXT}",  # no such command
     ],
 )
 def test_a_line_that_resolves_to_no_command_hides_its_arguments(line: str) -> None:
     logged = _logged(line)
-    assert SECRET not in logged
+    assert TYPED_TEXT not in logged
     assert logged == f"{line.split(' ')[0]} ********"
 
 
 def test_declared_only_reports_only_a_declaring_command() -> None:
-    assert _offset(f"#bp.zzz.proxy.proxypw {SECRET}", declared_only=True) is None
-    assert _offset(f"#bp.core.proxy.proxypw {SECRET}", declared_only=True) == len(
+    assert _offset(f"#bp.zzz.proxy.proxypw {TYPED_TEXT}", declared_only=True) is None
+    assert _offset(f"#bp.core.proxy.proxypw {TYPED_TEXT}", declared_only=True) == len(
         "#bp.core.proxy.proxypw "
     )
 
@@ -169,28 +169,31 @@ def test_declared_only_reports_only_a_declaring_command() -> None:
 @pytest.mark.parametrize(
     ("line", "expected_prefix"),
     [
-        (f"#bp.core.proxy.proxypw {SECRET} | say hi", "#bp.core.proxy.proxypw "),
-        (f"say hi | #bp.core.proxy.proxypw {SECRET}", "say hi | #bp.core.proxy.proxypw "),
-        (f"say a | #bp.core.proxy.mudpw {SECRET} | say b", "say a | #bp.core.proxy.mudpw "),
-        (f"say a|#bp.core.proxy.info|#bp.core.proxy.mudpw {SECRET}", "say a|#bp.core.proxy.info|"),
+        (f"#bp.core.proxy.proxypw {TYPED_TEXT} | say hi", "#bp.core.proxy.proxypw "),
+        (f"say hi | #bp.core.proxy.proxypw {TYPED_TEXT}", "say hi | #bp.core.proxy.proxypw "),
+        (f"say a | #bp.core.proxy.mudpw {TYPED_TEXT} | say b", "say a | #bp.core.proxy.mudpw "),
+        (
+            f"say a|#bp.core.proxy.info|#bp.core.proxy.mudpw {TYPED_TEXT}",
+            "say a|#bp.core.proxy.info|",
+        ),
     ],
 )
 def test_a_declaring_command_in_any_segment_is_found(line: str, expected_prefix: str) -> None:
     logged = _logged(line)
-    assert SECRET not in logged
+    assert TYPED_TEXT not in logged
     assert logged.startswith(expected_prefix.split("#bp")[0])
     assert logged.endswith(TYPED_VALUE_MASK)
 
 
 def test_a_doubled_separator_does_not_split() -> None:
-    line = f"say a || #bp.core.proxy.proxypw {SECRET}"
+    line = f"say a || #bp.core.proxy.proxypw {TYPED_TEXT}"
     assert _logged(line) == line
 
 
 def test_with_no_separator_the_whole_line_is_one_segment() -> None:
     plugin = _plugin()
     plugin.api.command_split_regex = None
-    line = f"say hi | #bp.core.proxy.proxypw {SECRET}"
+    line = f"say hi | #bp.core.proxy.proxypw {TYPED_TEXT}"
     assert plugin._api_command_secret_offset_get(line) is None
 
 
@@ -246,8 +249,8 @@ def test_a_missing_declared_api_hides_all_arguments_and_logs_no_text(
         return fail
 
     command.api = broken  # type: ignore[assignment]
-    assert command.secret_offset(SECRET) == 0
-    assert SECRET not in caplog.text
+    assert command.secret_offset(TYPED_TEXT) == 0
+    assert TYPED_TEXT not in caplog.text
 
 
 def _run_with(command: CommandClass, arg_string: str, simple: bool) -> list[str]:
@@ -273,8 +276,8 @@ def _run_with(command: CommandClass, arg_string: str, simple: bool) -> list[str]
 def test_the_reply_of_a_declaring_command_shows_the_mask(simple: bool) -> None:
     command = _make_command("proxypw", secret_args=True)
     command.function = lambda: CommandResult(True, ["done"])
-    text = "\n".join(_run_with(command, SECRET, simple))
-    assert SECRET not in text
+    text = "\n".join(_run_with(command, TYPED_TEXT, simple))
+    assert TYPED_TEXT not in text
     if not simple:
         assert f"#bp.core.proxy.proxypw {TYPED_VALUE_MASK}" in text
 
@@ -284,9 +287,9 @@ def test_the_reply_to_a_parse_error_does_not_repeat_the_words(
 ) -> None:
     command = _make_command("proxypw", secret_args=True)
     caplog.set_level("DEBUG")
-    text = "\n".join(_run_with(command, f"{SECRET} {SECRET}", simple=False))
-    assert SECRET not in text
-    assert SECRET not in caplog.text
+    text = "\n".join(_run_with(command, f"{TYPED_TEXT} {TYPED_TEXT}", simple=False))
+    assert TYPED_TEXT not in text
+    assert TYPED_TEXT not in caplog.text
 
 
 def test_an_unclosed_quote_reply_does_not_repeat_the_words(
@@ -294,9 +297,9 @@ def test_an_unclosed_quote_reply_does_not_repeat_the_words(
 ) -> None:
     command = _make_command("proxypw", secret_args=True)
     caplog.set_level("DEBUG")
-    text = "\n".join(_run_with(command, f'"{SECRET}', simple=True))
-    assert SECRET not in text
-    assert SECRET not in caplog.text
+    text = "\n".join(_run_with(command, f'"{TYPED_TEXT}', simple=True))
+    assert TYPED_TEXT not in text
+    assert TYPED_TEXT not in caplog.text
 
 
 def test_a_command_without_a_secret_shows_its_arguments() -> None:
