@@ -74,8 +74,8 @@ uv run bastproxy --port 9999 --IPv4-address localhost
 
 - **Python Version**: Python 3.12+
 - **Style Guide**: Google Python Style Guide
-- **Line Length**: 88 characters
-- **Docstrings**: Google format, no more than 88 characters per line
+- **Line Length**: 100 characters
+- **Docstrings**: Google format, no more than 100 characters per line
 - **Type Hints**: Required for all parameters, variables, and return values
 
 ### Documentation
@@ -174,74 +174,11 @@ def test_queue_maintains_fifo_order():
 
 ## Submitting Changes
 
-### Creating a Pull Request
+The workflow rules are in [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md), which is the source for all of them:
 
-1. **Create a feature branch**:
-   ```bash
-   git checkout -b feature/your-feature-name
-   ```
-
-2. **Make your changes** following the coding standards
-
-3. **Commit your changes**:
-   ```bash
-   git add .
-   git commit -m "Add feature: description"
-   ```
-
-   Commit message format:
-   - First line: Brief summary (< 50 characters)
-   - Blank line
-   - Detailed description (wrap at 72 characters)
-
-4. **Push to your fork**:
-   ```bash
-   git push origin feature/your-feature-name
-   ```
-
-5. **Create a Pull Request** on GitHub
-
-### Pull Request Checklist
-
-- [ ] Code follows the project's style guidelines
-- [ ] Self-review of code completed
-- [ ] Comments added for complex logic
-- [ ] Documentation updated (if needed)
-- [ ] Tests added/updated
-- [ ] All tests pass
-- [ ] No new warnings from linters
-- [ ] PR description explains the changes
-
-### Commit Message Guidelines
-
-**Format:**
-```
-<type>: <subject>
-
-<body>
-
-<footer>
-```
-
-**Types:**
-- `feat`: New feature
-- `fix`: Bug fix
-- `docs`: Documentation changes
-- `style`: Code style changes (formatting)
-- `refactor`: Code refactoring
-- `test`: Adding/updating tests
-- `chore`: Maintenance tasks
-
-**Example:**
-```
-feat: Add fuzzy matching for command names
-
-Implements fuzzy string matching using rapidfuzz library to allow
-partial command name matching. This improves user experience by
-accepting commands with minor typos.
-
-Closes #123
-```
+- [Development Workflow](.github/CONTRIBUTING.md#development-workflow): issue, branch, commit, pull request, merge
+- [Commit Guidelines](.github/CONTRIBUTING.md#commit-guidelines): the message format, how a commit names its issue, and signed commits
+- [Pull Request Process](.github/CONTRIBUTING.md#pull-request-process): what to check before you open a pull request, and how it is merged
 
 ## Plugin Development
 

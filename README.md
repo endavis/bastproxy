@@ -10,13 +10,16 @@ A powerful, extensible MUD (Multi-User Dungeon) proxy built with Python 3.12+ an
 
 - **Asynchronous Architecture**: Built on Python's asyncio for efficient handling of multiple connections
 - **Plugin System**: Highly modular with hot-reload capabilities
-- **Telnet Protocol Support (planned)**: GMCP, MSDP, MSSP, MCCP and MXP are not handled yet. The design is in [ADR-0001](docs/decisions/0001-terminate-mud-telnet-protocols-at-the-proxy.md) (Proposed), and the work is tracked in [#58](https://github.com/endavis/bastproxy/issues/58) (MCCP), [#59](https://github.com/endavis/bastproxy/issues/59) (GMCP and MSDP), [#60](https://github.com/endavis/bastproxy/issues/60) (MSSP) and [#61](https://github.com/endavis/bastproxy/issues/61) (MXP)
+- **Telnet Protocol Support**: GMCP, MSDP, MSSP, MCCP and MXP, each negotiated separately with the MUD and with every client ([ADR-0001](docs/decisions/0001-terminate-mud-telnet-protocols-at-the-proxy.md))
 - **Event-Driven**: Comprehensive event system for plugin interaction
 - **API Framework**: Centralized API registry for plugin communication
 - **Command System**: Flexible command parsing and execution
 - **Trigger System**: Pattern matching on MUD output
 - **Multiple Clients**: Support for multiple simultaneous client connections
 - **Data Tracking**: Comprehensive tracking of data flows and modifications
+- **Client Plugins**: [Aliases](docs/client/aliases.md), [actions](docs/client/actions.md), [substitutes](docs/client/substitutes.md), [variables](docs/client/variables.md), [loops](docs/client/loop.md) and a [mapper](docs/client/mapper.md) that work with any client
+- **Web Server**: Pages, plugin data and a web client socket served by the proxy ([Web Server](docs/web-server.md)); off by default
+- **Notifications**: Plugins can send a [notification](docs/notify.md), for example to a phone through [ntfy](docs/client/ntfy.md)
 
 ## Quick Start
 
@@ -104,6 +107,21 @@ Configuration files are stored in `$BASTPROXY_HOME/data/plugins/`. Each plugin m
 - **watch**: Watch for specific commands from clients
 - **web**: Serve web pages that plugins publish
 
+### Client Plugins
+
+- **actions**: Run commands when a line of MUD output matches a regex
+- **aliases**: Store named aliases and expand them in client input
+- **loop**: Run a line a number of times
+- **mapper**: Store the map, find paths and walk them
+- **ntfy**: Send notifications to a phone through ntfy
+- **substitutes**: Rewrite text in MUD output before it reaches the client
+- **variables**: Store named values and expand them in client input
+
+### Web Plugins
+
+- **layouts**: Store named web client layouts on the proxy
+- **plugins**: Serve plugin settings, commands and help to the web client
+
 ## Plugin Development
 
 User plugins go in `$BASTPROXY_HOME/plugins/<package>/<plugin>`; see the [plugin system docs](docs/claude/plugin_system.md#user-plugins).
@@ -170,9 +188,11 @@ bastproxy/
 │   │   └── records/    # Data tracking
 │   └── plugins/        # Plugin directory
 │       ├── _baseplugin/  # Base plugin class
+│       ├── client/     # Client plugins (aliases, actions, mapper, ...)
 │       ├── core/       # Core plugins
 │       ├── debug/      # Debug plugins
-│       └── test/       # Test plugins
+│       ├── test/       # Test plugins
+│       └── web/        # Plugins for the web client
 ├── tests/              # Test suite
 │   ├── libs/           # Tests for libs/
 │   └── plugins/        # Tests for plugins/
@@ -187,14 +207,12 @@ Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for de
 
 ### Quick Contribution Guide
 
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Make your changes following our [coding standards](CONTRIBUTING.md#coding-standards)
-4. Write tests for your changes
-5. Ensure all checks pass (`uv run doit code_check`)
-6. Commit your changes (`git commit -m 'Add amazing feature'`)
-7. Push to the branch (`git push origin feature/amazing-feature`)
-8. Open a Pull Request
+1. Open an issue, or pick an existing one
+2. Create a branch for it (`<type>/<issue>-<short-description>`)
+3. Make your changes following our [coding standards](CONTRIBUTING.md#coding-standards), with tests
+4. Ensure all checks pass (`uv run doit code_check`)
+5. Commit in the [conventional format](.github/CONTRIBUTING.md#commit-guidelines), naming the issue with `Addresses #N`
+6. Open a pull request
 
 ## Credits
 

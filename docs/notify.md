@@ -44,9 +44,9 @@ def _send(self, title: str, message: str, priority: int | None, tags: list[str])
 | API | What it does |
 | :--- | :--- |
 | `notify.send(title, message, priority=None, tags=None)` | Hand a notification to every backend. |
-| `notify.backend.register(owner_id, send)` | Register a backend, replacing the one the owner had. |
-| `notify.backend.unregister(owner_id)` | Remove the backend of an owner. |
-| `notify.backend.list()` | The plugin ids that have a backend. |
+| `backend.register(owner_id, send)` | Register a backend, replacing the one the owner had. |
+| `backend.unregister(owner_id)` | Remove the backend of an owner. |
+| `backend.list()` | The plugin ids that have a backend. |
 
 ## Command
 

@@ -13,7 +13,7 @@ tags:
 
 The `plugins.core.web` plugin runs a GET-only HTTP server and stores pages for other plugins. Users read how to turn it on, its settings and its security model in [Web Server](../web-server.md); the design is in [ADR-0022](../decisions/0022-the-web-plugin-serves-token-links-and-session-gated-plugin-routes-over-a-get-only-standard-library-server.md).
 
-Issue #424 lands in three pull requests. This page covers the first two: one-off pages (`web.page.add`) and plugin routes behind a login session (`web.route.add`). Table pages come in the last one and will be added here.
+This page covers one-off pages (`web.page.add`), plugin routes behind a login session (`web.route.add`) and [table routes](#tables).
 
 ## Publishing a page
 
