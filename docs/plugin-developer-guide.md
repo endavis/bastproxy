@@ -193,7 +193,7 @@ attributes of the plugin instance change what a reload does; their defaults are 
 | :--- | :--- | :--- |
 | `can_reload_f` | `True` | When `False`, a reload is refused and nothing is unloaded. The watch plugin sets it in its `__init__` hook. |
 | `accepts_command_extensions_f` | `False` | When `True`, other plugins may add commands under this plugin's name with `command.add.for.plugin`. The mapper sets it in its `__init__` hook. |
-| `reload_dependents_f` | `False` | When `True`, the plugins that depend on this one are reloaded with it. The mudcmds plugin sets it. |
+| `reload_dependents_f` | `False` | When `True`, the plugins that depend on this one are reloaded with it. The mudcmds and mapper plugins set it. A dependent is a plugin that lists this one in its `PLUGIN_DEPENDENCIES`; a plugin that only calls this plugin's API without listing it is not reloaded, so a plugin that registers callbacks with the mapper lists `plugins.client.mapper` in `PLUGIN_DEPENDENCIES`. |
 | `attributes_to_save_on_reload` | `[]` | Names of attributes to carry over. The proxy plugin sets `["mud_connection"]`. |
 
 From `src/bastproxy/plugins/core/proxy/plugin/_proxy.py`:

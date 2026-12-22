@@ -209,6 +209,9 @@ class MapperPlugin(BasePlugin):
         """Initialize the instance."""
         # game adapters add their commands under this plugin (ADR-0024, #834)
         self.accepts_command_extensions_f = True
+        # the plugins that register callbacks with the mapper depend on it; reloading the
+        # mapper empties its callback tables, so they reload with it and register again (#1134)
+        self.reload_dependents_f = True
         self.current_room: str | None = None
         self.walk = Walk()
         self.goto_target: GotoTarget | None = None
