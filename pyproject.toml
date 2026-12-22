@@ -46,8 +46,8 @@ dependencies = [
     "psutil>=6.0.0",
     "rapidfuzz>=3.10.0",
     "regex>=2024.9.11",
-    "telnetlib3>=5.0.3",
-    "pydatatracker",
+    "telnetlib3>=5.0.3,<6",
+    "pydatatracker>=0.2.0,<0.3",
     "wcwidth>=0.9.4",
     "websockets>=17.4",
 ]

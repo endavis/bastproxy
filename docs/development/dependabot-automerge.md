@@ -231,7 +231,7 @@ Lists live in `.github/automerge-config.json`:
 
 ```json
 {
-  "sensitive_dependencies": ["crypt*", "*ssl*", "*security*", "auth*", "*jwt*", "*oauth*"],
+  "sensitive_dependencies": ["crypt*", "*ssl*", "*security*", "auth*", "*jwt*", "*oauth*", "telnetlib3", "pydatatracker"],
   "allowed_update_types": ["version-update:semver-patch", "version-update:semver-minor"],
   "blocking_labels": ["do-not-merge", "automerge-blocked"]
 }
@@ -239,6 +239,11 @@ Lists live in `.github/automerge-config.json`:
 
 Globs use `*` as a wildcard and are matched case-insensitively against the full
 dependency name. Edit the file via a normal PR to change policy.
+
+`telnetlib3` and `pydatatracker` are listed because the code reaches into their
+private names (`libs/net/` and `src/bastproxy/libs/records/rtypes/base.py`), so even a minor
+update can break it. Their Dependabot PRs need a manual merge, and
+`pyproject.toml` caps each at its next breaking release.
 
 ## Version-update cooldown
 
