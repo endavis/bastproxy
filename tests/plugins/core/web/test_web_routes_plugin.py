@@ -222,6 +222,23 @@ async def test_a_registered_route_is_served_after_login_and_logout_ends_it(stub:
     assert WebPlugin._command_logout(stub).message == ["ended 0 web sessions"]
 
 
+async def test_logout_drops_login_links_that_were_not_opened(stub: Any) -> None:
+    await stub._restart(0)
+    full, view = stub.logins.issue(), stub.logins.issue(view_only=True)
+    result = WebPlugin._command_logout(stub)
+    assert result.message == ["ended 0 web sessions", "dropped 2 unused login links"]
+    for token in (full, view):
+        status, _, _ = await http_get(stub.port, get_request(f"/login/{token}"))
+        assert status == 404
+    assert WebPlugin._command_logout(stub).message == ["ended 0 web sessions"]
+
+
+async def test_logout_reports_one_dropped_link_in_the_singular(stub: Any) -> None:
+    await stub._restart(0)
+    stub.logins.issue()
+    assert WebPlugin._command_logout(stub).message[1] == "dropped 1 unused login link"
+
+
 async def test_status_shows_routes_by_owner_and_sessions(stub: Any) -> None:
     await stub._restart(0)
     add(stub, subpath="one")

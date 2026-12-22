@@ -863,10 +863,14 @@ class WebPlugin(BasePlugin):
 
     @AddParser(description="end every web session")
     def _command_logout(self) -> CommandResult:
-        """End all sessions."""
+        """End all sessions and drop the login links that were not opened."""
         count = self.sessions.clear()
+        links = self.logins.clear()
         self.server.sockets.close_all(CLOSE_SESSION_ENDED, "session ended")
-        return CommandResult(True, [f"ended {count} web session{'' if count == 1 else 's'}"])
+        message = [f"ended {count} web session{'' if count == 1 else 's'}"]
+        if links:
+            message.append(f"dropped {links} unused login link{'' if links == 1 else 's'}")
+        return CommandResult(True, message)
 
     @AddParser(description="show the state of the web server")
     def _command_status(self) -> CommandResult:
