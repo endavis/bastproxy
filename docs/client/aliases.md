@@ -67,9 +67,13 @@ A re-sent expansion takes the alias line's place. In `stand|port x`, where `port
 
 The exact match and the appended arguments are improvements the owner kept on purpose (#780). See [ADR-0017](../decisions/0017-user-aliases-expand-the-first-word-on-the-input-path-at-priority-55.md).
 
-## Recursion limit
+## Recursion and size limits
 
 One typed line goes through at most 10 expansions, counted across chains and re-sends. An alias that expands to itself stops there: the line is not sent, a warning is logged with the alias name and the client gets `alias <name>: expansion stopped after 10 levels`.
+
+The expansions of one typed line may also produce at most 100 commands, MUD commands and `#bp` commands together. An alias such as `say hi||x||x` named `x` doubles at each level, so it is far past 100. The proxy counts the commands before it sends any, so past 100 nothing the aliases of that typed line produced is sent. The warning is logged once and the client gets one line, `alias <name>: expansion dropped, a typed line may produce at most 100 commands`. Two aliases that call each other, `a` set to `b||b` and `b` set to `a||a`, are stopped the same way. A typed line with several commands, such as `x||x`, shares one budget of 100. A `#bp` command that runs lines again, such as `#bp.client.loop.run`, draws on the same budget: past it, no MUD command the typed line's aliases produced is sent. A `#bp` command that already ran is not undone.
+
+Adding an alias whose expansion has a command that starts with the alias name works, and the reply carries a warning that typing it repeats until a limit stops it.
 
 ## Commands
 
