@@ -58,11 +58,11 @@ def _clean(value: str, separator: str) -> str:
 def _escape_mud(value: str, separator: str) -> str:
     """Escape matched text for a part that goes to the MUD.
 
-    ``@`` is doubled so a colour code in MUD text reaches the MUD as typed. ``%{`` is
+    ``@`` is left alone: text for the MUD is not colour markup (#1124). ``%{`` is
     escaped later, over the whole part, because a reference can also form across
     the edge of a value (see ``_escape_references``).
     """
-    return _clean(value, separator).replace("@", "@@")
+    return _clean(value, separator)
 
 
 def _escape_command(value: str, separator: str) -> str:

@@ -354,6 +354,10 @@ class NetworkDataLine(TrackedRecordMixin, TrackedAttr):
 
         A MUD line gets only its line endings: its ``@`` and doubled separators
         reach the client unchanged, and ``color`` does not apply to it (#718).
+
+        With ``to_mud`` a client line gets its doubled command separator collapsed and its
+        line endings, nothing else: the text the user typed reaches the MUD as typed, so
+        ``@R``, ``@@`` and an e-mail address are not converted (#1124).
         """
         if self._line_locked:
             return
@@ -369,6 +373,9 @@ class NetworkDataLine(TrackedRecordMixin, TrackedAttr):
                     self.add_preamble()
             else:  # the line came from a client
                 self.fix_double_command_seperator()
+                if to_mud:  # typed text is not colour markup (#1124)
+                    self.add_line_endings()
+                    return
 
             self.color_line()
             self.add_line_endings()

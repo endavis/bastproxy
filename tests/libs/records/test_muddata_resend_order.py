@@ -68,7 +68,7 @@ def _type(line: str) -> None:
 
 
 def _sent(connection: FakeConnection) -> list[str]:
-    return [str(line.line).removeprefix("ANSI(").removesuffix(")\r\n") for line in connection.sent]
+    return [str(line.line).removesuffix("\r\n") for line in connection.sent]
 
 
 @pytest.fixture
@@ -194,8 +194,8 @@ def test_outer_read_event_holds_only_outer_lines(
     _wire(plugin_stand_ins, {"port": lambda run: run("look")}, {"port"})
     _type("a|port|b")
     reads = [e for e in plugin_stand_ins.events if e.name == TO_MUD_DATA_READ]
-    assert [e.snapshot for e in reads][-1] == ["ANSI(a)\r\n", "ANSI(b)\r\n"]
-    assert next(e.snapshot for e in reads) == ["ANSI(look)\r\n"]
+    assert [e.snapshot for e in reads][-1] == ["a\r\n", "b\r\n"]
+    assert next(e.snapshot for e in reads) == ["look\r\n"]
 
 
 @pytest.mark.usefixtures("split_regex")

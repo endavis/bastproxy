@@ -25,7 +25,7 @@ The `@` colour-code syntax was defined five times, in regexes of the colors plug
 3. `table.format` looks the API up once per call and passes it to `wrap_cell`. The commands plugin is a second consumer: it passes the same API to `argp.CustomFormatter` for help wrapping.
 4. A test asserts that no other module compiles a pattern for `@` codes or SGR sequences.
 
-The syntax and the rules are in [Colour System](../claude/colors_system.md). Implemented by #534; #549 routes non-SGR stripping through wcwidth.
+The syntax and the rules are in [Colour System](../claude/colors_system.md). Implemented by #534; #549 routes non-SGR stripping through wcwidth. The colour syntax applies to text shown to clients, never to text sent to the MUD: a line typed by a client reaches the MUD as typed (#1124).
 
 ## Rationale
 

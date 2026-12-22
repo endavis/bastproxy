@@ -192,7 +192,62 @@ def test_format_mud_line_ignores_color(plugin_stand_ins: StandIns) -> None:
 def test_format_client_line_to_mud_fixes_separator(plugin_stand_ins: StandIns) -> None:
     line = NetworkDataLine("a||b", originated="client")
     line.format(to_mud=True)
-    assert line.line == "ANSI(a|b)\r\n"
+    assert line.line == "a|b\r\n"
+
+
+def _real_ansicode() -> None:
+    API("test1124").add(
+        "plugins.core.colors",
+        "colorcode.to.ansicode",
+        lambda s: _to_ansicode(tokenize(s)),
+        force=True,
+    )
+
+
+@pytest.mark.parametrize(
+    "typed",
+    [
+        "say @Rhello@w there",
+        "say @x123 done",
+        "say 50@@ off",
+        "gt mail me at bob@example.com",
+    ],
+)
+def test_format_client_line_to_mud_is_sent_as_typed(plugin_stand_ins: StandIns, typed: str) -> None:
+    _real_ansicode()
+    line = NetworkDataLine(typed, originated="client")
+    line.format(to_mud=True)
+    assert line.line == typed + "\r\n"
+    assert "\x1b" not in line.line
+
+
+def test_format_client_line_to_mud_with_echo_off_is_sent_as_typed(
+    plugin_stand_ins: StandIns,
+) -> None:
+    _real_ansicode()
+    line = NetworkDataLine("pa@ss", originated="client")
+    line.mask_log = True
+    line.format(to_mud=True)
+    assert line.line == "pa@ss\r\n"
+
+
+def test_format_client_line_to_mud_collapses_separator_beside_at(
+    plugin_stand_ins: StandIns,
+) -> None:
+    _real_ansicode()
+    line = NetworkDataLine("say @R||@@", originated="client")
+    line.format(to_mud=True)
+    assert line.line == "say @R|@@\r\n"
+
+
+def test_format_lines_to_client_are_still_coloured(plugin_stand_ins: StandIns) -> None:
+    _real_ansicode()
+    client = NetworkDataLine("say @Rhello", originated="client")
+    client.format()
+    assert client.line == "say \x1b[1;31mhello\x1b[0m\r\n"
+    internal = NetworkDataLine("@Rhello", preamble=False)
+    internal.format()
+    assert internal.line == "\x1b[1;31mhello\x1b[0m\r\n"
 
 
 def test_format_substituted_mud_text_stays_literal(plugin_stand_ins: StandIns) -> None:

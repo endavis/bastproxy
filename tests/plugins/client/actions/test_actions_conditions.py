@@ -304,7 +304,7 @@ def test_value_reference_missing_is_empty(tmp_path: Path) -> None:
     ("value", "command", "expected"),
     [
         ("a|b", "say %<a.b>", ["say a||b"]),
-        ("@rX", "say %<a.b>", ["say @@rX"]),
+        ("@rX", "say %<a.b>", ["say @rX"]),
         ("%{x}", "say %<a.b>", ["say %%{x}"]),
         ("a\r\nb", "say %<a.b>", ["say ab"]),
         ("x", "#bp.cmd.run %<a.b>", ["#bp.cmd.run x"]),

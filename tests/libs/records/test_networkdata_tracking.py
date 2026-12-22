@@ -259,7 +259,7 @@ def test_client_line_to_mud_is_unchanged(plugin_stand_ins: StandIns) -> None:
     connection = FakeConnection()
     plugin_stand_ins.connection = connection
     SendDataDirectlyToMud(NetworkData([NetworkDataLine("look", originated="client")]))()
-    assert [line.line for line in connection.sent] == ["ANSI(look)\r\n"]
+    assert [line.line for line in connection.sent] == ["look\r\n"]
 
 
 def test_internal_line_to_client_keeps_preamble(plugin_stand_ins: StandIns) -> None:
