@@ -374,10 +374,21 @@ class PluginManager(BasePlugin):
         """Save every loaded plugin.
 
         Unlike the base ``plugin.state.save`` API, which saves one plugin, this
-        calls ``plugin.state.save`` on each loaded plugin.
+        calls ``plugin.state.save`` on each loaded plugin. A plugin whose save
+        fails is logged with its id and does not stop the plugins after it; the
+        failed ids are reported together at the end (#1133).
         """
+        failed: list[str] = []
         for plugin_id in self.api("libs.plugins.loader:plugin.list.loaded")():
-            self.api(f"{plugin_id}:plugin.state.save")()
+            try:
+                self.api(f"{plugin_id}:plugin.state.save")()
+            except Exception:
+                failed.append(plugin_id)
+                get_logger(self.plugin_id).exception("saving the state of %s failed", plugin_id)
+        if failed:
+            get_logger(self.plugin_id).error(
+                "saving the state failed for %d plugin(s): %s", len(failed), ", ".join(failed)
+            )
 
     @AddParser(description="load plugins or a package")
     @AddArgument(
