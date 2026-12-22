@@ -38,4 +38,5 @@ The syntax and the rules are in [Colour System](../claude/colors_system.md). Imp
 - Strings with a malformed `@` change their width and output (the audit's CO-1 to CO-4, and CA-3 for SGR stripping). The pull request lists each change.
 - Any new code that needs the syntax calls `colorcode.to.tokens`, or the colors API that fits, and never writes its own pattern.
 - SGR is the only syntax the tokenizer defines itself. Every other terminal sequence is recognised by `wcwidth.strip_sequences`, called only from the tokenizer (#549).
+- The ANSI to colour-code direction always writes an xterm number with three digits (`@x012`, `@z004`), because the tokenizer reads up to three digits and a digit of the text after a shorter code would join the number (#1125). A user `matchcolor` pattern written with the short form (`@z4`) no longer matches and needs the three-digit form.
 - #533 (the ANSI to colour-code direction) and #528 (display width) build on this.

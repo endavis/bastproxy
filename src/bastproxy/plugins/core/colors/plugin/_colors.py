@@ -264,10 +264,10 @@ class ColorsPlugin(BasePlugin):
         joinc = " "
         if args["compact"]:
             compact = True
-            colors = "@z%s  @w"
+            colors = "@z%03d  @w"
             joinc = ""
         else:
-            colors = "@B%-3s : @z%s    @w"
+            colors = "@B%-3s : @z%03d    @w"
         for i in range(16):
             if i % 8 == 0 and i != 0:
                 message.append(joinc.join(row_message))

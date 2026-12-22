@@ -397,3 +397,13 @@ def test_callback_registered_at_priority() -> None:
     func = SubstitutesPlugin._eventcb_substitute_line
     text = repr(vars(func))
     assert "ev_to_client_data_modify" in text
+
+
+def test_digits_after_a_colour_stay_in_the_text(tmp_path: Path) -> None:
+    """A digit right after a colour change is text, not part of the colour number."""
+    p = _plugin(tmp_path)
+    assert p._api_substitute_add("g", "gold", "GOLD")
+    line = _run(p, _line("You have \x1b[44m1 gold coin\x1b[0m and \x1b[38;5;12m3 gems"))
+    assert _plain(line.line) == "You have 1 GOLD coin and 3 gems"
+    assert "\x1b[48;5;004m1 GOLD" in line.line
+    assert "\x1b[38;5;012m3 gems" in line.line

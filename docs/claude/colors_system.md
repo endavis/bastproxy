@@ -88,7 +88,7 @@ The state is foreground (default, basic, bright or xterm), bold and background. 
 
 A malformed `38` or `48` stops the parse of that sequence and keeps what came before.
 
-- The foreground code is a lowercase letter, or the uppercase one when bold; bright colours are always uppercase; bold with the default colour is `@W`; xterm is `@x{n}`; the background is `@z{n}`.
+- The foreground code is a lowercase letter, or the uppercase one when bold; bright colours are always uppercase; bold with the default colour is `@W`; xterm is `@x` and the number with three digits (`@x012`); the background is `@z` and three digits (`@z004`). The digits are always three so a digit of the text after the code is not read into the number.
 - Codes are written only before visible text, from the last state written. A reset (or any change to default) is written as `@w`, which also clears the background, then the foreground, then the background. So `\x1b[1m\x1b[31mx` is `@Rx`, a trailing reset writes nothing, and `\x1b[31mred\x1b[0m plain` is `@rred@w plain`.
 - A line-start `\x1b[0;37m` is `@w`, because explicit white differs from the default.
 - State starts at the default on every line and is not carried to the next one.

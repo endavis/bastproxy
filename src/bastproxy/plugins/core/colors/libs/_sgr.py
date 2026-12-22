@@ -129,13 +129,16 @@ def apply_sgr(state: SgrState, params: str) -> SgrState:
 
 
 def fg_code(state: SgrState) -> str:
-    """Return the colour letter (or ``x<n>``) for the foreground of ``state``, or ``""``."""
+    """Return the foreground colour letter (or ``x`` and three digits) of ``state``, or ``""``.
+
+    The number always has three digits so a digit of the text after the code is not read into it.
+    """
     fg, bold, _ = state
     if fg is None:
         return "W" if bold else ""
     kind, value = fg
     if kind == "x":
-        return f"x{value}"
+        return f"x{value:03d}"
     if kind == "B" or bold:
         return _UPPER[value]
     return _LOWER[value]
@@ -161,7 +164,7 @@ def diff_codes(emitted: SgrState, target: SgrState) -> str:
     if wanted_fg != current_fg:
         out.append(f"@{wanted_fg}")
     if target[2] != current_bg:
-        out.append(f"@z{target[2]}")
+        out.append(f"@z{target[2]:03d}")
     return "".join(out)
 
 
