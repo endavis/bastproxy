@@ -27,6 +27,7 @@ __all__ = [
     "AddCommand",
     "AddParser",
     "CommandResult",
+    "MaskedCommandResult",
     "set_command_autoadd",
 ]
 
@@ -35,5 +36,6 @@ from .libs._utils import (
     AddCommand,
     AddParser,
     CommandResult,
+    MaskedCommandResult,
     set_command_autoadd,
 )

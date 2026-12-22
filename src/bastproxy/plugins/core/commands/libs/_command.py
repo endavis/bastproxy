@@ -25,7 +25,7 @@ from bastproxy.libs.context import running_command
 from bastproxy.libs.logger import TYPED_VALUE_MASK, get_logger, log_to
 from bastproxy.libs.records.tracking import tracking_actor
 
-from ._utils import CommandResult
+from ._utils import CommandResult, MaskedCommandResult
 from .data.cmdargs import CmdArgsRecord
 
 # the longest argument string, in characters, a command accepts
@@ -102,6 +102,8 @@ class CommandClass:
         self.current_arg_string = ""
         self.current_arg_log = ""  # current_arg_string with the secret text masked
         self.last_run_start_time: datetime.datetime | None = None
+        # set by each run: True for a MaskedCommandResult; the reply is logged masked
+        self.last_mask_log: bool = False
         self.last_run_end_time: datetime.datetime | None = None
 
     def secret_offset(self, arg_string: str) -> int | None:
@@ -169,6 +171,7 @@ class CommandClass:
     def run(self, arg_string: str = "", format: bool = False) -> CommandRunResult:
         """Run the command."""
         self.last_run_start_time = datetime.datetime.now(datetime.UTC)
+        self.last_mask_log = False
         with self._run_state(arg_string):
             message: list[str] = []
             command_ran = f"{self.full_cmd} {self.current_arg_log}"
@@ -234,6 +237,7 @@ class CommandClass:
                     format=format,
                 )
 
+            self.last_mask_log = isinstance(return_value, MaskedCommandResult)
             raw_message = return_value.message
             message = [raw_message] if isinstance(raw_message, str) else list(raw_message)
 

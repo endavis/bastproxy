@@ -18,7 +18,11 @@ from typing import Any, cast
 from uuid import uuid4
 
 from bastproxy.libs.api import API
-from bastproxy.libs.logger import echo_off_placeholder, get_logger
+from bastproxy.libs.logger import (
+    echo_off_placeholder,
+    get_logger,
+    masked_output_placeholder,
+)
 from bastproxy.libs.net import mxp
 from bastproxy.libs.net.naws import DEFAULT_ROWS, WINDOW_SIZE
 from bastproxy.libs.outputlink import apply_links
@@ -287,7 +291,11 @@ class SocketClient:
                 return
             line.was_sent = True
             self.lines_sent += 1
-            self.data_logger.info("%-12s : %s", "client_write", line.line)
+            self.data_logger.info(
+                "%-12s : %s",
+                "client_write",
+                masked_output_placeholder(line.line) if line.mask_log else line.line,
+            )
 
     def _mud_echo_off(self) -> bool:
         mud_connection = self.api("plugins.core.proxy:mud.connection.get")()

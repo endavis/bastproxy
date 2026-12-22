@@ -76,6 +76,20 @@ def echo_off_placeholder(line: str | bytes) -> str:
     return input_placeholder(text.rstrip("\r\n"), "input while echo is off")
 
 
+def masked_output_placeholder(line: str | bytes) -> str:
+    """Build the text to log in place of an output line marked ``mask_log``.
+
+    Args:
+        line: The line sent to the client; its line ending does not count.
+
+    Returns:
+        ``<output not logged, N chars>``
+
+    """
+    text = line if isinstance(line, str) else bytes(line).decode("latin-1")
+    return input_placeholder(text.rstrip("\r\n"), "output not logged")
+
+
 TYPED_VALUE_MASK = "********"  # the text logged in place of the secret part of a typed line
 
 

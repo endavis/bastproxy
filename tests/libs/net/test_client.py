@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import logging
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock
 
@@ -134,6 +135,34 @@ async def test_client_write_prompt_when_ga_suppressed() -> None:
 
 def _logged(client: ClientConnection) -> list[tuple[object, ...]]:
     return [c.args for c in cast(MagicMock, client.data_logger).info.call_args_list]
+
+
+def _internal_line(text: str, *, mask_log: bool) -> NetworkDataLine:
+    line = NetworkDataLine(text, originated="internal")
+    line.mask_log = mask_log
+    return line
+
+
+async def test_client_write_logs_a_masked_line_as_a_placeholder(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    line = _internal_line("one-time-text", mask_log=True)
+    client, writer = _client_for_write(True, [line])
+    with caplog.at_level(logging.DEBUG, logger="bastproxy.libs.net.client"):
+        await _run_write(client)
+    # the client gets the line unchanged
+    assert any("one-time-text" in str(c.args[0]) for c in writer.write.call_args_list)
+    logged = _logged(client)
+    assert logged
+    assert not any("one-time-text" in str(args) for args in logged)
+    assert any("<output not logged," in str(args) for args in logged)
+    assert "one-time-text" not in caplog.text
+
+
+async def test_client_write_logs_an_unmasked_line_as_text() -> None:
+    client, _writer = _client_for_write(True, [_internal_line("plain-text", mask_log=False)])
+    await _run_write(client)
+    assert any("plain-text" in str(args) for args in _logged(client))
 
 
 async def test_client_write_prompt_sends_eor_when_agreed() -> None:
