@@ -246,3 +246,60 @@ def test_setting_registered_with_default_and_validator() -> None:
     validator = kwargs["validator"]
     assert validator(0) != ""
     assert validator(1) == ""
+
+
+def test_disconnect_clears_queue_current_and_timer() -> None:
+    """A disconnect drops the queue, the current command and its timer (#1136)."""
+    stub, _ = _stub()
+    calls = _wire(stub)
+    after = MagicMock()
+    _add(stub, "t1", "one", afterf=after)
+    _add(stub, "t2", "two")
+    with patch.object(_mudcmds, "SendDataDirectlyToMud"):
+        MUDCmdsPlugin._api_command_queue(stub, "t1")
+        MUDCmdsPlugin._api_command_queue(stub, "t2")
+    old = stub.current_command
+    stub.timing_uid = "uid1"
+    calls.events.clear()
+    with (
+        patch.object(_mudcmds, "SendDataDirectlyToMud") as send,
+        patch.object(_mudcmds, "get_logger") as get_log,
+    ):
+        MUDCmdsPlugin._eventcb_hide_disconnect(stub)
+        # the old timer fires late: nothing is sent into the next session
+        MUDCmdsPlugin._command_timed_out(stub, old)
+    send.assert_not_called()
+    after.assert_not_called()
+    assert stub.queue == []
+    assert stub.current_command is None
+    assert calls.timers_removed == [TIMER]
+    assert calls.finished_timing == ["uid1"]
+    assert _event_names(calls) == ["cmd_t1_timeout"]
+    assert calls.events[0][1] == {"cmd": "one", "seconds": 0, "reason": "disconnect"}
+    get_log.return_value.debug.assert_called_once()
+    assert "disconnect - dropping" in get_log.return_value.debug.call_args.args[0]
+
+
+def test_disconnect_when_idle_raises_nothing() -> None:
+    stub, _ = _stub()
+    calls = _wire(stub)
+    MUDCmdsPlugin._eventcb_hide_disconnect(stub)
+    assert calls.events == []
+    assert stub.queue == []
+
+
+def test_queue_again_after_disconnect_sends() -> None:
+    """The same command can be queued again once the connection is back."""
+    stub, _ = _stub()
+    _wire(stub)
+    _add(stub, "t1", "one")
+    _add(stub, "t2", "two")
+    with patch.object(_mudcmds, "SendDataDirectlyToMud") as send:
+        MUDCmdsPlugin._api_command_queue(stub, "t1")
+        MUDCmdsPlugin._api_command_queue(stub, "t2")
+        MUDCmdsPlugin._eventcb_hide_disconnect(stub)
+        assert stub.current_command is None
+        MUDCmdsPlugin._api_command_queue(stub, "t1")
+    assert stub.current_command == _q("t1", "one")
+    assert stub.queue == []
+    assert send.call_count == 2

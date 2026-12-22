@@ -381,9 +381,33 @@ class MUDCmdsPlugin(BasePlugin):
 
     @RegisterToEvent(event_name="ev_libs.net.mud_muddisconnect")
     def _eventcb_hide_disconnect(self) -> None:
-        """The MUD link closed: drop hide windows and forget prompts seen."""
+        """The MUD link closed: clear the queue and the current command, drop hide windows.
+
+        Nothing of the old session is sent into the next one. The current command's
+        timeout timer is removed and its owner gets ``cmd_<type>_timeout`` (with
+        ``reason`` set to ``"disconnect"``) so it can drop what it set up and queue
+        again after a reconnect. afterf and the completed event are not run, since
+        the output was never read. The client is not told; the reset is only logged.
+        """
+        log = get_logger(self.plugin_id)
+        current = self.current_command
+        if current is not None or self.queue:
+            log.debug(
+                "disconnect - dropping current command %r and %d queued commands",
+                current.cmd if current else None,
+                len(self.queue),
+            )
+        self._cancel_timeout()
+        self._finish_timing()
+        self.queue = []
+        self.current_command = None
         self._close_hide()
         self._prompts_seen = False
+        if current is not None:
+            self.api("plugins.core.events:event.raise")(
+                f"cmd_{current.ctype}_timeout",
+                {"cmd": current.cmd, "seconds": 0, "reason": "disconnect"},
+            )
 
     @RegisterToEvent(event_name="event_t_plugins.core.triggers_beall")
     def _eventcb_hide_line(self) -> None:
