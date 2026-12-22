@@ -71,6 +71,7 @@ class TelnetNegotiation(TelnetRecord):
         raw: bytes = b"",
         owner_id: str = "",
         parent: Any = None,
+        count: int = 1,
     ) -> None:
         """Initialize the record.
 
@@ -83,9 +84,12 @@ class TelnetNegotiation(TelnetRecord):
             raw: The IAC sequence as it travelled.
             owner_id: The owner id, the class name when empty.
             parent: The parent record, the latest active record when None.
+            count: 1 for an ordinary record. The summary of a command repeated before login
+                (#1114) holds how many times it was seen, the first one included.
 
         """
         super().__init__(direction, link, owner_id=owner_id, parent=parent)
+        self.count = count
         self.command = command
         self.option = option
         self.data = data
@@ -96,7 +100,13 @@ class TelnetNegotiation(TelnetRecord):
         """Add the command, option, data and raw bytes to the detail view."""
         attributes = super().get_attributes_to_format()
         attributes[0].extend(
-            [("Command", "command"), ("Option", "option"), ("Data", "data"), ("Raw", "raw")]
+            [
+                ("Command", "command"),
+                ("Option", "option"),
+                ("Data", "data"),
+                ("Raw", "raw"),
+                ("Count", "count"),
+            ]
         )
         return attributes
 

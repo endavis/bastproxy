@@ -18,6 +18,7 @@ sequence as ``raw``.
 
 # Standard Library
 import collections
+import hashlib
 import logging
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol
@@ -36,6 +37,7 @@ from telnetlib3.telopt import (
     MXP,
     SB,
     SE,
+    TTYPE,
     WILL,
     WONT,
     name_option,
@@ -54,6 +56,13 @@ MUD_LINK_ID = "mud"
 # how many bytes of a non-GMCP subnegotiation the network data log shows
 _LOG_SB_LIMIT = 200
 _VERBS: dict[bytes, str] = {DO: "DO", DONT: "DONT", WILL: "WILL", WONT: "WONT"}
+
+#: Most negotiation commands a client link may send before it logs in; the next one closes the
+#: link (#1114). A normal client sends a few dozen.
+PRELOGIN_NEGOTIATION_MAX = 200
+#: Most distinct commands tracked for summarising repeats on one link, a safety bound on top of
+#: ``PRELOGIN_NEGOTIATION_MAX`` for the replies the proxy sends.
+_REPEAT_TRACK_MAX = 1000
 
 # (command, option, data, raw)
 ParsedNegotiation = tuple[str, bytes, bytes, bytes]
@@ -149,6 +158,13 @@ class RecordingTelnetWriter(TelnetWriterUnicode):
         # Every option the peer sent ``WILL`` for on this link, kept for a plugin that claims it
         # later (#566). telnetlib3's ``rejected_will`` misses the options it knows by name.
         self.peer_offered: set[bytes] = set()
+        # Negotiation counted before login (#1114): received commands, whether the limit closed
+        # the link, the commands seen once already and the repeats not recorded one by one.
+        self._prelogin_count: int = 0
+        self.negotiation_limit_hit: bool = False
+        self._handling_repeat: bool = False
+        self._seen: set[tuple[Any, ...]] = set()
+        self._repeats: dict[tuple[Any, ...], list[Any]] = {}
         if kwargs.get("server"):
             for opt in (GMCP, MSDP):
                 self.set_ext_callback(opt, self._make_pending_callback(opt))
@@ -197,7 +213,9 @@ class RecordingTelnetWriter(TelnetWriterUnicode):
     # The MUD link uses it to start the TTYPE cycle again (#547).
     dont_callback: Callable[[bytes], None] | None = None
 
-    def _log_traffic(self, direction: Direction, command: str, option: bytes, data: bytes) -> None:
+    def _log_traffic(
+        self, direction: Direction, command: str, option: bytes, data: bytes, count: int = 1
+    ) -> None:
         """Write the negotiation to the network data log: ``data.mud`` or ``data.client.<id>``.
 
         GMCP is logged as ``gmcp_<from|to>_<mud|client> : <package> <json>``, everything else as
@@ -222,25 +240,40 @@ class RecordingTelnetWriter(TelnetWriterUnicode):
                     if len(data) > _LOG_SB_LIMIT:
                         text += " ..."
                 name = f"negotiation_{way}_{where}"
+            if count > 1:
+                text += f" ({count} times before login)"
             extra = {"gmcp_package": package} if package is not None else None
             logging.getLogger(target).info("%-12s : %s", name, text, extra=extra)
         except Exception:
             logger.exception("Could not log telnet %s %r", command, option)
 
-    def _record(
-        self, direction: Direction, command: str, option: bytes, data: bytes, raw: bytes
-    ) -> None:
-        """Create a record, never letting a records failure reach telnetlib3's parser.
-
-        The data of a GMCP login message (``Char.Login``) is stored as ``<redacted>``, in both
-        ``data`` and ``raw``, whichever way it travels.
-        """
+    @staticmethod
+    def _redacted(command: str, option: bytes, data: bytes, raw: bytes) -> tuple[bytes, bytes]:
+        """Return ``data`` and ``raw`` with the data of a GMCP login message redacted."""
         if command == "SB" and option == GMCP:
             safe = oob.redact_gmcp_payload(data)
             if safe is not data:
                 data = safe
                 raw = IAC + SB + option + data.replace(IAC, IAC + IAC) + IAC + SE
-        self._log_traffic(direction, command, option, data)
+        return data, raw
+
+    def _record(
+        self,
+        direction: Direction,
+        command: str,
+        option: bytes,
+        data: bytes,
+        raw: bytes,
+        count: int = 1,
+    ) -> None:
+        """Create a record, never letting a records failure reach telnetlib3's parser.
+
+        The data of a GMCP login message (``Char.Login``) is stored as ``<redacted>``, in both
+        ``data`` and ``raw``, whichever way it travels. ``count`` above 1 makes the
+        summary of a command seen that many times before login (#1114).
+        """
+        data, raw = self._redacted(command, option, data, raw)
+        self._log_traffic(direction, command, option, data, count)
         try:
             TelnetNegotiation(
                 command=command,
@@ -249,16 +282,92 @@ class RecordingTelnetWriter(TelnetWriterUnicode):
                 link=self.link_id,
                 data=data,
                 raw=raw,
+                count=count,
             )
         except Exception:
             logger.exception("Could not record telnet %s %r", command, option)
+
+    def _tracking(self) -> bool:
+        """True while this client link counts and summarises negotiation: before login."""
+        return bool(self.server) and not self._client_logged_in()
+
+    def _note(
+        self, direction: Direction, command: str, option: bytes, data: bytes, raw: bytes
+    ) -> bool:
+        """Record a command, or count it when it repeats one recorded before login (#1114).
+
+        Returns True when a record was made. Only a repeat of a command already recorded on this
+        link is counted instead, and a sent one only while a received repeat is being handled.
+        ``SB TTYPE`` is always recorded: a normal TTYPE cycle repeats a name.
+        """
+        if not self._tracking() or (command == "SB" and option == TTYPE):
+            self._record(direction, command, option, data, raw)
+            return True
+        # the redacted payload is what is kept, so a login payload is never held
+        data, raw = self._redacted(command, option, data, raw)
+        key = (direction, command, option, hashlib.blake2b(data, digest_size=16).digest())
+        if direction == Direction.RECEIVED or self._handling_repeat:
+            entry = self._repeats.get(key)
+            is_repeat = entry is not None
+            if entry is None and key in self._seen and len(self._repeats) < _REPEAT_TRACK_MAX:
+                entry = [1, data[:_LOG_SB_LIMIT], raw if len(data) <= _LOG_SB_LIMIT else b""]
+                self._repeats[key] = entry
+                is_repeat = True
+            if is_repeat and entry is not None:
+                entry[0] += 1
+                if direction == Direction.RECEIVED:
+                    self._handling_repeat = True
+                return False
+        if len(self._seen) < _REPEAT_TRACK_MAX:
+            self._seen.add(key)
+        self._record(direction, command, option, data, raw)
+        return True
+
+    def flush_repeats(self) -> None:
+        """Write one summary for each command repeated before login, then forget them (#1114).
+
+        Called when the client logs in and when the link closes; a second call does nothing.
+        """
+        repeats, self._repeats = self._repeats, {}
+        self._seen = set()
+        for (direction, command, option, _digest), (count, data, raw) in repeats.items():
+            self._record(direction, command, option, data, raw, count)
+
+    def _receive(
+        self, command: str, option: bytes, data: bytes, raw: bytes, *, record: bool = True
+    ) -> bool:
+        """Count and record a received command; False when it must be ignored (#1114).
+
+        Before login the ``PRELOGIN_NEGOTIATION_MAX + 1``-th command closes the link, logs one
+        warning, and from then on received negotiation on this writer is ignored. ``record`` False
+        counts the command without recording it (an SB that is dropped before login).
+        """
+        self._handling_repeat = False
+        if self.server and self.negotiation_limit_hit:
+            return False
+        if not self._tracking():
+            self._record(Direction.RECEIVED, command, option, data, raw)
+            return True
+        self._prelogin_count += 1
+        if self._prelogin_count > PRELOGIN_NEGOTIATION_MAX:
+            self.negotiation_limit_hit = True
+            logger.warning(
+                "A client link sent more than %d negotiation commands before logging in, "
+                "closing the connection",
+                PRELOGIN_NEGOTIATION_MAX,
+            )
+            self.close()
+            return False
+        if record:
+            self._note(Direction.RECEIVED, command, option, data, raw)
+        return True
 
     def send_iac(self, buf: bytes) -> None:
         """Record the negotiation in ``buf``, then send it."""
         if not self.is_closing():
             try:
                 for command, option, data, raw in parse_iac(buf):
-                    self._record(Direction.SENT, command, option, data, raw)
+                    self._note(Direction.SENT, command, option, data, raw)
             except Exception:
                 logger.exception("Could not parse sent telnet bytes")
         super().send_iac(buf)
@@ -314,7 +423,15 @@ class RecordingTelnetWriter(TelnetWriterUnicode):
 
     def handle_do(self, opt: bytes) -> bool:
         """Record a received DO, then let telnetlib3 answer."""
-        self._record(Direction.RECEIVED, "DO", opt, b"", IAC + DO + opt)
+        if not self._receive("DO", opt, b"", IAC + DO + opt):
+            return False
+        try:
+            return self._answer_do(opt)
+        finally:
+            self._handling_repeat = False
+
+    def _answer_do(self, opt: bytes) -> bool:
+        """Answer a received DO."""
         if self.server and len(opt) == 1 and opt[0] not in BUILTIN_OPTIONS:
             if not (self._telopt_claims(opt) and self._client_logged_in()):
                 # unclaimed, or the client has not logged in: refuse it (#703)
@@ -338,7 +455,15 @@ class RecordingTelnetWriter(TelnetWriterUnicode):
 
     def handle_dont(self, opt: bytes) -> None:
         """Record a received DONT, then let telnetlib3 handle it."""
-        self._record(Direction.RECEIVED, "DONT", opt, b"", IAC + DONT + opt)
+        if not self._receive("DONT", opt, b"", IAC + DONT + opt):
+            return
+        try:
+            self._answer_dont(opt)
+        finally:
+            self._handling_repeat = False
+
+    def _answer_dont(self, opt: bytes) -> None:
+        """Handle a received DONT."""
         claimed_on = self.server and self._telopt_claims(opt) and self.local_option.enabled(opt)
         super().handle_dont(opt)
         if claimed_on:
@@ -354,7 +479,15 @@ class RecordingTelnetWriter(TelnetWriterUnicode):
 
     def handle_will(self, opt: bytes) -> None:
         """Record a received WILL, then let telnetlib3 answer."""
-        self._record(Direction.RECEIVED, "WILL", opt, b"", IAC + WILL + opt)
+        if not self._receive("WILL", opt, b"", IAC + WILL + opt):
+            return
+        try:
+            self._answer_will(opt)
+        finally:
+            self._handling_repeat = False
+
+    def _answer_will(self, opt: bytes) -> None:
+        """Answer a received WILL."""
         self.peer_offered.add(opt)
         if self.server and len(opt) == 1 and opt[0] not in BUILTIN_OPTIONS:
             # the proxy never uses a claimable option from the client side (a claimed one is
@@ -376,7 +509,15 @@ class RecordingTelnetWriter(TelnetWriterUnicode):
 
     def handle_wont(self, opt: bytes) -> None:
         """Record a received WONT, then let telnetlib3 handle it."""
-        self._record(Direction.RECEIVED, "WONT", opt, b"", IAC + WONT + opt)
+        if not self._receive("WONT", opt, b"", IAC + WONT + opt):
+            return
+        try:
+            self._answer_wont(opt)
+        finally:
+            self._handling_repeat = False
+
+    def _answer_wont(self, opt: bytes) -> None:
+        """Handle a received WONT."""
         claimed_on = (
             not self.server and self._telopt_claims(opt) and self.remote_option.enabled(opt)
         )
@@ -390,29 +531,45 @@ class RecordingTelnetWriter(TelnetWriterUnicode):
         A claimed option goes to its plugin. An option outside ``BUILTIN_OPTIONS`` that no plugin
         owns is dropped with a debug log. Everything else goes to telnetlib3.
         """
-        if (
-            self.server
-            and buf
-            and len(buf[0]) == 1
-            and buf[0][0] not in BUILTIN_OPTIONS
-            and not self._client_logged_in()
-        ):
-            # options negotiated only after login: discard before it is recorded or dispatched
-            logger.debug(
-                "Dropped a subnegotiation: %s before the client logged in", name_option(buf[0])
-            )
-            buf.clear()
-            return
         try:
-            items = list(buf)
-            if items:
-                option = items[0]
-                payload = b"".join(items[1:])
-                escaped = payload.replace(IAC, IAC + IAC)
-                raw = IAC + SB + option + escaped + IAC + SE
-                self._record(Direction.RECEIVED, "SB", option, payload, raw)
+            if not self._receive_sb(buf):
+                return
+            self._dispatch_sb(buf)
+        finally:
+            self._handling_repeat = False
+
+    def _receive_sb(self, buf: collections.deque[bytes]) -> bool:
+        """Count and record a received SB; False when it was dropped or ignored."""
+        items = list(buf)
+        if not items:
+            return True
+        option = items[0]
+        payload = b"".join(items[1:])
+        raw = IAC + SB + option + payload.replace(IAC, IAC + IAC) + IAC + SE
+        # options negotiated only after login are counted, then discarded before they are
+        # recorded or dispatched
+        discard = (
+            bool(self.server)
+            and len(option) == 1
+            and option[0] not in BUILTIN_OPTIONS
+            and not self._client_logged_in()
+        )
+        try:
+            admitted = self._receive("SB", option, payload, raw, record=not discard)
         except Exception:
             logger.exception("Could not record a telnet subnegotiation")
+            admitted = True
+        if admitted and discard:
+            logger.debug(
+                "Dropped a subnegotiation: %s before the client logged in", name_option(option)
+            )
+        if not admitted or discard:
+            buf.clear()
+            return False
+        return True
+
+    def _dispatch_sb(self, buf: collections.deque[bytes]) -> None:
+        """Dispatch a received SB that was recorded."""
         if buf and self._telopt_claims(buf[0]):
             self._handle_telopt_sb(buf)
             return

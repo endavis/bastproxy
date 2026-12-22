@@ -197,6 +197,10 @@ class ClientConnection:
         except Exception:
             logger.exception("Could not start GMCP, MSDP and MSSP for client %s", self.uuid)
         WINDOW_SIZE.client_ready(self)
+        # one summary per command the client repeated before login (#1114)
+        flush = getattr(self.writer, "flush_repeats", None)
+        if flush is not None:
+            flush()
 
     @property
     def rows(self) -> int:
