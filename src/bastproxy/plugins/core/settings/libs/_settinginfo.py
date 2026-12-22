@@ -9,7 +9,6 @@ from typing import Any
 
 # 3rd Party
 # Project
-from bastproxy.libs.logger import register_secret_setting
 
 
 def stype_name(stype: Any) -> str:
@@ -34,8 +33,6 @@ class SettingInfo:
         # a secret setting's value is masked as ******** on the proxy and its value and
         # default are never given to the web client (#919)
         self.secret = kwargs.get("secret", False)
-        if self.secret:
-            register_secret_setting(name)
         self.aftersetmessage = kwargs.get("aftersetmessage", "")
         # optional callable taking the converted value; returns None or "" when
         # the value is valid, or an error message string when it is not

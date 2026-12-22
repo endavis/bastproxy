@@ -22,7 +22,7 @@ from bastproxy.libs import argp
 # Project
 from bastproxy.libs.api import API
 from bastproxy.libs.context import running_command
-from bastproxy.libs.logger import get_logger, log_to
+from bastproxy.libs.logger import TYPED_VALUE_MASK, get_logger, log_to
 from bastproxy.libs.records.tracking import tracking_actor
 
 from ._utils import CommandResult
@@ -74,6 +74,7 @@ class CommandClass:
         show_in_history: bool = True,
         shelp: str = "",
         literal_args: bool = False,
+        secret_args: bool | str = False,
         owner_id: str | None = None,
     ) -> None:
         self.name = name
@@ -88,6 +89,10 @@ class CommandClass:
         self.show_in_history = show_in_history
         # keep the argument string as typed: no args-modify event (#776)
         self.literal_args = literal_args
+        # which part of the argument string is secret (#1115): False for none, True for all
+        # of it, or the full name of an API called as ``api(arg_string) -> int | None`` that
+        # returns where the secret text starts
+        self.secret_args = secret_args
         self.full_cmd = self.api("plugins.core.commands:command.format")(self.plugin_id, name)
         self.short_help = shelp
         self.count = 0  # lifetime count, carried over when the plugin reloads
@@ -95,8 +100,44 @@ class CommandClass:
         self.stats = CommandStats()
         self.current_args: CmdArgsRecord | dict = {}
         self.current_arg_string = ""
+        self.current_arg_log = ""  # current_arg_string with the secret text masked
         self.last_run_start_time: datetime.datetime | None = None
         self.last_run_end_time: datetime.datetime | None = None
+
+    def secret_offset(self, arg_string: str) -> int | None:
+        """Return where the secret text starts in ``arg_string``, or None if there is none.
+
+        A command that declares an API for it, and that API is missing, raises or returns an
+        offset outside the string, has all of its arguments treated as secret.
+        """
+        if not self.secret_args:
+            return None
+        if self.secret_args is True:
+            return 0
+        try:
+            offset = self.api(self.secret_args)(arg_string)
+        except Exception as exc:
+            get_logger(self.plugin_id).error(
+                "Could not get the secret offset for command %s.%s: %s",
+                self.plugin_id,
+                self.name,
+                type(exc).__name__,
+            )
+            return 0
+        if offset is None:
+            return None
+        if isinstance(offset, bool) or not isinstance(offset, int):
+            return 0
+        if offset < 0 or offset > len(arg_string):
+            return 0
+        return offset
+
+    def masked_args(self, arg_string: str) -> str:
+        """Return ``arg_string`` with the secret text replaced by a mask, for logs and replies."""
+        offset = self.secret_offset(arg_string)
+        if offset is None or not arg_string[offset:].strip():
+            return arg_string
+        return f"{arg_string[:offset]}{TYPED_VALUE_MASK}"
 
     def _log_targets(self) -> list[str]:
         """Return the logger ids for this command: owner, host, then the commands plugin."""
@@ -114,12 +155,15 @@ class CommandClass:
         """
         prev_args = self.current_args
         prev_string = self.current_arg_string
+        prev_log = self.current_arg_log
         self.current_arg_string = arg_string
+        self.current_arg_log = self.masked_args(arg_string)
         try:
             yield
         finally:
             self.current_args = prev_args
             self.current_arg_string = prev_string
+            self.current_arg_log = prev_log
             self.api("plugins.core.commands:command.current.set")(None)
 
     def run(self, arg_string: str = "", format: bool = False) -> CommandRunResult:
@@ -127,7 +171,7 @@ class CommandClass:
         self.last_run_start_time = datetime.datetime.now(datetime.UTC)
         with self._run_state(arg_string):
             message: list[str] = []
-            command_ran = f"{self.full_cmd} {arg_string}"
+            command_ran = f"{self.full_cmd} {self.current_arg_log}"
             get_logger(self.plugin_id).debug("running %s", command_ran)
 
             parsed = self.parse_args(arg_string)
@@ -219,11 +263,11 @@ class CommandClass:
                 logging.ERROR,
                 "Error formatting the output of command: %s %s",
                 self.full_cmd,
-                self.current_arg_string,
+                self.current_arg_log,
                 exc_info=True,
             )
             success = False
-            message = [f"Error running command: {self.full_cmd} {self.current_arg_string}"]
+            message = [f"Error running command: {self.full_cmd} {self.current_arg_log}"]
             return_value = "could not format output"
         return CommandRunResult(success, message, return_value)
 
@@ -247,6 +291,9 @@ class CommandClass:
                 [f"@RError: arguments are longer than {MAX_ARGUMENT_LENGTH} characters@w"],
             )
 
+        masked = self.masked_args(arg_string)
+        has_secret = masked != arg_string
+
         # split it with shlex
         split_args_list = []
         args: argparse.Namespace | dict[str, Any] = {}
@@ -266,7 +313,7 @@ class CommandClass:
                     "Error parsing args for command %s.%s %s - %s",
                     self.plugin_id,
                     self.name,
-                    arg_string,
+                    masked,
                     exc.args[0],
                 )
                 return ParsedArgs(False, args, fail_message)
@@ -279,7 +326,9 @@ class CommandClass:
         try:
             args = self.arg_parser.parse_args(split_args_list)
         except argp.ArgumentError as exc:
-            fail_message = [f"@RError: {exc.message}@w", ""]
+            # the message of a command with a secret could repeat the typed words
+            reason = "could not parse the arguments" if has_secret else exc.message
+            fail_message = [f"@RError: {reason}@w", ""]
             fail_message.extend(self.arg_parser.format_help().splitlines())
             log_to(
                 self._log_targets(),
@@ -287,8 +336,8 @@ class CommandClass:
                 "Error parsing args for command %s.%s %s - %s",
                 self.plugin_id,
                 self.name,
-                arg_string,
-                exc.message,
+                masked,
+                reason,
             )
             return ParsedArgs(False, args, fail_message)
 
@@ -357,12 +406,15 @@ class CommandClass:
                         command_line_length,
                         filler_color=header_color,
                     ),
-                    f"{command_indent_string}{self.full_cmd} {self.current_arg_string}",
+                    f"{command_indent_string}{self.full_cmd} {self.current_arg_log}",
                 )
             )
+            has_secret = self.current_arg_log != self.current_arg_string
             if arg_message := [
                 f"@G{item}@w: {
-                    'Not Specified' if self.current_args[item] is None else self.current_args[item]
+                    'Not Specified'
+                    if self.current_args[item] is None
+                    else (TYPED_VALUE_MASK if has_secret else self.current_args[item])
                 }"
                 for item in self.current_args
                 if item not in ["help"]

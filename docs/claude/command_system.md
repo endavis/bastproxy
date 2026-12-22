@@ -244,8 +244,17 @@ Marks a method as a command:
     shelp="Short help text",    # One-line help
     autoadd=True,               # False: do not register at load (add with command.add.by.func, force=True)
     literal_args=True,          # keep the argument string as typed: no args-modify event (#776)
+    secret_args=True,           # the arguments are secret: the data log shows a mask (#1115)
 )
 ```
+
+`secret_args` is `False` (none), `True` (the whole argument string) or the full name of an API called as
+`api(arg_string) -> int | None` that returns where the secret text starts (`None` for none). The data log, the
+`Full Command Line` and `Arguments` rows of the reply, and the command's own log lines show `********` from there on.
+`plugins.core.commands:command.secret.offset.get(line, declared_only=False)` splits a typed line on the command
+separator, resolves each segment with the lookup `find_command` uses, and returns the earliest offset. A line
+that starts with the prefix but resolves to no command has its arguments masked too. A missing or failing
+declared API masks all of the arguments.
 
 There are no default commands: typing only the plugin shows its help (#862).
 

@@ -114,6 +114,7 @@ jobs:
               bastproxy.libs.state.*
               bastproxy.libs.textwidth.*
               bastproxy.libs.timing.*
+              bastproxy.libs.typedline.*
               bastproxy.libs.validators.*
               bastproxy.plugins._baseplugin.*
               bastproxy.plugins.debug.*

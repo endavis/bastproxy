@@ -42,6 +42,7 @@ Rejected alternatives:
 - Issue #919: serve plugin settings, commands and help as data for the web client
 - Issue #1017: let settings declare their allowed values (`choices`) and send them to the web client
 - Issue #1019: let plugins add view tabs to their Plugin window, starting with an API tab
+- Issue #1115: a command declares which of its arguments are secret, so the data log masks them (the `set` command now uses it instead of a name list)
 
 ## Related Documentation
 

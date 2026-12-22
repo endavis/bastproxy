@@ -23,7 +23,12 @@ SETTINGS_INIT_API = "plugins.core.settings:setting.initialize.for.plugin"
 
 
 class Settings(Protocol):
-    @AddCommand(group="Base", name="set", show_in_history=False)
+    @AddCommand(  # nosec B106  # secret_args names an API, it is not a password
+        group="Base",
+        name="set",
+        show_in_history=False,
+        secret_args="plugins.core.settings:setting.secret.offset.get",
+    )
     @AddParser(
         formatter_class=argp.RawDescriptionHelpFormatter,
         description=textwrap.dedent(

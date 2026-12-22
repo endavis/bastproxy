@@ -283,6 +283,8 @@ Settings system listens to:
 
 ## Commands
 
+`set` and `pset` declare `secret_args` with `plugins.core.settings:setting.secret.offset.get`, so a value typed for a secret setting is masked in the data log. The value is masked when any plugin has a secret setting of that name or no plugin has a setting of that name (#1115).
+
 ### List Settings
 ```
 #bp.settings.list [search] [-p plugin]

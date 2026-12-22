@@ -18,7 +18,7 @@ from typing import Any, cast
 from uuid import uuid4
 
 from bastproxy.libs.api import API
-from bastproxy.libs.logger import echo_off_placeholder, get_logger, redact_typed_setting
+from bastproxy.libs.logger import echo_off_placeholder, get_logger
 from bastproxy.libs.net import mxp
 from bastproxy.libs.net.naws import DEFAULT_ROWS, WINDOW_SIZE
 from bastproxy.libs.outputlink import apply_links
@@ -28,6 +28,7 @@ from bastproxy.libs.records import (
     Originated,
     ProcessDataToMud,
 )
+from bastproxy.libs.typedline import typed_line_for_log
 
 from ._tls import LOGGER_NAME
 from ._ws import (
@@ -308,7 +309,7 @@ class SocketClient:
             self.data_logger.info(
                 "%-12s : %s",
                 "client_read",
-                echo_off_placeholder(part) if echo_off else redact_typed_setting(part),
+                echo_off_placeholder(part) if echo_off else typed_line_for_log(self.api, part),
             )
             WINDOW_SIZE.client_input(self)
             line = NetworkDataLine(part, originated=Originated.CLIENT)
