@@ -65,12 +65,7 @@ from bastproxy.libs.auth import (
     client_bucket,
     is_loopback_address,
 )
-from bastproxy.libs.logger import (
-    echo_off_placeholder,
-    get_logger,
-    input_placeholder,
-    redact_typed_setting,
-)
+from bastproxy.libs.logger import echo_off_placeholder, get_logger, input_placeholder
 from bastproxy.libs.net import mxp, telnet
 from bastproxy.libs.net.address import format_address, local_port
 from bastproxy.libs.net.naws import WINDOW_SIZE
@@ -83,6 +78,7 @@ from bastproxy.libs.records import (
     ProcessDataToMud,
     SendDataDirectlyToClient,
 )
+from bastproxy.libs.typedline import typed_line_for_log
 
 logger = get_logger(__name__)
 
@@ -575,7 +571,7 @@ class ClientConnection:
             elif echo_off:
                 logged_inp = echo_off_placeholder(inp)
             else:
-                logged_inp = redact_typed_setting(inp)
+                logged_inp = typed_line_for_log(self.api, inp)
             logger.debug("client_read - Raw received data in client_read : %s", logged_inp)
             logger.debug("client_read - inp type = %s", type(inp))
             self.data_logger.info("%-12s : %s", "client_read", logged_inp)

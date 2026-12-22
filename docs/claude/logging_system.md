@@ -113,6 +113,10 @@ Masked: every line sent while the MUD has WILL ECHO in effect. Nothing on the wi
 
 Not masked: telnet commands sent to the MUD; lines read before the MUD negotiates echo, which are logged as typed; and lines after the MUD sends WONT ECHO.
 
+## Secret command arguments
+
+A command that takes a secret declares `secret_args` (see [Command System](command_system.md#command-decorators)). `typed_line_for_log` in `src/bastproxy/libs/typedline.py` asks `plugins.core.commands:command.secret.offset.get` where the secret text starts and writes the text before it followed by `********`. Telnet input (`client_read`) and web input (`handle_input`) share it, so a line is logged the same way on both. A line that holds the command prefix, when the commands plugin cannot answer, is logged as `<input not checked, N chars>`. Only the log changes: the line sent on is as typed.
+
 ## Log files
 
 The old proxy wrote each log type to its own file and zipped rotated files into an archive. The migration dropped both without recording a decision; #779 restores them and #783 settles the networkdata log.

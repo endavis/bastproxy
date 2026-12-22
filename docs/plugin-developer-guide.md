@@ -543,6 +543,21 @@ plugin (`src/bastproxy/plugins/core/commands/plugin/_commands.py`):
 Details: [command execution flow](claude/command_system.md#command-execution-flow) and
 [decorators](claude/command_system.md#command-decorators).
 
+### I want a command that takes a password
+
+Declare the argument secret so the data log and the reply show `********` instead of it:
+
+```python
+@AddCommand(name="setpw", show_in_history=False, secret_args=True)
+@AddArgument("value", help="the new password", nargs="?", default="")
+def _command_setpw(self) -> CommandResult:
+    ...
+```
+
+`secret_args=True` masks the whole argument string. When only part is secret, give the full name of an API
+that takes the argument string and returns the index where the secret text starts, or `None`. The
+`set` command does this with `secret_args="plugins.core.settings:setting.secret.offset.get"`.
+
 ## Storing data in SQLite
 
 A plugin gets a SQLite database from the sqldb plugin with one API call. Pass plain data: dicts for

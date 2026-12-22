@@ -23,6 +23,7 @@ from bastproxy.libs.persistentdict import PersistentDict, check_serializable
 from bastproxy.plugins._baseplugin import BasePlugin, RegisterPluginHook
 from bastproxy.plugins.core.commands import AddArgument, AddCommand, AddParser, CommandResult
 from bastproxy.plugins.core.events import RegisterToEvent
+from bastproxy.plugins.core.settings.libs._secretargs import secret_value_offset
 from bastproxy.plugins.core.settings.libs._settinginfo import (
     SettingInfo,
     SettingValidationError,
@@ -548,7 +549,12 @@ class SettingsPlugin(BasePlugin):
         message.extend(plugin_message)
         return CommandResult(True, message)
 
-    @AddCommand(group="Settings", name="pset", show_in_history=False)
+    @AddCommand(  # nosec B106  # secret_args names an API, it is not a password
+        group="Settings",
+        name="pset",
+        show_in_history=False,
+        secret_args="plugins.core.settings:setting.secret.offset.get",
+    )
     @AddParser(
         formatter_class=argp.RawDescriptionHelpFormatter,
         description=textwrap.dedent(
@@ -584,6 +590,30 @@ class SettingsPlugin(BasePlugin):
                 args["name"], args["value"], args["plugin"]
             )
         return CommandResult(success, message)
+
+    @AddAPI(
+        "setting.secret.offset.get",
+        description="get where the value starts in set arguments for a secret setting",
+    )
+    def _api_setting_secret_offset_get(self, arg_string: str) -> int | None:
+        """Return where the value starts in the arguments of ``set``/``pset``, or None.
+
+        The value is secret when any plugin has a secret setting of that name, or no plugin
+        has a setting of that name.
+
+        @Yarg_string@w = the argument string typed after the command
+        """
+
+        def is_secret_name(name: str) -> bool:
+            known = False
+            for infos in self.settings_info.values():
+                if (info := infos.get(name)) is not None:
+                    known = True
+                    if info.secret:
+                        return True
+            return not known
+
+        return secret_value_offset(arg_string, is_secret_name)
 
     @AddAPI(
         "setting.set.from.user",

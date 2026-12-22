@@ -103,6 +103,8 @@ class Env:
         self.events: list[tuple[str, dict[str, Any]]] = []
         self.sent_to_mud: list[NetworkDataLine] = []
         self.echo_off = False
+        self.secret_check_fails = False
+        self.secret_text = ""  # the text the stand-in offset API reports as secret
         self.stub = types.SimpleNamespace(
             clients={}, plugin_id="plugins.core.clients", api=self._plugin_api
         )
@@ -115,6 +117,15 @@ class Env:
         self.events.append((name, kwargs))
         if name.endswith("to_mud_data_modify"):
             self.sent_to_mud.extend(kwargs.get("data_list", []))
+
+    def secret_offset(self, line: str, declared_only: bool = False) -> int | None:
+        """Report where ``secret_text`` starts in the line, as the commands plugin would."""
+        if self.secret_check_fails:
+            raise RuntimeError(line)
+        if not self.secret_text:
+            return None
+        found = line.find(self.secret_text)
+        return found if found >= 0 else None
 
     @property
     def clients(self) -> dict[str, Any]:
@@ -154,6 +165,10 @@ def env() -> Iterator[Env]:
         ),
         "plugins.core.utils:timedelta.to.string": lambda a, b: "1s",
         "plugins.core.proxy:mud.connection.get": mud_get,
+        "plugins.core.commands:command.prefix.get": lambda: "#bp",
+        "plugins.core.commands:command.secret.offset.get": lambda line, declared_only=False: (
+            holder.secret_offset(line, declared_only)
+        ),
     }
     saved = {name: API._class_api.get(name) for name in stand_ins}
     api = API("test844")
@@ -996,14 +1011,23 @@ async def test_input_is_logged_masked_while_echo_is_off(env: Env) -> None:
     sockets.close()
 
 
-async def test_input_for_a_secret_setting_is_logged_masked(env: Env) -> None:
-    from bastproxy.libs.logger import register_secret_setting
-
-    register_secret_setting("webtoken")
+async def test_input_with_secret_text_is_logged_masked(env: Env) -> None:
+    env.secret_text = "tk_WEB_do_not_log"
     sockets, _sock, client = _open(env)
     with _collect(client) as handler:
         client.handle_input({"text": "#bp.client.ntfy.set webtoken tk_WEB_do_not_log"})
     assert len(handler.messages) == 1
     assert "tk_WEB_do_not_log" not in handler.messages[0]
     assert handler.messages[0].endswith("#bp.client.ntfy.set webtoken ********")
+    sockets.close()
+
+
+async def test_input_is_logged_masked_when_the_secret_check_fails(env: Env) -> None:
+    env.secret_check_fails = True
+    sockets, _sock, client = _open(env)
+    with _collect(client) as handler:
+        client.handle_input({"text": "#bp.core.ssc.proxypw tk_WEB_do_not_log"})
+    assert len(handler.messages) == 1
+    assert "tk_WEB_do_not_log" not in handler.messages[0]
+    assert handler.messages[0].endswith("<input not checked, 38 chars>")
     sockets.close()

@@ -12,6 +12,7 @@ import dataclasses
 import functools
 import json
 import logging
+import re
 import types
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -147,6 +148,21 @@ class CommandLookup:
     message: list[str] | str
 
 
+@dataclasses.dataclass(slots=True)
+class _Resolved:
+    """How a typed command line resolved, from `_resolve_command`.
+
+    ``kind`` is one of ``prefix_only``, ``bad_package``, ``bad_plugin``, ``bare_plugin``,
+    ``no_command`` or ``found``. The other fields are filled as far as the lookup got.
+    """
+
+    kind: str
+    command_str: str
+    split: CommandSplit | None = None
+    command_token: str = ""
+    command: CommandClass | None = None
+
+
 def _help_tokenize(api: Callable[[str], Callable[..., Any]], text: str) -> list[tuple[str, str]]:
     """Split help text into ``(raw, visible)`` pairs for the help formatter.
 
@@ -184,6 +200,62 @@ def execute_line(
         show_in_history=show_in_history,
         client_id=client_id,
     )()
+
+
+def _resolve_command(plugin: "CommandsPlugin", command_line: str) -> _Resolved:
+    """Resolve a typed line to a command, without building any help page.
+
+    `find_command` and `command.secret.offset.get` both use it, so the line the log
+    treats as a command is the line the dispatcher runs.
+    """
+    get_logger(plugin.plugin_id).debug("find_command: %s", command_line)
+
+    commandprefix = plugin.api("plugins.core.settings:setting.get")(plugin.plugin_id, "cmdprefix")
+    # the prefix matches in any case (#782); rewrite it to the configured case
+    command_str = normalize_command_prefix(command_line, commandprefix)
+
+    if command_str in [
+        commandprefix,
+        f"{commandprefix}.",
+        f"{commandprefix}.plugins",
+        f"{commandprefix}.plugins.",
+    ]:
+        return _Resolved("prefix_only", command_str)
+
+    # split the string into the command and the command_args
+    split = plugin.find_command_split_command_string(command_str)
+
+    if not split.found:
+        if split.error == "Bad Package":
+            return _Resolved("bad_package", command_str, split)
+        if split.error == "Bad Plugin":
+            return _Resolved("bad_plugin", command_str, split)
+
+    get_logger(plugin.plugin_id).debug(
+        "%s %s %s %s", split.found, split.package, split.plugin, split.error
+    )
+
+    # get all the pieces of the command
+    temp_package = split.parts[0]
+    get_logger(plugin.plugin_id).debug("temp_package=%r", temp_package)
+    temp_command = split.parts[2] if len(split.parts) > 2 else ""
+    # try and find the command
+    command_data = plugin.api(f"{plugin.plugin_id}:command.data.get")(split.plugin)
+    command_list = list(command_data.keys())
+    get_logger(plugin.plugin_id).debug("command_list=%r", command_list)
+    get_logger(plugin.plugin_id).debug("temp_command=%r", temp_command)
+
+    if temp_command == "":
+        return _Resolved("bare_plugin", command_str, split)
+
+    new_command = plugin.api("plugins.core.fuzzy:string.match.best")(
+        temp_command, tuple(command_list), scorer="token_set_ratio"
+    )
+
+    if not new_command:
+        return _Resolved("no_command", command_str, split, temp_command)
+
+    return _Resolved("found", command_str, split, temp_command, command_data[new_command])
 
 
 class CommandsPlugin(BasePlugin):
@@ -1403,75 +1475,123 @@ class CommandsPlugin(BasePlugin):
 
     def find_command(self, command_line: str) -> CommandLookup:
         """Find a command from the client."""
-        message: list[str] = []
-        get_logger(self.plugin_id).debug("find_command: %s", command_line)
+        resolved = _resolve_command(self, command_line)
+        split = resolved.split
+        command_str = resolved.command_str
 
-        # copy the command
-        command = command_line
-
-        commandprefix = self.api("plugins.core.settings:setting.get")(self.plugin_id, "cmdprefix")
-        # the prefix matches in any case (#782); rewrite it to the configured case
-        command_str = normalize_command_prefix(command, commandprefix)
-
-        if command_str in [
-            commandprefix,
-            f"{commandprefix}.",
-            f"{commandprefix}.plugins",
-            f"{commandprefix}.plugins.",
-        ]:
+        if resolved.kind == "prefix_only":
             return CommandLookup(None, "", False, "Proxy Help", self.find_command_only_prefix())
-
-        # split the string into the command and the command_args
-        split = self.find_command_split_command_string(command_str)
-
-        if not split.found:
-            if split.error == "Bad Package":
+        if split is not None:
+            if resolved.kind == "bad_package":
                 # did not get a package, so output the list of packages
                 output = self.error_package_not_found(split.parts[0])
                 return CommandLookup(None, "", False, command_str, output)
-            if split.error == "Bad Plugin":
+            if resolved.kind == "bad_plugin":
                 # did not get a plugin, so output the list of plugins in the package
                 output = self.error_plugin_not_found(split.parts[1], split.package)
                 return CommandLookup(None, "", False, command_str, output)
-
-        get_logger(self.plugin_id).debug(
-            "%s %s %s %s", split.found, split.package, split.plugin, split.error
-        )
-
-        # get all the pieces of the command
-        temp_package = split.parts[0]
-        get_logger(self.plugin_id).debug("temp_package=%r", temp_package)
-        temp_command = split.parts[2] if len(split.parts) > 2 else ""
-        # try and find the command
-        command_data = self.api(f"{self.plugin_id}:command.data.get")(split.plugin)
-        command_list = list(command_data.keys())
-        get_logger(self.plugin_id).debug("command_list=%r", command_list)
-        get_logger(self.plugin_id).debug("temp_command=%r", temp_command)
-
-        if temp_command == "":
-            # a bare plugin shows its help, whatever arguments follow (#733, #862)
-            output = self.error_command_not_found_in_plugin(split.plugin, "")
-            return CommandLookup(None, "", False, command_str, output)
-
-        new_command = self.api("plugins.core.fuzzy:string.match.best")(
-            temp_command, tuple(command_list), scorer="token_set_ratio"
-        )
-
-        if not new_command:
-            # did not get a command, so output the list of commands in the plugin
-            output = self.error_command_not_found_in_plugin(split.plugin, temp_command)
-            return CommandLookup(None, "", False, command_str, output)
+            if resolved.kind == "bare_plugin":
+                # a bare plugin shows its help, whatever arguments follow (#733, #862)
+                output = self.error_command_not_found_in_plugin(split.plugin, "")
+                return CommandLookup(None, "", False, command_str, output)
+            if resolved.kind == "no_command":
+                # did not get a command, so output the list of commands in the plugin
+                output = self.error_command_not_found_in_plugin(
+                    split.plugin, resolved.command_token
+                )
+                return CommandLookup(None, "", False, command_str, output)
 
         # got it all
-        command_item = command_data[new_command]
+        command_item = resolved.command
+        if command_item is None or split is None:
+            raise RuntimeError("a resolved command has no command")
 
         return CommandLookup(
             command_item,
             split.args,
             command_item.show_in_history,
             f"found {command_item.full_cmd}",
-            message,
+            [],
         )
+
+    @AddAPI(
+        "command.secret.offset.get",
+        description="get where the secret text starts in a typed line, or None",
+    )
+    def _api_command_secret_offset_get(self, line: str, declared_only: bool = False) -> int | None:
+        """Return the index in ``line`` where its secret text starts, or None.
+
+        The line is split on the command separator as the dispatcher splits it, and each
+        segment that starts with the command prefix is resolved with the dispatcher's own
+        lookup. The earliest offset wins, and the log masks everything from there on.
+
+        @Yline@w           = the typed line
+        @Ydeclared_only@w  = only count a segment that resolves to a command that declares a
+                             secret argument, not one that resolves to no command
+        """
+        commandprefix = self.api("plugins.core.settings:setting.get")(self.plugin_id, "cmdprefix")
+        text = line.rstrip("\r\n")
+        regex = self.api.command_split_regex
+        starts = [0]
+        if regex:
+            starts.extend(match.end() for match in re.finditer(regex, text))
+        ends = [*starts[1:], len(text)]
+        for start, end in zip(starts, ends, strict=True):
+            segment = text[start:end]
+            if not starts_with_command_prefix(segment, commandprefix):
+                continue
+            offset = self._segment_secret_offset(segment, commandprefix, declared_only)
+            if offset is not None:
+                return start + offset
+        return None
+
+    def _segment_secret_offset(
+        self, segment: str, commandprefix: str, declared_only: bool
+    ) -> int | None:
+        """Return the secret offset inside one segment, or None."""
+        stripped = segment.lstrip()
+        lead = len(segment) - len(stripped)
+        resolved = _resolve_command(self, stripped)
+        word = stripped.split(" ", 1)[0]
+        if resolved.kind in ("prefix_only", "bare_plugin"):
+            return None
+        command = resolved.command
+        if command is not None and resolved.split is not None:
+            if not command.secret_args:
+                return None
+            # the matcher accepts words longer than the name; keep the typed word only
+            # when the resolved name starts with it, otherwise mask from the name on
+            if not self._word_is_plain(word, resolved, command, commandprefix):
+                return lead + self._component_start(word, resolved, commandprefix)
+            args = resolved.split.args
+            inner = command.secret_offset(args)
+            if inner is None or not args[inner:].strip():
+                return None
+            return lead + len(word) + 1 + inner
+        if declared_only:
+            return None
+        # no command: keep the word as typed and mask what follows it
+        if not stripped[len(word) + 1 :].strip():
+            return None
+        return lead + len(word) + 1
+
+    @staticmethod
+    def _component_start(word: str, resolved: _Resolved, commandprefix: str) -> int:
+        """Return where the command name part of the typed ``word`` starts."""
+        rest = word.removeprefix(commandprefix).removeprefix(".")
+        base = len(word) - len(rest)
+        pieces = rest.split(".")
+        index = 2 if pieces[0] != "plugins" else 3
+        index = min(index, len(pieces) - 1)
+        return base + sum(len(piece) + 1 for piece in pieces[:index])
+
+    def _word_is_plain(
+        self, word: str, resolved: _Resolved, command: CommandClass, commandprefix: str
+    ) -> bool:
+        """Return True when ``word`` ends with a typed command name that the name starts with."""
+        start = self._component_start(word, resolved, commandprefix)
+        typed = word[start:]
+        return bool(typed) and command.name.startswith(typed)
 
     def find_command_split_command_string(self, command_str: str) -> CommandSplit:
         """Split a command string into its parts."""
@@ -1578,9 +1698,12 @@ class CommandsPlugin(BasePlugin):
                         savedata=False,
                     )
 
+                shown_args = (
+                    command_item.masked_args(command_args) if command_item else command_args
+                )
                 event_record.addupdate(
                     UpdateFlag.INFO,
-                    f"find_command returned {notes}, arg string: '{command_args}'",
+                    f"find_command returned {notes}, arg string: '{shown_args}'",
                     savedata=False,
                 )
 

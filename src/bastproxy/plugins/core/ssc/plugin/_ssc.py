@@ -53,7 +53,7 @@ class SSC:
 
         return self.default
 
-    @AddCommand(name="{name}", show_in_history=False)
+    @AddCommand(name="{name}", show_in_history=False, secret_args=True)
     @AddParser(description="set the {desc}")
     @AddArgument("value", help="the new {desc}", default="", nargs="?")
     def _command_setssc(self) -> CommandResult:
