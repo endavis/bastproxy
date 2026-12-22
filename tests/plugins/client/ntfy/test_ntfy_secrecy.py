@@ -74,14 +74,14 @@ def deliver(notify: Any) -> int:
 def test_successful_send_hides_token_but_sends_it(
     wired: Any, caplog: pytest.LogCaptureFixture
 ) -> None:
-    with patch.object(ntfy_lib.urllib.request, "urlopen", return_value=ok_response()) as urlopen:
+    with patch.object(ntfy_lib._OPENER, "open", return_value=ok_response()) as urlopen:
         assert deliver(wired) == 1
     assert urlopen.call_args.args[0].get_header("Authorization") == f"Bearer {TOKEN}"
     assert TOKEN not in caplog.text
 
 
 def test_failing_send_hides_token(wired: Any, caplog: pytest.LogCaptureFixture) -> None:
-    with patch.object(ntfy_lib.urllib.request, "urlopen", side_effect=leaking_http_error()):
+    with patch.object(ntfy_lib._OPENER, "open", side_effect=leaking_http_error()):
         assert deliver(wired) == 1
     assert "401" in caplog.text
     assert TOKEN not in caplog.text
@@ -89,7 +89,7 @@ def test_failing_send_hides_token(wired: Any, caplog: pytest.LogCaptureFixture) 
 
 def test_publish_exception_text_hides_token() -> None:
     with (
-        patch.object(ntfy_lib.urllib.request, "urlopen", side_effect=leaking_http_error()),
+        patch.object(ntfy_lib._OPENER, "open", side_effect=leaking_http_error()),
         pytest.raises(NtfyError) as info,
     ):
         publish_ntfy("https://ntfy.example.test", "my_topic", "T", "M", 3, [], TOKEN)
@@ -104,7 +104,7 @@ def test_test_command_success_hides_token(caplog: pytest.LogCaptureFixture) -> N
     stub.publish = publish_ntfy
     with (
         patch.object(_ntfy, "log_to", spy_log),
-        patch.object(ntfy_lib.urllib.request, "urlopen", return_value=ok_response()) as urlopen,
+        patch.object(ntfy_lib._OPENER, "open", return_value=ok_response()) as urlopen,
     ):
         result, sent = run_test_command(stub)
     assert urlopen.call_args.args[0].get_header("Authorization") == f"Bearer {TOKEN}"
@@ -118,7 +118,7 @@ def test_test_command_failure_hides_token(caplog: pytest.LogCaptureFixture) -> N
     stub.publish = publish_ntfy
     with (
         patch.object(_ntfy, "log_to", spy_log),
-        patch.object(ntfy_lib.urllib.request, "urlopen", side_effect=leaking_http_error()),
+        patch.object(ntfy_lib._OPENER, "open", side_effect=leaking_http_error()),
     ):
         result, sent = run_test_command(stub)
     assert sent and sent[0].startswith("ntfy test failed:")

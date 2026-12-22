@@ -62,4 +62,6 @@ To use your own server or a token:
 
 A failed send is logged as a warning that names the server host, never the topic or the token. The test command shows the same text to you.
 
+A server that answers with a redirect (HTTP 301, 302, 303, 307 or 308) is an error, and the redirect is not followed. The error names the status and the host the server pointed to. Set the `server` setting to the address the redirect leads to.
+
 Related: [Notifications](../notify.md).
