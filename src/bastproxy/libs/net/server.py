@@ -123,6 +123,20 @@ class CustomTelnetServer(telnetlib3.TelnetServer):
         super().connection_made(transport)
         PROTOCOLS.telopt.attach(self.writer)
 
+    def _limit_hit(self) -> bool:
+        """True once the writer closed the link for too many negotiation commands (#1114)."""
+        return getattr(getattr(self, "writer", None), "negotiation_limit_hit", False) is True
+
+    def connection_lost(self, exc: Exception | None) -> None:
+        """Write the summaries of the negotiation repeated before login, then close (#1114)."""
+        writer = getattr(self, "writer", None)
+        if writer is not None:
+            try:
+                writer.flush_repeats()
+            except Exception:
+                logger.exception("Could not summarise the negotiation of a closed client link")
+        super().connection_lost(exc)
+
     def begin_advanced_negotiation(self) -> None:
         """Begin advanced negotiation with a newly connected client.
 
@@ -209,7 +223,7 @@ class CustomTelnetServer(telnetlib3.TelnetServer):
         after a started stream, which are compressed; otherwise ``b""``. A start requested
         while a stream is already open is cleared.
         """
-        while data and not self.mccp3_failed:
+        while data and not self.mccp3_failed and not self._limit_hit():
             if data[:1] == SE:
                 end = 1
             else:
@@ -273,7 +287,7 @@ class CustomTelnetServer(telnetlib3.TelnetServer):
         plain again.
         """
         self._mccp3_budget = MCCP3_MAX_INFLATED_CHUNK
-        while data and not self.mccp3_failed:
+        while data and not self.mccp3_failed and not self._limit_hit():
             if self._mccp3_inflater is None:
                 data = self._feed_pieces(data)
             else:
@@ -288,7 +302,12 @@ class CustomTelnetServer(telnetlib3.TelnetServer):
         that, telnetlib3 sets ``_advanced`` itself on the chunk that qualifies, so this does
         nothing for a fast client. ``_advanced`` is a private telnetlib3 name (canary test).
         """
-        if self._advanced or self.mccp3_failed or not self.negotiation_should_advance():
+        if (
+            self._advanced
+            or self.mccp3_failed
+            or self._limit_hit()
+            or not self.negotiation_should_advance()
+        ):
             return
         self._advanced = True
         asyncio.get_running_loop().call_soon(self.begin_advanced_negotiation)
