@@ -1735,7 +1735,7 @@ class CommandsPlugin(BasePlugin):
                         reply = NetworkData(
                             result.message, owner_id="run_internal_command_from_event"
                         )
-                        if command_item.last_mask_log is True:
+                        if command_item.secret_reply is True:
                             # the lines keep the flag through formatting and sending
                             for reply_line in reply:
                                 reply_line.mask_log = True

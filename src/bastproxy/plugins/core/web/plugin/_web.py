@@ -29,7 +29,6 @@ from bastproxy.plugins.core.commands import (
     AddCommand,
     AddParser,
     CommandResult,
-    MaskedCommandResult,
 )
 from bastproxy.plugins.core.events import RegisterToEvent
 from bastproxy.plugins.core.web.libs._auth import FormTokens
@@ -852,21 +851,21 @@ class WebPlugin(BasePlugin):
         event_record = self.api("plugins.core.events:event.current.record.get")()
         self.requests.remove(event_record["plugin_id"])
 
-    @AddCommand(show_in_history=False)
+    # the link is a login credential: the data log gets a placeholder, not the link
+    @AddCommand(show_in_history=False, secret_reply=True)
     @AddParser(description="get a one-time link that logs a browser in")
     def _command_login(self) -> CommandResult:
         """Give a login link; it works once and expires after 5 minutes."""
         success, message = _login_reply(self, view_only=False)
-        # the link is a login credential: the data log gets a placeholder, not the link
-        return MaskedCommandResult(success, message)
+        return CommandResult(success, message)
 
-    @AddCommand(show_in_history=False)
+    # the link is a login credential: the data log gets a placeholder, not the link
+    @AddCommand(show_in_history=False, secret_reply=True)
     @AddParser(description="get a one-time link that logs a browser in view-only")
     def _command_viewlogin(self) -> CommandResult:
         """Give a view-only login link; it works once and expires after 5 minutes."""
         success, message = _login_reply(self, view_only=True)
-        # the link is a login credential: the data log gets a placeholder, not the link
-        return MaskedCommandResult(success, message)
+        return CommandResult(success, message)
 
     @AddParser(description="end every web session")
     def _command_logout(self) -> CommandResult:

@@ -35,14 +35,6 @@ class CommandResult:
     message: list[str] | str = field(default_factory=list)
 
 
-@dataclass(slots=True)
-class MaskedCommandResult(CommandResult):
-    """A command result whose output must stay out of the network data log.
-
-    The lines are still shown to the client; the data log gets a length placeholder.
-    """
-
-
 class CommandFuncData:
     def __init__(self) -> None:
         self.command: dict[str, Any] = {"autoadd": True, "kwargs": {}}

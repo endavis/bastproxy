@@ -12,7 +12,6 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from bastproxy import __version__
-from bastproxy.plugins.core.commands import MaskedCommandResult
 from bastproxy.plugins.core.web.libs._store import SessionStore
 from bastproxy.plugins.core.web.plugin._web import WebPlugin
 
@@ -240,9 +239,9 @@ async def test_logout_reports_one_dropped_link_in_the_singular(stub: Any) -> Non
     assert WebPlugin._command_logout(stub).message[1] == "dropped 1 unused login link"
 
 
-def test_login_replies_ask_for_a_masked_log(stub: Any) -> None:
-    assert isinstance(WebPlugin._command_login(stub), MaskedCommandResult)
-    assert isinstance(WebPlugin._command_viewlogin(stub), MaskedCommandResult)
+def test_the_login_commands_declare_their_reply_secret() -> None:
+    for command in (WebPlugin._command_login, WebPlugin._command_viewlogin):
+        assert command.command_data.command["kwargs"]["secret_reply"] is True
 
 
 async def test_status_shows_routes_by_owner_and_sessions(stub: Any) -> None:

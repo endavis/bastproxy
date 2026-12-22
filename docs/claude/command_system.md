@@ -247,6 +247,7 @@ Marks a method as a command:
     autoadd=True,               # False: do not register at load (add with command.add.by.func, force=True)
     literal_args=True,          # keep the argument string as typed: no args-modify event (#776)
     secret_args=True,           # the arguments are secret: the data log shows a mask (#1115)
+    secret_reply=True,          # the reply is secret: the data log shows only its length (#1151)
 )
 ```
 

@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from bastproxy.libs import argp
-from bastproxy.plugins.core.commands import CommandResult, MaskedCommandResult
+from bastproxy.plugins.core.commands import CommandResult
 from bastproxy.plugins.core.commands.libs import _command
 from bastproxy.plugins.core.commands.libs._command import (
     CommandClass,
@@ -170,18 +170,6 @@ def test_internal_command_failure_records_reason_and_sends(
     assert sent
 
 
-def test_run_records_whether_the_result_masks_the_log() -> None:
-    masked = _make(lambda: MaskedCommandResult(True, ["x"]))
-    plain = _make(lambda: CommandResult(True, ["x"]))
-    masked.run("")
-    assert masked.last_mask_log is True
-    plain.run("")
-    assert plain.last_mask_log is False
-    # a later run does not keep the flag of an earlier one
-    masked.run('"abc')
-    assert masked.last_mask_log is False
-
-
 @pytest.mark.parametrize("masked", [True, False])
 def test_internal_command_reply_lines_carry_the_mask_flag(
     monkeypatch: pytest.MonkeyPatch, masked: bool
@@ -201,7 +189,7 @@ def test_internal_command_reply_lines_carry_the_mask_flag(
     }[key]
     command_item = MagicMock()
     command_item.format = False
-    command_item.last_mask_log = masked
+    command_item.secret_reply = masked
     command_item.run.return_value = CommandRunResult(True, ["one", "two"], "ok")
     stub = MagicMock()
     stub.plugin_id = "plugins.core.commands"
