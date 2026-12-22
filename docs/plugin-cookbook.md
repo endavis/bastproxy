@@ -265,6 +265,8 @@ Details: [Events](plugin-developer-guide.md#events) and the [settings system](cl
 
 A `PersistentDict` is a dict kept in a JSON file in the plugin's data directory. Make it in the `__init__` hook; `sync()` writes it to disk, and the `save` hook is a good place to call it too.
 
+Keys are kept as you give them: `"007"` and `"+5"` stay text. Before #1130 a key that `int()` accepts became an integer; a plugin that wants that passes `int_keys=True`.
+
 ```python
 from bastproxy.libs.persistentdict import PersistentDict
 

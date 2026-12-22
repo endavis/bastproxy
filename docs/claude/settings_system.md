@@ -469,7 +469,7 @@ timeout_seconds = self.api("plugins.core.settings:setting.get")(
 - JSON only (pickle and the `mode` and `tformat` arguments were removed); the file is written with permissions 0600
 - Atomic writes for data safety: temporary file, fsync, then rename
 - `sync()` skips the write, with no file I/O, when nothing changed since the last write or load: a dirty flag set by every mutating method, plus a comparison of the serialized text so values mutated in place (a nested list appended to) are still saved
-- Keys that look like integers are stored as integers (`"007"` becomes `7`, `True` becomes `1`); other keys, including `None`, are kept as is
+- Keys are kept as given: `"007"`, `"+5"` and `"1_0"` stay text (#1130). Pass `int_keys=True` to the constructor to turn every key `int()` accepts into an integer (`"007"` becomes `7`, `True` becomes `1`), on load (nested dicts too) and on every set; `None` and other keys are kept as is
 - Tuples are refused with a `TypeError` at any depth, because JSON would store them as lists; use lists
 - A file that cannot be loaded is moved aside to `<name>.corrupt-<timestamp>` and the dictionary starts empty
 

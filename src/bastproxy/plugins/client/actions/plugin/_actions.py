@@ -306,8 +306,8 @@ class ActionsPlugin(BasePlugin):
         Every action gets ``hits``, ``send`` (``execute``) and, when it lacks one, an
         ``id`` in sorted name order, and the id counter moves past every id in use.
         Nothing is written unless something changed. A digit-only name from an older
-        file stays an integer key, because PersistentDict turns every digit-only key
-        into one; it never matched a trigger name and is reachable by its id.
+        file stays text (PersistentDict keeps keys as stored); it never matched a
+        trigger name and is reachable by its id.
         """
         changed = False
         highest = 0
@@ -343,7 +343,7 @@ class ActionsPlugin(BasePlugin):
         """Return the stored key of the action for a typed name or id, or None.
 
         A name wins; otherwise a digit string is looked up as an id. The stored key
-        is a string, except for a digit-only name from an older file.
+        is the name as typed.
         """
         key = str(key)
         if key in self.actions:
