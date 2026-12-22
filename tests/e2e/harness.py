@@ -20,7 +20,7 @@ import json
 import os
 import re
 import socket
-import subprocess  # nosec B404  # starts the proxy under test with list arguments
+import subprocess
 import sys
 import threading
 import time
@@ -438,7 +438,7 @@ class Proxy:
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         env["PYTHONUNBUFFERED"] = "1"
         with self.console_log.open("ab") as console:
-            self.process = subprocess.Popen(  # nosec B603  # fixed arguments, our own interpreter
+            self.process = subprocess.Popen(
                 [
                     sys.executable,
                     "-m",
