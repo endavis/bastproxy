@@ -188,9 +188,9 @@ class SettingsPlugin(BasePlugin):
                     "%s.%s: stored value %r is invalid (%s); using the default %r",
                     plugin_id,
                     setting_name,
-                    stored,
+                    SECRET_MASK if setting_info.secret else stored,
                     err,
-                    setting_info.default,
+                    SECRET_MASK if setting_info.secret else setting_info.default,
                 )
                 self.settings_values[plugin_id][setting_name] = setting_info.default
             else:

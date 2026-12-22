@@ -43,7 +43,8 @@ def test_after_load_adds_settings_and_registers() -> None:
     assert added["topic"]["default"] == ""
     assert added["priority"]["default"] == 3
     assert added["token"].get("secret") is True
-    assert not any(added[n].get("secret") for n in ("server", "topic", "priority"))
+    assert added["topic"].get("secret") is True
+    assert not any(added[n].get("secret") for n in ("server", "priority"))
     validator: Any = added["priority"]["validator"]
     assert validator(6) and not validator(5)
     assert registered == [("plugins.client.ntfy", stub._send)]

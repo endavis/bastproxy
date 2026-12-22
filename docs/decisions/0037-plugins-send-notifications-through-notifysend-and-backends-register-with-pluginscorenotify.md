@@ -23,7 +23,7 @@ Plugins need to tell the owner something when they are away, such as a phone not
 - `plugins.core.notify` owns one API, `notify.send(title, message, priority=None, tags=None)`, and returns the number of backends it handed the notification to. It is not required; a plugin that calls it loads it as a dependency.
 - A backend registers a blocking `send(title, message, priority, tags)` with `notify.backend.register(owner_id, send)`, replacing the one that owner had. `notify.backend.unregister` and `notify.backend.list` complete the registry, and `ev_plugin_unloaded` drops an unloaded owner's backend. The command `#bp.core.notify.backends` lists them.
 - Notify runs each backend in its own task with `asyncio.to_thread`. A backend that raises is logged as a WARNING with the owner and the exception text, without a traceback, and never raised to the caller; the other backends still run. With no backend registered, `notify.send` logs a WARNING and returns 0.
-- Credentials are secret settings (ADR-0034). The ntfy plugin keeps its token in a `secret=True` setting, sends it only in the `Authorization` header, and its HTTP code (`src/bastproxy/libs/net/ntfy.py`) names the server host, never the URL path, and scrubs the token from any server text in an error message.
+- Credentials are secret settings (ADR-0034). The ntfy plugin keeps its token and its topic (which is the only protection on a public server) in `secret=True` settings (#1148), sends the token only in the `Authorization` header, and its HTTP code (`src/bastproxy/libs/net/ntfy.py`) names the server host, never the URL path, and scrubs the token from any server text in an error message.
 - `plugins.client.ntfy` is the first backend. Mail plugs in behind the same API.
 
 ## Rationale

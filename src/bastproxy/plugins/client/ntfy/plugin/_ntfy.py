@@ -58,6 +58,7 @@ class NtfyPlugin(BasePlugin):
             "the ntfy topic to publish to; on a public server such as ntfy.sh the topic "
             "name is the only protection, so pick one nobody can guess",
             validator=validate_ntfy_topic,
+            secret=True,
         )
         add(
             self.plugin_id,
