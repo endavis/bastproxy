@@ -465,7 +465,9 @@ exception in a callback is logged and the remaining callbacks still run. See
   (`src/bastproxy/plugins/_baseplugin/_base.py`)
 - `ev_plugin_save`, when a plugin saves
 - `ev_<plugin_id>_var_<setting>_modified`, raised by the settings plugin when a setting changes
-  (`src/bastproxy/plugins/core/settings/plugin/_settings.py`)
+  (`src/bastproxy/plugins/core/settings/plugin/_settings.py`). For a setting added with
+  `secret=True`, `newvalue` and `oldvalue` hold the mask `********`; read the real value with
+  `"plugins.core.settings:setting.get"`
 - the four data events from the table above
 
 The full list is in [common event names](claude/event_system.md#common-event-names).
