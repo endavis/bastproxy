@@ -5,11 +5,12 @@
 #
 #   .github/scripts/benchmark_vs_base.sh <base-ref>
 #
-# Runs the two gated benchmarks in a worktree of <base-ref> (its own
+# Runs the gated benchmarks (NetworkDataLine create and change, and the 100-trigger
+# no-match line of the triggers plugin, #1137) in a worktree of <base-ref> (its own
 # `uv sync --frozen --all-extras` environment, so the base source is what gets
 # imported), then runs them at the current checkout and fails when the median is
 # more than 25% slower. The head's benchmark test file is copied over the base's
-# so both sides time identical benchmark code. The fixed limits in the test file
+# so both sides time identical benchmark code (the files in TEST_FILES). The fixed limits in the test file
 # are report-only here (BENCH_ABSOLUTE_GATE=report).
 #
 # This file is project-specific, not part of pyproject-template. See ADR-0006.
@@ -21,8 +22,11 @@ if [ "$#" -ne 1 ] || [ -z "$1" ]; then
 fi
 base_ref="$1"
 
-TEST_FILE="tests/benchmarks/test_bench_networkdataline.py"
-SELECT="networkdataline_create or networkdataline_attribute_change"
+TEST_FILES=(
+  "tests/benchmarks/test_bench_networkdataline.py"
+  "tests/benchmarks/test_bench_trigger_match.py"
+)
+SELECT="networkdataline_create or networkdataline_attribute_change or test_bench_trigger_line_no_match[100]"
 FAIL_THRESHOLD="median:25%"
 
 root="$(git rev-parse --show-toplevel)"
@@ -47,7 +51,9 @@ trap cleanup EXIT
 export BENCH_ABSOLUTE_GATE=report
 
 git -C "$root" worktree add --detach "$base_dir" "$base_ref" >/dev/null
-cp "$root/$TEST_FILE" "$base_dir/$TEST_FILE"
+for test_file in "${TEST_FILES[@]}"; do
+  cp "$root/$test_file" "$base_dir/$test_file"
+done
 
 echo "::group::Sync base environment ($base_ref)"
 (cd "$base_dir" && uv sync --frozen --all-extras)
@@ -65,13 +71,13 @@ if not origin or not os.path.realpath(origin).startswith(base_src + os.sep):
 ')
 
 echo "::group::Benchmark base ($base_ref)"
-(cd "$base_dir" && uv run pytest "$TEST_FILE" \
+(cd "$base_dir" && uv run pytest "${TEST_FILES[@]}" \
   --benchmark-enable --benchmark-only -k "$SELECT" \
   --benchmark-storage="$storage" --benchmark-save=base -v)
 echo "::endgroup::"
 
 echo "::group::Benchmark head, compared with base ($FAIL_THRESHOLD)"
-(cd "$root" && uv run pytest "$TEST_FILE" \
+(cd "$root" && uv run pytest "${TEST_FILES[@]}" \
   --benchmark-enable --benchmark-only -k "$SELECT" \
   --benchmark-storage="$storage" \
   --benchmark-compare --benchmark-compare-fail="$FAIL_THRESHOLD" -v)

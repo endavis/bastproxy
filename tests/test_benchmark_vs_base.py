@@ -21,6 +21,7 @@ ROOT = Path(__file__).parent.parent
 WORKFLOW_PATH = ROOT / ".github" / "workflows" / "benchmark.yml"
 SCRIPT_PATH = ROOT / ".github" / "scripts" / "benchmark_vs_base.sh"
 TEST_FILE = "tests/benchmarks/test_bench_networkdataline.py"
+TRIGGER_TEST_FILE = "tests/benchmarks/test_bench_trigger_match.py"
 
 # Records "<cwd> | <BENCH_ABSOLUTE_GATE> | <args>" per call; $STUB_FAIL_ON names a
 # substring of the arguments that makes the call exit 1.
@@ -97,6 +98,7 @@ def repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     (repo / "tests" / "benchmarks").mkdir(parents=True)
     (repo / TEST_FILE).write_text("# base\n", encoding="utf-8")
+    (repo / TRIGGER_TEST_FILE).write_text("# base\n", encoding="utf-8")
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "base", "--no-gpg-sign")
@@ -165,6 +167,8 @@ class TestScript:
         assert all(" | report | " in c for c in calls)
         assert "networkdataline_create or networkdataline_attribute_change" in save
         assert "networkdataline_create or networkdataline_attribute_change" in compare
+        assert "test_bench_trigger_line_no_match[100]" in save
+        assert "test_bench_trigger_line_no_match[100]" in compare
         _leftovers(tmp_path, repo)
 
     def test_head_benchmark_file_is_what_the_base_pass_runs(
