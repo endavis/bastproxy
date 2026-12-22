@@ -86,6 +86,8 @@ class SQLDBPlugin(BasePlugin):
         Raises:
             ValueError: The owner is unknown, the database exists, a definition is invalid
                 or the journal mode is unknown.
+            RuntimeError: The database could not be backed up before an upgrade; it was
+                not changed.
             sqlite3.Error: A table or a migration failed.
 
         """

@@ -686,6 +686,17 @@ class Sqldb:
             self.setversion(self.version)
         elif self.version > database_version:
             self.updateversion(database_version, self.version)
+        elif self.version < database_version:
+            log_to(
+                [self.plugin_id, "plugins.core.sqldb"],
+                logging.WARNING,
+                "checkversion - db: %s in plugin: %s is at version %s, newer than the code's "
+                "version %s; it is left as it is",
+                self.database_name,
+                self.plugin_id,
+                database_version,
+                self.version,
+            )
 
     def setversion(self, version: int) -> None:
         """Set the version of the database."""
@@ -698,6 +709,8 @@ class Sqldb:
 
         Each step runs atomically with its version bump, so a failed step leaves the
         database at the last good version. A missing step raises before anything changes.
+        The database is backed up first; when the backup fails, nothing is changed and
+        RuntimeError is raised, so the plugin that owns the database fails to load (#1132).
         """
         steps = range(old_version + 1, new_version + 1)
         if missing := [version for version in steps if version not in self.version_functions]:
@@ -722,7 +735,20 @@ class Sqldb:
             old_version,
             new_version,
         )
-        self.backupdb(old_version)
+        if not self.backupdb(old_version):
+            log_to(
+                [self.plugin_id, "plugins.core.sqldb"],
+                logging.ERROR,
+                "updateversion - could not back up db: %s in plugin: %s, not upgrading it",
+                self.database_name,
+                self.plugin_id,
+            )
+            msg = (
+                f"could not back up database {self.database_name} of plugin {self.plugin_id} "
+                f"before upgrading it from version {old_version} to {new_version}; "
+                "the database was not changed"
+            )
+            raise RuntimeError(msg)
         for version in steps:
             try:
                 with self._transaction() as connection:
@@ -1115,6 +1141,7 @@ def create_database(
 
     Raises:
         ValueError: The definition or the journal mode is not valid.
+        RuntimeError: The database could not be backed up before an upgrade.
         sqlite3.Error: A table or a migration failed.
 
     """

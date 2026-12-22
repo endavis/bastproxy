@@ -374,3 +374,52 @@ def test_string_default_inserted_without_quotes(tmp_path: Path) -> None:
     assert row == {"t_id": 1, "label": "a", "n": "1"}
     db.modify(db.converttoinsert("t"), row)
     assert db.select("SELECT label FROM t") == [{"label": "a"}]
+
+
+def test_failed_backup_stops_the_upgrade_and_leaves_the_file_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ran: list[int] = []
+    db = _versioned(tmp_path, {2: lambda: ran.append(2)}, 2)
+    monkeypatch.setattr(db, "backupdb", lambda _postname: False)
+    file_before = db.db_file.read_bytes()
+    with pytest.raises(RuntimeError, match="could not back up database sqlhelpers"):
+        db.postinit()
+    assert ran == []
+    assert db.getversion() == 1
+    db.close()
+    assert db.db_file.read_bytes() == file_before
+
+
+def test_real_backup_failure_stops_the_upgrade(tmp_path: Path) -> None:
+    """The real backupdb returns False when the zip cannot be written."""
+    ran: list[int] = []
+    db = _versioned(tmp_path, {2: lambda: ran.append(2)}, 2)
+    # a directory where the zip should go: opening it for writing raises OSError
+    (db.database_data_directory / "archive" / "sqlhelpers_1.sqlite.zip").mkdir(parents=True)
+    with pytest.raises(RuntimeError, match="not changed"):
+        db.postinit()
+    assert ran == []
+    assert db.getversion() == 1
+
+
+def test_new_database_is_created_without_a_backup(tmp_path: Path) -> None:
+    db = _plain(tmp_path, "tests.sqlhelpers", "fresh")
+    db.version = 3
+    db.version_functions.update({2: lambda: None, 3: lambda: None})
+    db.addtable("things", SQL, keyfield="thing_id")
+    db.postinit()
+    assert db.getversion() == 3
+    assert "things" in _tables(db)
+    assert not (tmp_path / "archive").exists()
+
+
+def test_stored_version_above_the_code_is_warned_about(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    db = _versioned(tmp_path, {}, 1)
+    db.setversion(5)
+    with caplog.at_level(logging.WARNING):
+        db.postinit()
+    assert "is at version 5, newer than the code's version 1" in caplog.text
+    assert db.getversion() == 5
