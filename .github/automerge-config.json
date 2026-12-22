@@ -1,12 +1,14 @@
 {
-  "_comment": "Auto-merge configuration for dependabot PRs. See docs/development/dependabot-automerge.md.",
+  "_comment": "Auto-merge configuration for dependabot PRs. See docs/development/dependabot-automerge.md for details.",
   "sensitive_dependencies": [
     "crypt*",
     "*ssl*",
     "*security*",
     "auth*",
     "*jwt*",
-    "*oauth*"
+    "*oauth*",
+    "pydatatracker",
+    "telnetlib3"
   ],
   "allowed_update_types": [
     "version-update:semver-patch",
