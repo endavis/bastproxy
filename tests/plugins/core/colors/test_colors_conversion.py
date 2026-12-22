@@ -110,12 +110,12 @@ def test_ca3_colorcode_strip_drops_the_same_sequences() -> None:
     ("text", "expected"),
     [
         ("\x1b[31mred\x1b[0m plain", "@rred@w plain"),
-        ("\x1b[1;37;44mhi", "@W@z4hi"),
+        ("\x1b[1;37;44mhi", "@W@z004hi"),
         ("\x1b[1mbold", "@Wbold"),
         ("\x1b[91mbright", "@Rbright"),
         ("\x1b[22mhi", "hi"),
-        ("\x1b[104mbg", "@z12bg"),
-        ("\x1b[100mx", "@z8x"),
+        ("\x1b[104mbg", "@z012bg"),
+        ("\x1b[100mx", "@z008x"),
     ],
 )
 def test_ca1_ca2_resets_and_bold_convert(text: str, expected: str) -> None:
@@ -233,14 +233,14 @@ ANSI_TO_COLORCODE = [
     ("\x1b[1;36mx", "@Cx"),
     ("\x1b[1;37mx", "@Wx"),
     ("\x1b[0mx", "x"),
-    ("\x1b[40mx", "@z0x"),
-    ("\x1b[41mx", "@z1x"),
-    ("\x1b[42mx", "@z2x"),
-    ("\x1b[43mx", "@z3x"),
-    ("\x1b[44mx", "@z4x"),
-    ("\x1b[45mx", "@z5x"),
-    ("\x1b[46mx", "@z6x"),
-    ("\x1b[47mx", "@z7x"),
+    ("\x1b[40mx", "@z000x"),
+    ("\x1b[41mx", "@z001x"),
+    ("\x1b[42mx", "@z002x"),
+    ("\x1b[43mx", "@z003x"),
+    ("\x1b[44mx", "@z004x"),
+    ("\x1b[45mx", "@z005x"),
+    ("\x1b[46mx", "@z006x"),
+    ("\x1b[47mx", "@z007x"),
     ("\x1b[30mx", "@kx"),
     ("\x1b[31mx", "@rx"),
     ("\x1b[32mx", "@gx"),
@@ -250,7 +250,7 @@ ANSI_TO_COLORCODE = [
     ("\x1b[36mx", "@cx"),
     ("\x1b[37mx", "@wx"),
     ("\x1b[01;31mx", "@Rx"),
-    ("\x1b[0;31;40mx", "@r@z0x"),
+    ("\x1b[0;31;40mx", "@r@z000x"),
 ]
 
 
@@ -261,14 +261,14 @@ def test_ansicode_to_colorcode_matches_the_previous_result(text: str, expected: 
 
 def test_ansicode_to_colorcode_matches_for_every_xterm_code() -> None:
     for number in range(256):
-        assert to_colorcode(f"\x1b[38;5;{number}mx") == f"@x{number}x"
-        assert to_colorcode(f"\x1b[48;5;{number}mx") == f"@z{number}x"
+        assert to_colorcode(f"\x1b[38;5;{number}mx") == f"@x{number:03d}x"
+        assert to_colorcode(f"\x1b[48;5;{number}mx") == f"@z{number:03d}x"
     assert CONVERTANSI["38;5;255"] == "x255"
 
 
 @pytest.mark.parametrize(
     ("text", "expected"),
-    [("\x1b[38;2;1;2;3mx", "@x16x"), ("\x1b[mx", "x"), ("\x1b[;31mx", "@rx")],
+    [("\x1b[38;2;1;2;3mx", "@x016x"), ("\x1b[mx", "x"), ("\x1b[;31mx", "@rx")],
 )
 def test_ansicode_to_colorcode_true_colour_and_empty_params(text: str, expected: str) -> None:
     assert to_colorcode(text) == expected

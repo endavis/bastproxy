@@ -26,6 +26,7 @@ Issue #710 asks for user substitutions: rewrite text in MUD output before it rea
 - Substitutions apply in sorted name order, each on the output of the one before.
 - Colour is kept at token level. The line's colour-coded form is split by `plugins.core.colors:colorcode.to.tokens`. Text outside a match keeps its raw form. Colour codes inside a match move after a replacement that has none. A replacement with colour codes drops the inner codes and is followed by a restore (`@w` plus the foreground and background active at the match end). The result goes back through `colorcode.to.ansicode`, so `line.line` stays ANSI like every other MUD line.
 - The replacement is the user's own text: colour codes are interpreted and `@@` is a literal `@`. In regex mode `%1`-`%9` and `%<name>` insert matched text, `%%` before a reference makes it literal, a group that did not take part is empty and `%*` is not supported. Matched text has `@` doubled, so MUD text is never read as a colour code. `substitute.add` refuses a reference to a group the regex lacks, a bad regex, an empty pattern and a line break in the pattern or replacement. Nothing is ever run.
+- The colour-coded form always writes xterm numbers with three digits (`@x012`, `@z004`), so a digit in the text after a colour change stays in the text when the line is converted back (#1125).
 - The commands are `add`, `remove`, `list` and `clear`. There are no groups and no enable or disable.
 
 ## Rationale

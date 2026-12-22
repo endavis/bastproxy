@@ -84,7 +84,7 @@ def test_matchcolor_matches_bright_colour(harness: Harness) -> None:
 
 
 def test_matchcolor_matches_multi_part_sgr(harness: Harness) -> None:
-    harness.add("multi", r"^@W@z4hi", matchcolor=True)
+    harness.add("multi", r"^@W@z004hi", matchcolor=True)
     harness.add("bold", r"^@RWARNING", matchcolor=True)
     assert harness.send("hi", ansi="\x1b[1;37;44mhi\x1b[0m") == ["multi"]
     assert harness.send("WARNING", ansi="\x1b[1;31mWARNING") == ["bold"]
