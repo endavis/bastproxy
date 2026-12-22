@@ -467,7 +467,8 @@ timeout_seconds = self.api("plugins.core.settings:setting.get")(
 ### PersistentDict
 - Settings values stored in PersistentDict per plugin
 - JSON only (pickle and the `mode` and `tformat` arguments were removed); the file is written with permissions 0600
-- Atomic writes for data safety: temporary file, fsync, then rename
+- Atomic writes for data safety: temporary file, fsync, then rename. The temporary file is created with mode 0600 (`O_EXCL`; a leftover from a crash is removed first), so it is never wider than 0600 before the rename. A file that exists with a wider mode becomes 0600 on the next save
+- New directories the proxy creates under the data directory (`data`, `data/plugins`, each plugin's data directory, database directories and their `archive`) are mode 0700; existing directories are not changed. New SQLite databases and their backup zips are created with mode 0600 (`-wal` and `-shm` follow the database). Helpers: `src/bastproxy/libs/ownerfiles.py`
 - `sync()` skips the write, with no file I/O, when nothing changed since the last write or load: a dirty flag set by every mutating method, plus a comparison of the serialized text so values mutated in place (a nested list appended to) are still saved
 - Keys are kept as given: `"007"`, `"+5"` and `"1_0"` stay text (#1130). Pass `int_keys=True` to the constructor to turn every key `int()` accepts into an integer (`"007"` becomes `7`, `True` becomes `1`), on load (nested dicts too) and on every set; `None` and other keys are kept as is
 - Tuples are refused with a `TypeError` at any depth, because JSON would store them as lists; use lists

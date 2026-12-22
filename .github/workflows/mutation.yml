@@ -108,6 +108,7 @@ jobs:
               bastproxy.libs.outputlink.*
               bastproxy.libs.packageversion.*
               bastproxy.libs.persistentdict.*
+              bastproxy.libs.ownerfiles.*
               bastproxy.libs.queue.*
               bastproxy.libs.stalefiles.*
               bastproxy.libs.scan.*

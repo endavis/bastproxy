@@ -24,6 +24,7 @@ from typing import Any
 # Project
 from bastproxy.libs.api import API, AddAPI
 from bastproxy.libs.logger import log_to
+from bastproxy.libs.ownerfiles import make_owner_dir, touch_owner_file
 from bastproxy.plugins.core.commands import AddArgument, AddCommand, AddParser, CommandResult
 
 
@@ -123,7 +124,7 @@ class Sqldb:
         self.database_data_directory = self.api.BASEPATH / "data" / "db"
         if "dbdir" in kwargs:
             self.database_data_directory = kwargs["dbdir"]
-        Path(self.database_data_directory).mkdir(parents=True, exist_ok=True)
+        make_owner_dir(Path(self.database_data_directory))
 
         self.db_file = self.database_data_directory / f"{self.database_name}.sqlite"
         self._txn_depth = 0
@@ -181,6 +182,8 @@ class Sqldb:
     def _connect(self) -> sqlite3.Connection:
         """Open a new connection and keep it as the database connection."""
         log_to(["plugins.core.sqldb", self.plugin_id], logging.DEBUG, "open: opening database")
+        # a new database file is created 0600; its -wal and -shm files follow its mode
+        touch_owner_file(Path(self.db_file))
         connection = sqlite3.connect(
             self.db_file,
             detect_types=sqlite3.PARSE_DECLTYPES | sqlite3.PARSE_COLNAMES,
@@ -1002,7 +1005,7 @@ class Sqldb:
             return success
 
         archivedir = self.database_data_directory / "archive"
-        archivedir.mkdir(parents=True, exist_ok=True)
+        make_owner_dir(archivedir)
 
         backupzip_filename = self.backup_template % postname + ".zip"
         backupzipfile = archivedir / backupzip_filename
@@ -1010,6 +1013,7 @@ class Sqldb:
         backupfile = archivedir / backup_filename
 
         try:
+            touch_owner_file(backupfile)
             with contextlib.closing(sqlite3.connect(backupfile)) as destination:
                 connection.backup(destination)
         except OSError:
@@ -1023,6 +1027,7 @@ class Sqldb:
             return success
 
         try:
+            touch_owner_file(backupzipfile)
             with zipfile.ZipFile(backupzipfile, "w", zipfile.ZIP_DEFLATED) as myzip:
                 myzip.write(backupfile, arcname=Path(backupfile).name)
             Path(backupfile).unlink()

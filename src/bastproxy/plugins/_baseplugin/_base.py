@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 from bastproxy.libs import state as _state  # noqa: F401 # side-effect import: loading libs.state creates STATE, which registers its APIs
 from bastproxy.libs.api import API, AddAPI
 from bastproxy.libs.logger import get_logger, log_to
+from bastproxy.libs.ownerfiles import make_owner_dir
 from bastproxy.libs.scan import find_methods
 
 from .libs._pluginhooks import RegisterPluginHook, validate_hook_name
@@ -64,7 +65,7 @@ class Plugin:  # pylint: disable=too-many-instance-attributes
         self.is_character_active_priority = None
         self.loaded_time = datetime.datetime.now(datetime.UTC)
 
-        Path(self.plugin_info.data_directory).mkdir(parents=True, exist_ok=True)
+        make_owner_dir(Path(self.plugin_info.data_directory))
 
         self.data: dict[str, Any] = {}
 
