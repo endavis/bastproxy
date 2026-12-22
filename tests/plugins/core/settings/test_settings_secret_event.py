@@ -20,7 +20,7 @@ from bastproxy.plugins.core.events.plugin._events import EventsPlugin
 from bastproxy.plugins.core.settings.plugin._settings import SECRET_MASK, SettingsPlugin
 
 OWNER = "plugins.test.owner"
-SECRET_VALUE = "s3cr3t-value-1146"
+TYPED_TEXT = "s3cr3t-value-1146"
 OTHER_VALUE = "plain-value-1146"
 
 
@@ -141,10 +141,10 @@ def test_secret_value_is_masked_in_the_event_and_read_with_get(
     settings, events = plugins
     _add_settings(settings)
     listener = _Listener(events, settings, "token")
-    _set(settings, "token", SECRET_VALUE)
+    _set(settings, "token", TYPED_TEXT)
     _set(settings, "token", OTHER_VALUE)
     assert listener.calls == [
-        {"newvalue": SECRET_MASK, "oldvalue": "", "real": SECRET_VALUE},
+        {"newvalue": SECRET_MASK, "oldvalue": "", "real": TYPED_TEXT},
         {"newvalue": SECRET_MASK, "oldvalue": SECRET_MASK, "real": OTHER_VALUE},
     ]
 
@@ -156,13 +156,13 @@ def test_secret_set_leaves_no_value_in_records_or_log(
     _add_settings(settings)
     _Listener(events, settings, "token")
     caplog.set_level(logging.DEBUG)
-    _set(settings, "token", SECRET_VALUE)
+    _set(settings, "token", TYPED_TEXT)
     _set(settings, "token", OTHER_VALUE)
     settings.api("plugins.core.settings:setting.reset")(OWNER, "token")
     records = _every_record_text()
     assert "ProcessRaisedEvent" in records
     assert caplog.records
-    for value in (SECRET_VALUE, OTHER_VALUE):
+    for value in (TYPED_TEXT, OTHER_VALUE):
         assert value not in records
         assert value not in caplog.text
 
@@ -173,7 +173,7 @@ def test_secret_set_to_empty_keeps_the_empty_value(
     settings, events = plugins
     _add_settings(settings)
     listener = _Listener(events, settings, "token")
-    _set(settings, "token", SECRET_VALUE)
+    _set(settings, "token", TYPED_TEXT)
     _set(settings, "token", "")
     assert listener.calls[1] == {"newvalue": "", "oldvalue": SECRET_MASK, "real": ""}
 
@@ -195,14 +195,14 @@ def test_raise_all_masks_a_secret_and_keeps_the_init_marker(
     _add_settings(settings)
     secret = _Listener(events, settings, "token")
     plain = _Listener(events, settings, "plain")
-    settings.settings_values[OWNER]["token"] = SECRET_VALUE
+    settings.settings_values[OWNER]["token"] = TYPED_TEXT
     settings.settings_values[OWNER]["plain"] = OTHER_VALUE
     caplog.set_level(logging.DEBUG)
     settings.api("plugins.core.settings:setting.event.raise.all")(OWNER)
-    assert secret.calls == [{"newvalue": SECRET_MASK, "oldvalue": "__init__", "real": SECRET_VALUE}]
+    assert secret.calls == [{"newvalue": SECRET_MASK, "oldvalue": "__init__", "real": TYPED_TEXT}]
     assert plain.calls == [{"newvalue": OTHER_VALUE, "oldvalue": "__init__", "real": OTHER_VALUE}]
-    assert SECRET_VALUE not in _every_record_text()
-    assert SECRET_VALUE not in caplog.text
+    assert TYPED_TEXT not in _every_record_text()
+    assert TYPED_TEXT not in caplog.text
 
 
 def test_raise_all_keeps_an_empty_secret_empty(
