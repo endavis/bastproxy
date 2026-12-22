@@ -6,7 +6,9 @@
     "*security*",
     "auth*",
     "*jwt*",
-    "*oauth*"
+    "*oauth*",
+    "telnetlib3",
+    "pydatatracker"
   ],
   "allowed_update_types": [
     "version-update:semver-patch",
