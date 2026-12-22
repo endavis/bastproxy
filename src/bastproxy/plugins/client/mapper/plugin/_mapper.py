@@ -8,11 +8,13 @@
 
 # Standard Library
 import asyncio
+import datetime
 import json
 import logging
 import re
 from collections.abc import Callable, Mapping
 from functools import partial
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
@@ -71,6 +73,7 @@ from bastproxy.plugins.core.commands import AddArgument, AddParser, CommandResul
 from bastproxy.plugins.core.events import RegisterToEvent
 
 DEFAULT_MAX_DEPTH = 300
+PURGE_BACKUP_FAILED = "nothing was removed: the map database could not be backed up first"
 FIND_LIMIT = 50
 DEFAULT_LOCAL_DEPTH = 10
 MAX_LOCAL_DEPTH = 50
@@ -2308,11 +2311,33 @@ class MapperPlugin(BasePlugin):
         if bool(args["room"]) == bool(args["area"]):
             return CommandResult(False, ["Please give exactly one of -r ROOM or -a AREA"])
         if args["room"]:
-            if self._api_room_remove(args["room"]):
-                return CommandResult(True, [f"room {args['room']} removed"])
-            return CommandResult(False, [f"room {args['room']} is not known"])
+            if self.store.get_room(args["room"]) is None:
+                return CommandResult(False, [f"room {args['room']} is not known"])
+            backup = self._purge_backup()
+            if backup is None:
+                return CommandResult(False, [PURGE_BACKUP_FAILED])
+            self._api_room_remove(args["room"])
+            return CommandResult(True, [f"room {args['room']} removed", f"backup: {backup}"])
+        backup = self._purge_backup()
+        if backup is None:
+            return CommandResult(False, [PURGE_BACKUP_FAILED])
         count = self._api_area_remove(args["area"])
-        return CommandResult(True, [f"area {args['area']} removed with {count} rooms"])
+        return CommandResult(
+            True, [f"area {args['area']} removed with {count} rooms", f"backup: {backup}"]
+        )
+
+    def _purge_backup(self) -> Path | None:
+        """Back up the map database before a purge; the zip file, None when it failed.
+
+        The name carries the time to the second, and a counter when that name is taken.
+        """
+        stamp = datetime.datetime.now(datetime.UTC).strftime("before-purge-%Y%m%d-%H%M%S")
+        name = stamp
+        count = 1
+        while self.store.backup_path(name).exists():
+            count += 1
+            name = f"{stamp}-{count}"
+        return self.store.backup(name)
 
     @AddParser(description="show, set or delete the note of a room")
     @AddArgument("words", help="an optional room uid, then the note text", nargs="*", default=[])

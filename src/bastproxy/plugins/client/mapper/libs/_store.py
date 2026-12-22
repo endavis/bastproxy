@@ -12,8 +12,10 @@ through bound parameters.
 """
 
 import json
+import logging
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
+from pathlib import Path
 from typing import Any, Protocol
 
 from ._batch import BatchResult, exit_problem, merge_exit, merge_room, normalize_room
@@ -40,6 +42,13 @@ class Database(Protocol):
 
     def transaction(self) -> AbstractContextManager[None]:
         """Run several statements in one commit."""
+        ...
+
+    backup_template: str
+    database_data_directory: Path
+
+    def backupdb(self, postname: str | int) -> bool:
+        """Back up the database to ``archive/<backup_template % postname>.zip``."""
         ...
 
 
@@ -185,12 +194,44 @@ class MapStore:
         return [_row_to_room(r) for r in self.db.select("SELECT * FROM areas ORDER BY uid")]
 
     def remove_area(self, uid: str) -> list[str]:
-        """Remove an area and its rooms. Returns the uids of the removed rooms."""
-        rooms = [r["uid"] for r in self.db.select("SELECT uid FROM rooms WHERE area = ?", (uid,))]
-        for room_uid in rooms:
-            self.remove_room(room_uid)
-        self.db.modify("DELETE FROM areas WHERE uid = ?", (uid,))
+        """Remove an area, its rooms, their exits and notes, all or none.
+
+        Four set-based deletes run in one transaction, so a failure leaves the area as it
+        was. Returns the uids of the removed rooms.
+        """
+        in_area = "SELECT uid FROM rooms WHERE area = ?"
+        with self.db.transaction():
+            rooms = [r["uid"] for r in self.db.select(in_area, (uid,))]
+            self.db.modify(
+                f"DELETE FROM exits WHERE fromuid IN ({in_area}) OR touid IN ({in_area})",
+                (uid, uid),
+            )
+            self.db.modify(f"DELETE FROM bookmarks WHERE uid IN ({in_area})", (uid,))
+            self.db.modify("DELETE FROM rooms WHERE area = ?", (uid,))
+            self.db.modify("DELETE FROM areas WHERE uid = ?", (uid,))
         return rooms
+
+    def backup(self, name: str) -> Path | None:
+        """Back up the map database under ``name``; returns the zip file, None when it failed.
+
+        This runs on the caller's thread, as the sqldb ``dbbackup`` command does.
+        """
+        try:
+            done = self.db.backupdb(name)
+        except Exception:
+            logging.getLogger(__name__).exception("could not back up the map database")
+            return None
+        if not done:
+            return None
+        return self.backup_path(name)
+
+    def backup_path(self, name: str) -> Path:
+        """The zip file a backup under ``name`` is written to."""
+        return (
+            Path(self.db.database_data_directory)
+            / "archive"
+            / (self.db.backup_template % name + ".zip")
+        )
 
     # rooms
     def upsert_room(self, room: Mapping[str, Any]) -> None:

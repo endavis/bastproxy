@@ -2,6 +2,7 @@
 
 import argparse
 from functools import partial
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -204,6 +205,44 @@ def test_purge(test_map: Harness) -> None:
     result = _run(test_map, "purge", area="test")
     assert "5 rooms" in _text(result)
     assert test_map.plugin._api_room_list() == []
+
+
+def test_purge_reports_the_backup_file(test_map: Harness) -> None:
+    """purge backs the map database up first and gives the file in the reply (#1131)."""
+    p = test_map.plugin
+    result = _run(test_map, "purge", room="A")
+    assert result.success is True
+    first = Path(_text(result).split("backup: ")[1])
+    assert first.is_file()
+    assert first.name.endswith(".zip")
+    result = _run(test_map, "purge", area="test")
+    assert result.success is True
+    second = Path(_text(result).split("backup: ")[1])
+    assert second.is_file()
+    assert second != first
+    assert p._api_room_list() == []
+
+
+def test_purge_unknown_room_takes_no_backup(test_map: Harness) -> None:
+    """A room that is not known fails as before, without a backup."""
+    result = _run(test_map, "purge", room="zzz")
+    assert result.success is False
+    assert "backup" not in _text(result)
+
+
+def test_purge_does_not_run_when_the_backup_fails(
+    test_map: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed backup stops the purge and says so."""
+    p = test_map.plugin
+    monkeypatch.setattr(p.store, "backup", lambda name: None)
+    for args in ({"room": "A"}, {"area": "test"}):
+        result = _run(test_map, "purge", **args)
+        assert result.success is False
+        assert "nothing was removed" in _text(result)
+    assert p.store.get_room("A") is not None
+    assert len(p._api_room_list()) == 6
+    assert p.graph.has_room("A")
 
 
 def test_note(test_map: Harness) -> None:
