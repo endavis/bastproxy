@@ -346,7 +346,8 @@ def test_shared_pattern_that_does_not_match_is_tried_once(harness: Harness) -> N
     for name in names:
         harness.add(name, r"^You are hungry\.$")
     calls = _spy(harness, *names)
-    assert harness.send("You are full.") == []
+    # contains the pattern's literal text, so the match is tried, but the `$` fails it
+    assert harness.send("You are hungry.!") == []
     assert len(calls) == 1
 
 
@@ -429,7 +430,8 @@ def test_matching_is_correct_after_each_shared_change(harness: Harness) -> None:
 
 def test_unshared_trigger_is_matched_directly(harness: Harness) -> None:
     harness.add("a", r"^go")
-    harness.add("b", r"^stop")
+    # a group hides its text, so this pattern has no literal prefilter and is always matched
+    harness.add("b", r"^(?:stop)")
     calls = _spy(harness, "a", "b")
     assert harness.send("go") == ["a"]
     assert len(calls) == 2

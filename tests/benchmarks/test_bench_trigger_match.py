@@ -135,6 +135,11 @@ def _bench_line(
 ) -> None:
     """Load triggers, check what ``text`` raises, then time BATCH matches of it."""
     _loaded(harness, count)
+    _bench_line_loaded(benchmark, harness, text, expected)
+
+
+def _bench_line_loaded(benchmark: Any, harness: Harness, text: str, expected: list[str]) -> None:
+    """With the triggers already added, check what ``text`` raises, then time BATCH matches."""
     _set_line(harness, text)
     assert harness.send(text) == expected
     harness.raised.clear()
@@ -148,6 +153,27 @@ def _bench_line(
 def test_bench_trigger_line_no_match(benchmark: Any, harness: Harness, count: int) -> None:
     """Benchmark a line that matches no trigger, in batches of BATCH lines."""
     _bench_line(benchmark, harness, count, NO_MATCH_LINE, [])
+
+
+@pytest.mark.benchmark
+@pytest.mark.parametrize("count", SIZES)
+def test_bench_trigger_line_literal_present_no_match(
+    benchmark: Any, harness: Harness, count: int
+) -> None:
+    """Benchmark a line that holds every trigger's literal text but matches none of them (#1137).
+
+    The worst case of the literal prefilter: no trigger is skipped, so each one pays the
+    ``in`` check on top of the timed match. Each pattern needs more digits than the line has.
+    """
+    for index in range(count):
+        harness.add(
+            f"lit{index}",
+            rf"^(?P<who>\w+) hits you for \d{{{index + 2}}} damage\.$",
+            priority=index,
+        )
+    assert len(harness.ordered_names()) == count
+    assert harness.item("lit0").literal == " hits you for "
+    _bench_line_loaded(benchmark, harness, "Bob hits you for 7 damage.", [])
 
 
 @pytest.mark.benchmark

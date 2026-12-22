@@ -46,6 +46,23 @@ Each trigger matches its own compiled regex. The repo owner confirmed this scope
 
    Revisit when a real plugin set reaches several hundred enabled triggers, or when profiling shows trigger matching takes more than about 10% of line processing time. Before building it, measure what share of that set's regexes start with a literal word, and use `tests/benchmarks/test_bench_trigger_match.py` for the before and after figures.
 
+   The first-word prefilter above stays unbuilt. Item 10 is a different, safer one.
+10. **A literal prefilter in front of the timed match (#1137).** #697 made every match run with `timeout=MATCH_TIMEOUT` so a slow pattern cannot hold the loop. That argument costs far more than the match: 100 compiled patterns on one non-matching line took 19.5 µs without it and 85.1 µs with it. At registration (`trigger.add`, and `trigger.update` with a new regex) `required_literal` in `src/bastproxy/plugins/core/triggers/plugin/_literal.py` walks the pattern at its top level and returns the longest run of characters every match must contain, at least two. `_match_line` checks `literal in text` with the very text the regex would be matched against (`colorcoded` for `matchcolor`, `noansi` otherwise) and skips the trigger when it is absent. Every other line, and every trigger without a literal, still goes through `compiled.match(text, timeout=MATCH_TIMEOUT)`, so no pattern is ever matched without the timeout and a catastrophic pattern still times out and is treated as no match, with its one warning. The extractor returns `None` whenever it is in doubt: a top-level `|`, any inline flag or `(?R)` anywhere in the pattern, a compile flag other than the default `UNICODE | V0`, a `{` that is not a plain count (fuzzy `{e<=1}`), any escape except escaped punctuation and the class or position escapes `\d \D \w \W \s \S \b \B \A \Z`, a nested `[` in a class, and unbalanced groups or classes. Groups and classes are skipped and contribute nothing. A character with `?`, `*` or `{0,..}` is dropped from the run; one with `+` or `{n,..}` ends the run after itself. The combined-regex and first-word alternatives in item 9 were not taken: this one never reorders triggers and its worst case is a missed speed-up, not a trigger that never fires. A Hypothesis property test (`tests/plugins/core/triggers/test_trigger_literal.py`) checks that whenever the regex matches, the literal is in the line.
+
+    Measured in one process, old `_match_line` (`git show HEAD:`) and new alternating, the minimum over 400 rounds of 20 lines, the Q4 pattern shapes (Python 3.12, `regex` 2026.12.10, 12th Gen Intel Core i7-12650H, Linux 7.0.14-28-pve, other jobs running on the machine). Microseconds per line:
+
+    ```
+    triggers | line                                     |      old |      new | old/new
+         100 | matches nothing                          |    143.4 |     33.5 |   4.28x
+        1000 | matches nothing                          |   1469.7 |    301.6 |   4.87x
+         100 | 26-char line, every literal present      |     96.0 |     99.6 |   0.96x
+        1000 | 26-char line, every literal present      |    824.3 |    886.4 |   0.93x
+         100 | 2 KB line holding every literal          |    142.5 |    167.2 |   0.85x
+        1000 | 30 KB line holding every literal         |   1503.9 |   3234.1 |   0.47x
+    ```
+
+    The machine-independent figures are the ratios: about 4.3x to 4.9x for a line that matches nothing, and 4% to 7% slower when the literal is present in every trigger and the line is short. The slowest rows put every trigger's literal into a line that grows with the trigger count, so the line is as long as the trigger list; a MUD line is not. The cost of the check in the common case is one `in` over a short line per trigger. The `no_match[100]` benchmark gives 34.6 µs per line (min of 100 rounds in `doit benchmark_run`'s command, 20 lines per round) against the 117 µs recorded in #1137. The 26.6 µs of item 9 predates the timeout.
+
 ## Rationale
 
 - **Own regex (1):** it is the only layout where priority, `stopevaluating`, backreferences and `matchcolor` each mean what the docs say, with no second pass.
@@ -122,6 +139,7 @@ The new total is lower than the old one at 10, 100 and 1,000 triggers for all th
 - #358 (TR-13: benchmark and budget)
 - #383 (match a regex shared by several triggers once per line)
 - #384 (no prefilter for now, and when to revisit it)
+- #1137 (a literal prefilter in front of the timed match; part of #1117)
 
 ## Related Documentation
 

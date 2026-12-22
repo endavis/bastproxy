@@ -26,6 +26,7 @@ from bastproxy.plugins.core.commands import AddArgument, AddParser, CommandResul
 from bastproxy.plugins.core.events import RegisterToEvent
 
 from ._echo import EchoRecord
+from ._literal import literal_for
 from ._prompt import PromptQueue
 from ._waiters import (
     DEFAULT_MAX_LINES,
@@ -116,6 +117,9 @@ class TriggerItem:
         self.regex = regex
         self.regex_id = regex_id
         self.original_regex = original_regex
+        self._original_regex_compiled: re.Pattern[str] | None = None
+        # text every match must contain (#1137); set with the compiled pattern
+        self.literal: str | None = None
         self.original_regex_compiled = original_regex_compiled
         self.group = group
         self.omit = omit
@@ -137,6 +141,16 @@ class TriggerItem:
         self._share_key: tuple[Any, bool] | None = None
         self.trigger_id = trigger_id
         self.event_name = f"event_{self.trigger_id}"
+
+    @property
+    def original_regex_compiled(self) -> re.Pattern[str] | None:
+        """The compiled pattern; setting it also derives the literal prefilter."""
+        return self._original_regex_compiled
+
+    @original_regex_compiled.setter
+    def original_regex_compiled(self, compiled: re.Pattern[str] | None) -> None:
+        self._original_regex_compiled = compiled
+        self.literal = None if compiled is None else literal_for(compiled)
 
     def raisetrigger(self, args: dict[str, Any], apply_omit: bool = True) -> Any:
         """Raise an event for this trigger.
@@ -799,6 +813,11 @@ class TriggersPlugin(BasePlugin):
                 key = (item.original_regex_compiled, bool(item.matchcolor))
                 if item.shared_pattern and key in shared_results:
                     match = shared_results[key]
+                elif item.literal is not None and item.literal not in text:
+                    # no match is possible without the literal; skip the timed match (#1137)
+                    match = None
+                    if item.shared_pattern:
+                        shared_results[key] = match
                 else:
                     try:
                         match = compiled.match(text, timeout=MATCH_TIMEOUT)
