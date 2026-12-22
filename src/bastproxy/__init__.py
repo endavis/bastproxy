@@ -113,8 +113,6 @@ if not BASEAPI.BASEDATALOGPATH.exists():
 BASEAPI.BASEDATAPLUGINPATH.mkdir(parents=True, exist_ok=True)
 BASEAPI.BASEPLUGINPATH.mkdir(parents=True, exist_ok=True)
 
-print("last updated 12:19 PM")
-
 
 class MudProxy:
     """Main class for the MUD Proxy application.
@@ -276,7 +274,6 @@ def main() -> None:
 
         sys.exit(plugininstall.run_cli(sys.argv[2:], home=BASTPROXY_HOME))
 
-    print("last updated 12:19:00 PM")
     # create an ArgumentParser to parse the command line
     parser = argp.ArgumentParser(description="A python mud proxy")
     parser.formatter_class = argp.CustomFormatter
