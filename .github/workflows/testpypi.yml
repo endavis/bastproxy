@@ -25,6 +25,9 @@ jobs:
   build:
     needs: test
     runs-on: ubuntu-latest
+    env:
+      # Show resolved version and the wheel check import bastproxy, which needs an existing BASTPROXY_HOME
+      BASTPROXY_HOME: ${{ github.workspace }}/tmp/bastproxy_home
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,6 +62,9 @@ jobs:
           want = os.environ["UV_PYTHON"];
           print("uv runs Python " + v + ", requested " + want);
           sys.exit(0 if v == want else 1)'
+
+      - name: Create BASTPROXY_HOME directory
+        run: mkdir -p "$BASTPROXY_HOME"
 
       - name: Show resolved version
         run: |
