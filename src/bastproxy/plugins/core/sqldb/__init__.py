@@ -34,6 +34,9 @@ before. With several, pass `--db <name>`, for example `dbselect --db stats selec
   log a failure, roll it back and raise `sqlite3.Error`.
 - Each upgrade step in `version_functions` runs atomically with its `user_version` bump. A
   failed or missing step raises out of `postinit`.
+- A database is backed up before an upgrade. When the backup fails, `postinit` raises
+  `RuntimeError` and the file is not changed. A stored version above the code's version is
+  logged as a warning and left alone.
 - The sqldb plugin closes a plugin's databases when the plugin unloads.
 """
 
