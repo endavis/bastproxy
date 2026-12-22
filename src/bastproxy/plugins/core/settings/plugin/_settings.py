@@ -184,14 +184,22 @@ class SettingsPlugin(BasePlugin):
             try:
                 converted = self._convert_and_validate(plugin_id, setting_info, stored)
             except ValueError as err:
-                get_logger(self.plugin_id).warning(
-                    "%s.%s: stored value %r is invalid (%s); using the default %r",
-                    plugin_id,
-                    setting_name,
-                    SECRET_MASK if setting_info.secret else stored,
-                    err,
-                    SECRET_MASK if setting_info.secret else setting_info.default,
-                )
+                if setting_info.secret:
+                    # the validator's message may quote the value, so it is left out too
+                    get_logger(self.plugin_id).warning(
+                        "%s.%s: the stored value is invalid; using the default",
+                        plugin_id,
+                        setting_name,
+                    )
+                else:
+                    get_logger(self.plugin_id).warning(
+                        "%s.%s: stored value %r is invalid (%s); using the default %r",
+                        plugin_id,
+                        setting_name,
+                        stored,
+                        err,
+                        setting_info.default,
+                    )
                 self.settings_values[plugin_id][setting_name] = setting_info.default
             else:
                 if converted != stored or type(converted) is not type(stored):
