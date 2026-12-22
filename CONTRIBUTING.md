@@ -149,6 +149,14 @@ uv run pytest tests/libs/test_persistentdict.py
 uv run pytest -k "test_persistence"
 ```
 
+### End-to-end tests
+
+`tests/e2e/` runs a real proxy process against a fake MUD with raw telnet and web clients, so the
+real login, commands, aliases, substitutes and plugin loader run together. Run it with
+`uv run pytest tests/e2e`. Add a test there when a bug lived in how plugins work together and the
+unit tests faked the neighbours. See [tests/README.md](tests/README.md#end-to-end-tests) for the
+fixtures and the rules (no fixed sleeps, no waiting for quiet).
+
 ### Writing Tests
 
 - Place tests in the `tests/` directory
