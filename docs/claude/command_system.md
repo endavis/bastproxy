@@ -258,6 +258,13 @@ separator, resolves each segment with the lookup `find_command` uses, and return
 that starts with the prefix but resolves to no command has its arguments masked too. A missing or failing
 declared API masks all of the arguments.
 
+A line is not split on the separator after a command that declares secret arguments: that command takes the rest of
+the line, so `#bp.core.proxy.mudpw a|b` receives `a|b`, and a command stacked after it on the same line runs as part
+of its argument. Commands before it still stack, as do commands that declare no secret argument, including
+`literal_args` ones. A line typed while the MUD has echo off is never split. A doubled separator (`||`) in such an
+argument stays `||`: the dispatcher never collapsed it for a command line, so a stored value typed with `||` is
+unchanged (#1116).
+
 There are no default commands: typing only the plugin shows its help (#862).
 
 `show_in_history` decides whether the line is recorded in the history. `format=False` sends the output unframed

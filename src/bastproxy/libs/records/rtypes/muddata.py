@@ -12,11 +12,18 @@ import re
 
 # 3rd Party
 # Project
+from bastproxy.libs.commandprefix import starts_with_command_prefix
 from bastproxy.libs.context import capturing_resends, resend_anchor, resend_capture
+from bastproxy.libs.logger import get_logger
 from bastproxy.libs.records.enums import UpdateFlag
 from bastproxy.libs.records.events import TO_MUD_DATA_MODIFY, TO_MUD_DATA_READ
 from bastproxy.libs.records.rtypes.base import BaseRecord
 from bastproxy.libs.records.rtypes.networkdata import NetworkData, NetworkDataLine
+
+logger = get_logger(__name__)
+
+PREFIX_API = "plugins.core.commands:command.prefix.get"
+OFFSET_API = "plugins.core.commands:command.secret.offset.get"
 
 
 class PendingMudSends:
@@ -106,15 +113,43 @@ class ProcessDataToMud(BaseRecord):
             f"{self.execute_time_taken:.2f}ms {self.message.get_first_line()!r}"
         )
 
+    def _split_line_text(self, line: NetworkDataLine, text: str) -> list[str]:
+        """Return the pieces of one client line, split on the command separator.
+
+        A line typed while the MUD has echo off is not split. Otherwise the line is split
+        up to the first piece that resolves to a command declaring a secret argument
+        (#1115); that piece takes the rest of the line, separators included, so the command
+        receives its whole argument (#1116). When the commands plugin cannot answer, the
+        line is split as usual.
+        """
+        regex = self.api.command_split_regex
+        if line.mask_log or not regex:
+            return [text]
+        matches = list(re.finditer(regex, text))
+        if not matches:
+            return [text]
+        starts = [0, *(match.end() for match in matches)]
+        ends = [*(match.start() for match in matches), len(text)]
+        pieces = [text[start:end] for start, end in zip(starts, ends, strict=True)]
+        try:
+            prefix = self.api(PREFIX_API)()
+            offset_api = self.api(OFFSET_API)
+            for index, piece in enumerate(pieces):
+                if not starts_with_command_prefix(piece, prefix):
+                    continue
+                if offset_api(piece, declared_only=True) is not None:
+                    return [*pieces[:index], text[starts[index] :]]
+        except Exception as exc:
+            logger.debug("could not check a line for a secret argument: %s", type(exc).__name__)
+        return pieces
+
     def seperate_commands(self) -> None:
         """Separate multiple commands in a single line into individual lines."""
         index = 0
         while index < len(self.message):
             line = self.message[index]
             if line.is_io and isinstance(line.line, str):
-                split_data = []
-                if self.api.command_split_regex:
-                    split_data = re.split(self.api.command_split_regex, line.line)
+                split_data = self._split_line_text(line, line.line)
                 if len(split_data) > 1:
                     self.addupdate(
                         UpdateFlag.INFO,
