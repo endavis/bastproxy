@@ -28,7 +28,13 @@ CANRELOAD = False
 MAX_HEAD = 8192
 READ_TIMEOUT = 10
 HANDLER_TIMEOUT = 30
+# Connections whose request is not complete: at most MAX_CONNECTIONS_PER_ADDRESS for one
+# address (see ``client_bucket``). MAX_CONNECTIONS counts every connection that is not an
+# established client socket, from accept until it closes. Established client sockets are
+# counted apart, up to MAX_SOCKETS.
 MAX_CONNECTIONS = 32
+MAX_CONNECTIONS_PER_ADDRESS = 8
+MAX_SOCKETS = 32
 MAX_QUERY_FIELDS = 50
 MAX_BODY = 2048
 MAX_FORM_FIELDS = 10
