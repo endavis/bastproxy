@@ -49,6 +49,7 @@ UNREAD = {"runner"}
 # Tests that import the package but are left out of the selection on purpose.
 NOT_SELECTED = {
     "tests/benchmarks": "they time the package and assert nothing, so they cannot kill a mutant",
+    "tests/test_plugin_developer_guide.py": "it checks docs/, which mutmut does not copy",
 }
 
 
