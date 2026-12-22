@@ -1,6 +1,6 @@
 ---
 title: "ADR-0017: User aliases expand the first word on the input path at priority 55"
-description: Aliases expand the first word of client input at priority 55, in place or by re-sending, with %1-%9 and %* arguments and a depth bound of 10.
+description: Aliases expand the first word of client input at priority 55, in place or by re-sending, with %1-%9 and %* arguments, a depth bound of 10 and a budget of 100 commands per typed line.
 date: 2026-11-21
 audience:
   - contributors
@@ -28,6 +28,7 @@ Issue #708 asks for user aliases. Actions (#709) and loop (#711) need the same a
 - The `add` command stores a doubled separator (`||`) as a single one, because a typed line is split on a single separator before the command runs. The `alias.add` API stores the expansion as passed.
 - Arguments are `%1` to `%9` (whitespace-separated words, a missing one is empty) and `%*` (the rest of the line, stripped). `%%1` and `%%*` give the literal text. Substitution is one `re.sub` pass, so an argument is not substituted again. With no reference in the expansion, typed arguments are appended after a space. Digits are read one at a time, so `%10` is `%1` followed by `0`. Actions and loop reuse this syntax.
 - Expansion is bounded by `MAX_DEPTH = 10`, counted across in-place chains and nested re-sends. Past it the line is not sent, a WARNING names the alias, and the client is told.
+- The depth bound does not limit how many commands one line produces, since an alias that names itself twice doubles at each level. A budget of `MAX_COMMANDS = 100` commands, MUD and proxy commands alike, applies to the expansions of one typed line (#1126). Before a re-sent expansion goes out, the plugin follows it through the aliases without sending (hits are not counted) and counts the commands it would produce; past the budget nothing from it is sent, a WARNING names the alias and the client is told once. Each command an expansion then produces is also charged as it is processed, so a proxy command that runs lines again draws on the same budget. The input path holds re-sent lines until the typed line is processed, so past the budget the lines produced earlier are dropped too. The budget is shared by every command of a typed line that holds the separator. The `add` command warns, and still adds the alias, when a command of the expansion starts with the alias name.
 - The plugin does not expand variables itself, so variables is an optional plugin and there is one expansion pass.
 - Lines starting with the command prefix, lines with `send` false, masked lines and non-I/O lines are not expanded.
 
@@ -38,6 +39,7 @@ Priority 55 keeps ADR-0016's contract as written: the history holds the typed li
 ## Related Issues
 
 - Issue #708: add user aliases
+- Issue #1126: limit the total number of commands one alias expansion produces
 - Issue #773: match an alias as a prefix of a dotted first word
 - Issue #777: aliases and lines that start with the command prefix
 - Issue #711: add a loop command (reads %1 as its counter)

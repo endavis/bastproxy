@@ -9,6 +9,7 @@
 # Standard Library
 import logging
 import re
+from contextvars import ContextVar
 from typing import Any
 
 # Project
@@ -29,6 +30,29 @@ ALIAS_PRIORITY = 55
 
 # the most expansions one typed line may go through, across chains and re-sends
 MAX_DEPTH = 10
+
+# the most commands the expansions of one typed line may produce, MUD commands and
+# proxy commands alike; past it nothing from the expansion is sent (#1126)
+MAX_COMMANDS = 100
+
+
+class ExpansionBudget:
+    """The commands the alias expansions of one typed line have used so far."""
+
+    __slots__ = ("lines", "name", "root", "told", "used")
+
+    def __init__(self, root: Any) -> None:
+        self.root = root
+        self.used = 0
+        self.told = False
+        self.name = ""  # the first alias of the line, named in the message
+        # the lines the expansions produced; the input path holds them until the typed line
+        # is processed, so they can still be dropped
+        self.lines: list[Any] = []
+
+
+# the budget of the typed line being expanded; replaced when another line arrives
+_budget_var: ContextVar[ExpansionBudget | None] = ContextVar("alias_budget", default=None)
 
 
 def substitute_arguments(expansion: str, rest: str) -> str:
@@ -345,6 +369,11 @@ class AliasesPlugin(BasePlugin):
             warning = self._separator_warning(expansion)
             if warning:
                 messages.append(warning)
+            if self._names_itself(name, expansion):
+                messages.append(
+                    f"warning: the expansion of {name} names {name} as a command, so typing it "
+                    f"repeats until it stops after {MAX_DEPTH} levels or {MAX_COMMANDS} commands"
+                )
             return CommandResult(True, messages)
         return CommandResult(
             False,
@@ -355,6 +384,19 @@ class AliasesPlugin(BasePlugin):
                 "letters, digits and underscores, and the expansion cannot contain a line break"
             ],
         )
+
+    def _split_commands(self, text: str) -> list[str]:
+        """Split text on the command separator the way the input path does."""
+        regex = self.api.command_split_regex
+        return re.split(regex, text) if regex else [text]
+
+    def _names_itself(self, name: str, expansion: str) -> bool:
+        """Check if a command of the expansion starts with the alias name."""
+        for part in self._split_commands(expansion):
+            words = part.split(None, 1)
+            if words and words[0] == name:
+                return True
+        return False
 
     def _separator_warning(self, expansion: str) -> str:
         """Return a warning when the expansion uses a separator other than the proxy's.
@@ -525,6 +567,101 @@ class AliasesPlugin(BasePlugin):
                 clients=[client_id],
             )()
 
+    @staticmethod
+    def _input_root(line: Any) -> Any:
+        """Return the outermost record the line belongs to, or None when it has none."""
+        root = None
+        node = getattr(line, "parent", None)
+        for _ in range(64):
+            if node is None:
+                break
+            root = node
+            node = getattr(node, "parent", None)
+        return root
+
+    def _budget_for(self, line: Any) -> ExpansionBudget:
+        """Return the budget of the typed line this line belongs to.
+
+        A line typed with several commands shares one budget, found by the record the
+        lines have in common. A line expanded inside another expansion uses its budget.
+        """
+        budget = _budget_var.get()
+        root = self._input_root(line)
+        if budget is not None and (
+            self._resend_depth > 0 or (root is not None and budget.root is root)
+        ):
+            return budget
+        budget = ExpansionBudget(root)
+        _budget_var.set(budget)
+        return budget
+
+    def _count_commands(self, text: str, depth: int, command_prefix: str, limit: int) -> int:
+        """Count the commands that sending text produces, without sending or counting hits.
+
+        Each part of the text is followed through the aliases the way the input path
+        will follow it. A proxy command, a plain command and a line that stops at
+        ``MAX_DEPTH`` each count one. The count stops once it is past ``limit``.
+        """
+        total = 0
+        pending = [(piece, depth) for piece in self._split_commands(text)]
+        while pending:
+            part, part_depth = pending.pop()
+            if not part.strip():
+                continue
+            if not starts_with_command_prefix(part, command_prefix):
+                outcome, new_text, new_depth, _name = self._expand_chain(
+                    part, part_depth, command_prefix, count_hits=False
+                )
+                if outcome == "resend":
+                    pending.extend((piece, new_depth) for piece in self._split_commands(new_text))
+                    continue
+            total += 1
+            if total > limit:
+                break
+        return total
+
+    def _over_budget(self, event_record: Any, budget: ExpansionBudget, name: str) -> None:
+        """Drop a line past the budget and every line the expansions made; tell the client once."""
+        event_record["line"].send = False
+        for line in budget.lines:
+            line.send = False
+        budget.lines.clear()
+        budget.used = MAX_COMMANDS  # a later alias on the same typed line is dropped too
+        event_record.addupdate(UpdateFlag.MODIFY, "alias expansion over budget", savedata=False)
+        name = budget.name or name
+        if budget.told:
+            get_logger(self.plugin_id).debug("alias %s: over budget, line dropped", name)
+            return
+        budget.told = True
+        log_to(
+            [self.plugin_id],
+            logging.WARNING,
+            "alias %s: expansion dropped, more than %s commands from one line",
+            name,
+            MAX_COMMANDS,
+        )
+        client_id = event_record["client_id"]
+        if client_id:
+            SendDataDirectlyToClient(
+                NetworkData(
+                    [
+                        f"alias {name}: expansion dropped, a typed line may produce "
+                        f"at most {MAX_COMMANDS} commands"
+                    ],
+                    owner_id=self.plugin_id,
+                ),
+                clients=[client_id],
+            )()
+
+    def _charge(self, event_record: Any, budget: ExpansionBudget, name: str) -> bool:
+        """Use one command of the budget; drop the line and return False when none is left."""
+        if budget.used >= MAX_COMMANDS:
+            self._over_budget(event_record, budget, name)
+            return False
+        budget.used += 1
+        budget.lines.append(event_record["line"])
+        return True
+
     @RegisterToEvent(event_name="ev_to_mud_data_modify", priority=ALIAS_PRIORITY)
     def _eventcb_expand_line(self) -> None:
         """Expand an alias in the first word of a client line."""
@@ -536,7 +673,27 @@ class AliasesPlugin(BasePlugin):
         command_prefix = self.api("plugins.core.commands:command.prefix.get")()
         text = line.line
         if starts_with_command_prefix(text, command_prefix):
+            # a proxy command inside an expansion is one of its commands
+            if self._resend_depth > 0:
+                self._charge(event_record, self._budget_for(line), "")
             return
+        outcome, new_text, depth, name = self._expand_chain(
+            text, self._resend_depth, command_prefix, count_hits=False
+        )
+        if outcome == "none":
+            if self._resend_depth > 0:
+                self._charge(event_record, self._budget_for(line), "")
+            return
+        budget = self._budget_for(line)
+        budget.name = budget.name or name
+        if outcome == "resend":
+            cost = self._count_commands(new_text, depth, command_prefix, MAX_COMMANDS - budget.used)
+            if budget.used + cost > MAX_COMMANDS:
+                self._over_budget(event_record, budget, name)
+                return
+        elif outcome == "inplace" and not self._charge(event_record, budget, name):
+            return
+        # the expansion is within the budget: expand again to count the hits
         outcome, text, depth, name = self._expand_chain(
             text, self._resend_depth, command_prefix, count_hits=True
         )
