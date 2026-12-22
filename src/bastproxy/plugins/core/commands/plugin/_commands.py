@@ -282,6 +282,14 @@ class CommandsPlugin(BasePlugin):
         if "history" not in self.command_history_dict:
             self.command_history_dict["history"] = []
         self.command_history_data = self.command_history_dict["history"]
+        # the history is written on the plugin save (every 60 s, unload, shutdown), not per line
+        self.history_dirty = False
+
+        # the repeat-command check lives in memory only (#1129)
+        self.lastcmd: str = ""
+        self.cmdcount: int = 0
+
+        self.version_functions = {2: self._update_version_2}
 
         self.current_command: str | None = None
         self.current_input_event: None = None
@@ -295,7 +303,14 @@ class CommandsPlugin(BasePlugin):
             "saved_command_counts",
             "saved_command_stats",
             "command_extensions",
+            "lastcmd",
+            "cmdcount",
         ]
+
+    def _update_version_2(self) -> None:
+        """Drop the lastcmd and cmdcount settings an older settingvalues.txt holds (#1129)."""
+        for name in ("lastcmd", "cmdcount"):
+            self.api("plugins.core.settings:setting.stored.remove")(self.plugin_id, name)
 
     @RegisterPluginHook("after_load")
     def _phook_initialize(self) -> None:
@@ -322,22 +337,6 @@ class CommandsPlugin(BasePlugin):
             "look",
             str,
             "the antispam command to send",
-        )
-        self.api("plugins.core.settings:setting.add")(
-            self.plugin_id,
-            "cmdcount",
-            0,
-            int,
-            "the # of times the current command has been run",
-            readonly=True,
-        )
-        self.api("plugins.core.settings:setting.add")(
-            self.plugin_id,
-            "lastcmd",
-            "",
-            str,
-            "the last command that was sent to the mud",
-            readonly=True,
         )
         self.api("plugins.core.settings:setting.add")(
             self.plugin_id,
@@ -1172,8 +1171,8 @@ class CommandsPlugin(BasePlugin):
         ):
             self.command_history_data.pop(0)
 
-        # sync command history
-        self.command_history_dict.sync()
+        # written on the next plugin save
+        self.history_dirty = True
 
     # retrieve a command from a plugin
     def get_command_data_from_plugin(self, plugin_id: str, command: str) -> CommandClass | None:
@@ -1271,27 +1270,21 @@ class CommandsPlugin(BasePlugin):
         # a line typed with echo off takes no part in the repeat-command check and is
         # neither stored nor logged (#695)
         if event_record["line"].mask_log:
-            self.api("plugins.core.settings:setting.set")(self.plugin_id, "cmdcount", 0)
-            self.api("plugins.core.settings:setting.set")(self.plugin_id, "lastcmd", "")
+            self.cmdcount = 0
+            self.lastcmd = ""
             return
 
         original_command = event_record["line"].line
 
         # if the command is the same as the last command, do antispam checks
-        if original_command == self.api("plugins.core.settings:setting.get")(
-            self.plugin_id, "lastcmd"
-        ):
-            self.api("plugins.core.settings:setting.set")(
-                self.plugin_id,
-                "cmdcount",
-                self.api("plugins.core.settings:setting.get")(self.plugin_id, "cmdcount") + 1,
-            )
+        if original_command == self.lastcmd:
+            self.cmdcount += 1
 
             # if the command has been sent spamcount times, then we send an antispam
             # command in between
-            if self.api("plugins.core.settings:setting.get")(
-                self.plugin_id, "cmdcount"
-            ) == self.api("plugins.core.settings:setting.get")(self.plugin_id, "spamcount"):
+            if self.cmdcount == self.api("plugins.core.settings:setting.get")(
+                self.plugin_id, "spamcount"
+            ):
                 event_record.addupdate(UpdateFlag.MODIFY, "Antispam Command sent", savedata=False)
                 get_logger(self.plugin_id).debug(
                     "sending antspam command: %s",
@@ -1307,15 +1300,13 @@ class CommandsPlugin(BasePlugin):
                     ),
                 )()
 
-                self.api("plugins.core.settings:setting.set")(self.plugin_id, "cmdcount", 0)
+                self.cmdcount = 0
                 return
         else:
             # the command does not match the last command
-            self.api("plugins.core.settings:setting.set")(self.plugin_id, "cmdcount", 0)
+            self.cmdcount = 0
             get_logger(self.plugin_id).debug("resetting command to %s", original_command)
-            self.api("plugins.core.settings:setting.set")(
-                self.plugin_id, "lastcmd", original_command
-            )
+            self.lastcmd = original_command
 
     def proxy_help(self, header: str, header2: str, data: Any) -> list[str]:
         """Print the proxy help.
@@ -2162,6 +2153,7 @@ class CommandsPlugin(BasePlugin):
         if args["clear"]:
             del self.command_history_dict["history"][:]
             self.command_history_dict.sync()
+            self.history_dirty = False
             message.append("Command history cleared")
         else:
             if not self.command_history_data:
@@ -2178,5 +2170,7 @@ class CommandsPlugin(BasePlugin):
 
     @RegisterPluginHook("save")
     def _phook_commands_save(self) -> None:
-        """Save states."""
-        self.command_history_dict.sync()
+        """Save states; the history is written only when a line changed it."""
+        if self.history_dirty:
+            self.command_history_dict.sync()
+            self.history_dirty = False

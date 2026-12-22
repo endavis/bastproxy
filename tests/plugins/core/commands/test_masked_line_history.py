@@ -16,8 +16,6 @@ TEXT = "secret-line-text"
 
 def _stub(line: str, mask_log: bool) -> tuple[MagicMock, dict[str, Any], dict[str, Any]]:
     settings: dict[str, Any] = {
-        "lastcmd": "previous",
-        "cmdcount": 3,
         "cmdprefix": "#bp",
         "spamcount": 20,
         "historysize": 10,
@@ -30,12 +28,12 @@ def _stub(line: str, mask_log: bool) -> tuple[MagicMock, dict[str, Any], dict[st
     stub.plugin_id = PID
     stub.current_input_event = None
     stub.command_history_data = []
+    stub.lastcmd = "previous"
+    stub.cmdcount = 3
 
     def api(name: str) -> Any:
         if name == "plugins.core.settings:setting.get":
             return lambda _pid, key: settings[key]
-        if name == "plugins.core.settings:setting.set":
-            return lambda _pid, key, value: settings.__setitem__(key, value)
         if name == "plugins.core.events:event.current.record.get":
             return lambda: record
         raise AssertionError(name)
@@ -60,10 +58,10 @@ def test_masked_line_is_not_added_to_history() -> None:
 
 
 def test_masked_line_is_not_stored_in_lastcmd_and_count_resets() -> None:
-    stub, settings, _ = _stub(TEXT, mask_log=True)
+    stub, _, _ = _stub(TEXT, mask_log=True)
     _check(stub)
-    assert settings["lastcmd"] == ""
-    assert settings["cmdcount"] == 0
+    assert stub.lastcmd == ""
+    assert stub.cmdcount == 0
 
 
 def _logged_text(line: str, mask_log: bool, caplog: pytest.LogCaptureFixture) -> str:
@@ -89,19 +87,20 @@ def test_unmasked_line_is_in_debug_log(caplog: pytest.LogCaptureFixture) -> None
 
 
 def test_masked_line_never_triggers_repeat_check() -> None:
-    stub, settings, _ = _stub("", mask_log=True)
-    settings["lastcmd"] = ""
-    settings["cmdcount"] = 19
+    stub, _, _ = _stub("", mask_log=True)
+    stub.lastcmd = ""
+    stub.cmdcount = 19
     with patch.object(_commands, "SendDataDirectlyToMud") as sender:
         _check(stub)
     sender.assert_not_called()
-    assert settings["cmdcount"] == 0
+    assert stub.cmdcount == 0
 
 
 def test_unmasked_line_is_still_recorded() -> None:
-    stub, settings, _ = _stub("look", mask_log=False)
+    stub, _, _ = _stub("look", mask_log=False)
     _check(stub)
     assert stub.command_history_data == ["look"]
-    stub.command_history_dict.sync.assert_called_once_with()
-    assert settings["lastcmd"] == "look"
-    assert settings["cmdcount"] == 0
+    stub.command_history_dict.sync.assert_not_called()
+    assert stub.history_dirty is True
+    assert stub.lastcmd == "look"
+    assert stub.cmdcount == 0

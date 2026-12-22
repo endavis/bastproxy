@@ -325,17 +325,16 @@ def test_command_list_single_command_shows_its_help() -> None:
     assert CommandsPlugin._command_list(stub) == CommandResult(True, ["usage: run", "more"])
 
 
-def _pass_through(line: str, settings: dict[str, Any]) -> MagicMock:
+def _pass_through(line: str, lastcmd: str, cmdcount: int) -> MagicMock:
     record = {"line": SimpleNamespace(line=line, mask_log=False)}
     stub = _stub(
         {
             "plugins.core.events:event.current.record.get": lambda: record,
-            "plugins.core.settings:setting.get": lambda _pid, key: settings[key],
-            "plugins.core.settings:setting.set": lambda _pid, key, value: settings.update(
-                {key: value}
-            ),
+            "plugins.core.settings:setting.get": lambda _pid, _key: 20,
         }
     )
+    stub.lastcmd = lastcmd
+    stub.cmdcount = cmdcount
     stub.no_multiple_commands = {}
     CommandsPlugin.pass_through_command_from_event(stub)
     return stub
@@ -343,22 +342,18 @@ def _pass_through(line: str, settings: dict[str, Any]) -> MagicMock:
 
 def test_pass_through_new_line_resets_count_and_stores_last() -> None:
     """A line that differs from the last one resets the count and is remembered."""
-    settings: dict[str, Any] = {"lastcmd": "look", "cmdcount": 3, "spamcount": 20}
+    stub = _pass_through("north", "look", 3)
 
-    _pass_through("north", settings)
-
-    assert settings["cmdcount"] == 0
-    assert settings["lastcmd"] == "north"
+    assert stub.cmdcount == 0
+    assert stub.lastcmd == "north"
 
 
 def test_pass_through_repeated_line_counts_up() -> None:
     """The same line again raises the count while below the spam count."""
-    settings: dict[str, Any] = {"lastcmd": "look", "cmdcount": 1, "spamcount": 20}
+    stub = _pass_through("look", "look", 1)
 
-    _pass_through("look", settings)
-
-    assert settings["cmdcount"] == 2
-    assert settings["lastcmd"] == "look"
+    assert stub.cmdcount == 2
+    assert stub.lastcmd == "look"
 
 
 def test_pass_through_without_record_does_nothing() -> None:
