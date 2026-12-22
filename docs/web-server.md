@@ -56,7 +56,7 @@ Client notices (a web or telnet client, full or view, logging in, logging out or
 | `#bp.core.web.status` | Shows whether the server is running, on which address and port, and whether that is plain HTTP or TLS; the `publicurl` and the effective URL links are built from; in TLS mode the certificate's name, expiry and the file's modification time, when it was last reloaded, and the last reload error; and the number of pages held, the routes by owner, and the number of sessions. |
 | `#bp.core.web.login` | Replies with a one-time login link, `<base>/login/<token>`. The command is not kept in the command history. When the server is not enabled it says so. |
 | `#bp.core.web.viewlogin` | Like `login`, but the link starts a view-only session: its sockets receive the MUD output but cannot send input. The command is not kept in the command history. |
-| `#bp.core.web.logout` | Ends every session and reports how many there were. |
+| `#bp.core.web.logout` | Ends every session, drops the login links that were not opened yet, and reports how many there were. |
 | `#bp.core.web.reload` | Reloads the certificate and key now. A reload that fails keeps the previous certificate and says why. |
 
 `status` reads the certificate with a TLS handshake held in memory between two `ssl` objects, using only the standard library. If the certificate has expired, `status` says `expired` and shows the file's modification time. If the handshake fails for another reason, it shows the modification time and `details unavailable`.
@@ -96,7 +96,7 @@ Pages that plugins serve at a path of their own (routes, see the [web system](cl
 1. Run `#bp.core.web.login`. The reply is a link, `<base>/login/<token>`, built like the page links. You are already logged in to the proxy, so the proxy password does not go over HTTP.
 2. Open the link. It works once and expires after 5 minutes. The server starts a session, sends `303` to `/` and sets the cookie.
 3. `/` lists the registered pages by plugin and title.
-4. `#bp.core.web.logout` ends every session and empties the session file. A restart keeps them while `persistsessions` is on, until each session's original expiry (a restart never extends it); with it off, a restart ends them.
+4. `#bp.core.web.logout` ends every session, empties the session file and drops the login links that were not opened yet. A restart keeps them while `persistsessions` is on, until each session's original expiry (a restart never extends it); with it off, a restart ends them.
 5. `#bp.core.web.viewlogin` gives a link that is used the same way, but the session it starts is view-only: every socket opened with that session is a view-only proxy client (see Client socket).
 
 ### Password login

@@ -124,6 +124,14 @@ class LoginTokens:
         """Use a token: True once for a live token, False for an unknown, used or expired one."""
         return self.take(token) is not None
 
+    def clear(self) -> int:
+        """Drop every unused token and return how many there were."""
+        self._prune()
+        count = len(self._tokens)
+        self._tokens.clear()
+        self._view.clear()
+        return count
+
 
 SESSION_FILE_VERSION = 1
 _HASH_RE = re.compile(r"[0-9a-f]{64}")
