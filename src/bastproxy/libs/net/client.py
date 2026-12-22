@@ -56,6 +56,7 @@ if TYPE_CHECKING:
 # Project
 from bastproxy.libs.api import API
 from bastproxy.libs.asynch import TaskItem
+from bastproxy.libs.auth import DEFAULT_PASSWORD, check_password, is_loopback_address
 from bastproxy.libs.logger import (
     echo_off_placeholder,
     get_logger,
@@ -386,8 +387,9 @@ class ClientConnection:
         """Process data from a client that is not logged in.
 
         This method processes the input data from a client that has not yet logged in.
-        It checks the input against the default and view-only passwords, handles login
-        attempts, and sends appropriate responses to the client.
+        It checks the input with the password check shared with the web login. The default
+        full password is accepted only from a loopback peer and the default view password
+        never. It handles login attempts and sends appropriate responses to the client.
 
         Args:
             inp: The input data from the client.
@@ -402,7 +404,9 @@ class ClientConnection:
         # sourcery skip: extract-duplicate-method
         dpw = self.api("plugins.core.proxy:ssc.proxypw.get")()
         vpw = self.api("plugins.core.proxy:ssc.proxypwview.get")()
-        if inp.strip() == dpw:
+        loopback = is_loopback_address(self.addr)
+        result = check_password(inp.strip(), dpw or "", vpw or "", allow_default_full=loopback)
+        if result is False:
             self.data_logger.info("%-12s : %s", "client_login", "IAC WONT ECHO")
             self.writer.iac(WONT, ECHO)
             networkdata = NetworkData(
@@ -412,7 +416,7 @@ class ClientConnection:
             SendDataDirectlyToClient(networkdata, clients=[self.uuid])()
             self.api("plugins.core.clients:client.logged.in.set")(self.uuid)
             self._client_ready()
-        elif inp.strip() == vpw:
+        elif result is True:
             self.data_logger.info("%-12s : %s", "client_login", "IAC WONT ECHO")
             self.writer.iac(WONT, ECHO)
             networkdata = NetworkData(
@@ -425,8 +429,18 @@ class ClientConnection:
 
         elif self.login_attempts < 3:
             self.login_attempts = self.login_attempts + 1
+            if dpw == DEFAULT_PASSWORD and not loopback:
+                command = self.api("plugins.core.commands:command.format")(
+                    "plugins.core.proxy", "proxypw"
+                )
+                message = (
+                    "This proxy has no password set. Set it with "
+                    f"{command} from the machine the proxy runs on."
+                )
+            else:
+                message = "Invalid password. Please try again."
             networkdata = NetworkData(
-                [NetworkDataLine("Invalid password. Please try again.", prelogin=True)],
+                [NetworkDataLine(message, prelogin=True)],
                 owner_id=f"client:{self.uuid}",
             )
             SendDataDirectlyToClient(networkdata, clients=[self.uuid])()

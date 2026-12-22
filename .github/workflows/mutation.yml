@@ -95,6 +95,7 @@ jobs:
             globs: >-
               bastproxy.libs.argp.*
               bastproxy.libs.asynch.*
+              bastproxy.libs.auth.*
               bastproxy.libs.callback.*
               bastproxy.libs.commandprefix.*
               bastproxy.libs.commandsplit.*

@@ -31,6 +31,7 @@ ADR-0022's "The proxy password over HTTP" and "POST handlers" rejections no long
 - The login form page (`GET /login` and the form shown again after a wrong password) carries `Referrer-Policy: same-origin` instead of `no-referrer`: under `no-referrer` the browser sends `Origin: null` on the form POST, which the CSRF check refuses ([#914](https://github.com/endavis/bastproxy/issues/914)). Every other response keeps `no-referrer`.
 - Login is refused while the proxy password is still the default.
 - An unauthenticated `/webclient/` request redirects to `/login?next=/webclient/` instead of answering 401.
+- Shared password rules: the telnet and web logins use one check, `check_password` in `bastproxy.libs.auth`. An empty stored password never matches, and the default view password is never accepted. The telnet login accepts the default full password only from a loopback peer and otherwise answers with a message to set the password from the proxy's own machine. The web login refuses password login while the full password is the default.
 
 ## Rationale
 
@@ -39,9 +40,11 @@ The one-time links stay the safest path, but they need a telnet session. The old
 ## Related Issues
 
 - Issue #909: log in to the web server with the proxy password
+- Issue #1112: use one password check for the telnet and web logins
 
 ## Related Documentation
 
 - [Web Server](../web-server.md)
+- [FAQ](../faq.md): the default password and first-run setup
 - [ADR-0022](0022-the-web-plugin-serves-token-links-and-session-gated-plugin-routes-over-a-get-only-standard-library-server.md): amended for the `/login` route
 - [ADR-0025](0025-the-web-plugin-serves-pages-and-a-client-websocket-from-one-listener-with-shared-sessions-and-data-providers.md)

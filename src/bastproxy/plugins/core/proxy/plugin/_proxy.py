@@ -34,6 +34,7 @@ import logging
 
 from bastproxy.libs import stalefiles
 from bastproxy.libs.api import AddAPI
+from bastproxy.libs.auth import DEFAULT_PASSWORD, DEFAULT_VIEW_PASSWORD
 from bastproxy.libs.commandsplit import build_command_split_regex
 from bastproxy.libs.context import get_output_client
 from bastproxy.libs.logger import get_logger, log_to
@@ -286,14 +287,14 @@ class ProxyPlugin(BasePlugin):
             self.plugin_id,
             self.plugin_info.data_directory,
             desc="Proxy password",
-            default="defaultpass",
+            default=DEFAULT_PASSWORD,
         )
         self.proxyvpw = ssc(
             "proxypwview",
             self.plugin_id,
             self.plugin_info.data_directory,
             desc="Proxy View password",
-            default="defaultviewpass",
+            default=DEFAULT_VIEW_PASSWORD,
         )
         self.mudpw = ssc(
             "mudpw",
@@ -802,21 +803,23 @@ class ProxyPlugin(BasePlugin):
                     "@GThe proxy is already connected to the mud@w",
                 )
             )
-        if self.api(f"{self.plugin_id}:ssc.proxypw.get")(quiet=True) == "defaultpass":
+        if self.api(f"{self.plugin_id}:ssc.proxypw.get")(quiet=True) == DEFAULT_PASSWORD:
             tmsg.extend(
                 (
                     divider,
                     "The proxy password is still the default password.",
+                    "It is accepted only from the machine the proxy runs on.",
                     "Please set the proxy password!",
                     f"{self.api('plugins.core.commands:command.format')(self.plugin_id, 'proxypw')}"
                     " 'This is a password'",
                 )
             )
-        if self.api(f"{self.plugin_id}:ssc.proxypwview.get")(quiet=True) == "defaultviewpass":
+        if self.api(f"{self.plugin_id}:ssc.proxypwview.get")(quiet=True) == DEFAULT_VIEW_PASSWORD:
             tmsg.extend(
                 (
                     divider,
                     "The proxy view password is still the default password.",
+                    "The default view password is never accepted.",
                     "Please set the proxy view password!",
                     f"{
                         self.api('plugins.core.commands:command.format')(

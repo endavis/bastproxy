@@ -14,6 +14,7 @@ import ssl
 from pathlib import Path
 from typing import Any
 
+from bastproxy.libs.auth import is_loopback_address
 from bastproxy.libs.logger import get_logger
 
 CANRELOAD = False
@@ -31,10 +32,7 @@ def is_loopback(addr: str) -> bool:
     """
     if addr.lower() == "localhost":
         return True
-    try:
-        return ipaddress.ip_address(addr).is_loopback
-    except ValueError:
-        return False
+    return is_loopback_address(addr)
 
 
 def parse_bind_addresses(value: str) -> list[str]:
