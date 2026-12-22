@@ -224,6 +224,8 @@ def _command_search(self):
 
 Commands are automatically tracked:
 - Stored in a persistent dict (`history.txt` in the plugin's data directory)
+- Written on the plugin's regular save (every 60 s, and at unload or shutdown), not once per line
+- The repeat-command check (`lastcmd`, `cmdcount`) is kept in memory only; it is not a setting
 - Holds at most `historysize` entries; a line already in the history moves to the end
 - Can be listed with `history` and rerun with `!`
 - A found command is recorded only when its `show_in_history` is true; an unknown command is not

@@ -303,6 +303,28 @@ class SettingsPlugin(BasePlugin):
             self, plugin_id, setting, self.settings_info[plugin_id][setting].default
         )
 
+    @AddAPI(
+        "setting.stored.remove",
+        description="drop a stored value that is not a defined setting (plugin version steps)",
+    )
+    def _api_setting_stored_remove(self, plugin_id: str, setting: str) -> bool:
+        """Drop a stored value a plugin no longer defines.
+
+        @Yplugin_id@w  = the plugin_id of the owner of the settings
+        @Ysetting@w    = the stored key to drop
+
+        Returns:
+          True if a key was dropped. False when the plugin has no stored values, the
+          key is not stored, or it is a defined setting.
+        """
+        values = self.settings_values.get(plugin_id)
+        if values is None or setting not in values:
+            return False
+        if setting in self.settings_info.get(plugin_id, {}):
+            return False
+        del values[setting]
+        return True
+
     @AddAPI("setting.set", description="change the value of a setting")
     def _api_setting_set(self, plugin_id: str, setting: str, value: Any) -> bool:
         """Change a setting.

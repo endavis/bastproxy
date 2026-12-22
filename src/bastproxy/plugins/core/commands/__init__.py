@@ -18,7 +18,7 @@ $cmd{'#bp.client.actions.inspect -o data.commands -s'}
 PLUGIN_NAME = "Commands"
 PLUGIN_PURPOSE = "Parse and handle commands"
 PLUGIN_AUTHOR = "Bast"
-PLUGIN_VERSION = 1
+PLUGIN_VERSION = 2
 
 PLUGIN_REQUIRED = True
 
