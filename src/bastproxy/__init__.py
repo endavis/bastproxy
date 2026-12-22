@@ -53,6 +53,7 @@ from bastproxy.libs import argp, gcfreeze, timing
 from bastproxy.libs.api import API as BASEAPI
 from bastproxy.libs.asynch import run_asynch
 from bastproxy.libs.logger import ERROR_BUFFER, get_logger
+from bastproxy.libs.ownerfiles import make_owner_dir
 from bastproxy.libs.plugins import reloadutils
 
 # Third Party
@@ -104,13 +105,13 @@ BASEAPI.BASEDATAPLUGINPATH = BASEAPI.BASEDATAPATH / "plugins"
 BASEAPI.BASEDATALOGPATH = BASEAPI.BASEDATAPATH / "logs"
 BASEAPI.BASEPLUGINPATH = BASTPROXY_HOME / "plugins"
 
-BASEAPI.BASEDATAPATH.mkdir(parents=True, exist_ok=True)
+make_owner_dir(BASEAPI.BASEDATAPATH)
 if not BASEAPI.BASEDATALOGPATH.exists():
     # mkdir's mode is masked by the umask, so set it explicitly; only a directory
     # created here is changed
     BASEAPI.BASEDATALOGPATH.mkdir(parents=True, exist_ok=True, mode=0o700)
     BASEAPI.BASEDATALOGPATH.chmod(0o700)
-BASEAPI.BASEDATAPLUGINPATH.mkdir(parents=True, exist_ok=True)
+make_owner_dir(BASEAPI.BASEDATAPLUGINPATH)
 BASEAPI.BASEPLUGINPATH.mkdir(parents=True, exist_ok=True)
 
 

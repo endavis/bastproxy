@@ -9,6 +9,7 @@
 from typing import Any
 
 from bastproxy.libs.logger import get_record_logs
+from bastproxy.libs.ownerfiles import make_owner_dir
 from bastproxy.libs.records import RMANAGER
 from bastproxy.libs.records.managers.records import DEFAULT_MAX_CHANGES, DEFAULT_MAX_TREES
 from bastproxy.libs.validators import int_range
@@ -253,7 +254,7 @@ class RecordPlugin(BasePlugin):
 
             if args["dump"]:
                 save_path = self.api.BASEDATAPATH / "dumps"
-                save_path.mkdir(parents=True, exist_ok=True)
+                make_owner_dir(save_path)
                 file_path = save_path / f"{args['uid']}.txt"
                 if file_path.exists():
                     file_path.unlink()

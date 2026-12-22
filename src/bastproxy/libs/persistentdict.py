@@ -43,7 +43,7 @@ import shutil
 import stat
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Self
+from typing import Any, Self, TextIO
 
 # Third Party
 # Project
@@ -340,6 +340,31 @@ class PersistentDict(dict):
         """
         self.close()
 
+    def _open_new_file(self, path: "Path") -> TextIO:
+        """Create ``path`` with mode ``self.mode`` from the start and open it for writing.
+
+        The file is made with ``O_EXCL``, so it is never opened through a path that
+        already exists. A leftover from an earlier crash is removed and the create is
+        tried once more, so one stale file does not make every later save fail.
+
+        Args:
+            path: The file to create.
+
+        Returns:
+            The file, open for writing as UTF-8 text.
+
+        """
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        try:
+            descriptor = os.open(path, flags, self.mode)
+        except FileExistsError:
+            path.unlink(missing_ok=True)
+            descriptor = os.open(path, flags, self.mode)
+        if hasattr(os, "fchmod"):
+            # a restrictive umask can only narrow the mode; this makes it exact
+            os.fchmod(descriptor, self.mode)
+        return os.fdopen(descriptor, "w", encoding="utf-8")
+
     def dump(self, file_object: "Path", text: str | None = None) -> None:
         """Dump the dictionary to a file.
 
@@ -358,7 +383,7 @@ class PersistentDict(dict):
             None
 
         """
-        with file_object.open(mode="w", encoding="utf-8") as f:
+        with self._open_new_file(file_object) as f:
             f.write(self._serialize() if text is None else text)
             f.flush()
             os.fsync(f.fileno())
