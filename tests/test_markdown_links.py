@@ -152,7 +152,7 @@ def _broken_links(
     return broken
 
 
-@pytest.mark.parametrize("doc", _iter_markdown(), ids=lambda p: str(p.relative_to(REPO_ROOT)))
+@pytest.mark.parametrize("doc", _iter_markdown(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix())
 def test_relative_links_resolve(doc: Path) -> None:
     """Every relative link in a docs page points at a file that exists.
 

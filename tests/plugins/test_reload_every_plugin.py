@@ -18,6 +18,12 @@ from typing import Any
 
 import pytest
 
+# As the tests/e2e package does: the proxy cannot start on Windows yet (#744).
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="the proxy installs SIGHUP/SIGTERM event loop signal handlers, which Windows lacks",
+)
+
 DRIVER = Path(__file__).resolve().parent / "reload_all_driver.py"
 
 
