@@ -163,6 +163,8 @@ the database, and a command without it, or with an unknown name, lists the avail
 changes nothing. `dbtables` without `--db` and without a table lists the tables of every database.
 A backup name must be a plain file name.
 
+The mapper prunes the backups in its `archive/` directory whose names have the form `map_scheduled-<stamp>.sqlite.zip`, so a `dbbackup` name of that form on the map database is treated as a scheduled backup ([mapper system](mapper_system.md#backups)).
+
 ## Unload and Reload
 
 When the owner unloads:

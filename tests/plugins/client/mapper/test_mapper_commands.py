@@ -293,6 +293,7 @@ def test_command_names_do_not_shadow_base_plugin_commands() -> None:
         "ignoreexits",
         "next",
         "speedwalk",
+        "backup",
     }
     assert not own & base_names
 

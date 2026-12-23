@@ -13,6 +13,8 @@ through bound parameters.
 
 import json
 import logging
+import re
+import zipfile
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -21,6 +23,8 @@ from typing import Any, Protocol
 from ._batch import BatchResult, exit_problem, merge_exit, merge_room, normalize_room
 from ._graph import Exit, MapGraph
 from ._schema import IGNORE_EXITS_FLAG, INDEX_SQL, PLAIN_DIRECTIONS, UNKNOWN_UID
+
+SCHEDULED_BACKUP = "scheduled"
 
 
 class Database(Protocol):
@@ -224,6 +228,91 @@ class MapStore:
         if not done:
             return None
         return self.backup_path(name)
+
+    def backup_unique(self, stem: str) -> Path | None:
+        """Back up the map database under a name no file has, ``stem`` or ``stem-N``.
+
+        The name moves to the next counter while its zip or its ``.sqlite`` sibling
+        exists, so an earlier backup is never truncated. When the backup fails, the
+        partial zip and the full-size ``.sqlite`` it may leave are removed; that is safe
+        only because neither file existed before the call. Returns the zip file, None
+        when it failed.
+        """
+        name = stem
+        count = 1
+        while any(f.exists() for f in self._backup_files(name)):
+            count += 1
+            name = f"{stem}-{count}"
+        path = self.backup(name)
+        if path is None:
+            for leftover in self._backup_files(name):
+                try:
+                    leftover.unlink(missing_ok=True)
+                except OSError:
+                    logging.getLogger(__name__).exception(
+                        "could not remove the partial backup file %s", leftover
+                    )
+        return path
+
+    def _backup_files(self, name: str) -> tuple[Path, Path]:
+        """The zip file and the ``.sqlite`` file ``backupdb`` writes for ``name``."""
+        zip_path = self.backup_path(name)
+        return zip_path, zip_path.with_name(self.db.backup_template % name)
+
+    def _scheduled_pattern(self) -> re.Pattern[str]:
+        """The pattern of a scheduled backup's file name, built from the backup template."""
+        before, after = (self.db.backup_template % "@@").split("@@")
+        return re.compile(
+            re.escape(before)
+            + re.escape(SCHEDULED_BACKUP)
+            + r"-([0-9]{8}-[0-9]{6})(?:-([0-9]+))?"
+            + re.escape(after + ".zip")
+        )
+
+    def prune_backups(self, keep: int, newest: Path) -> list[Path]:
+        """Delete the oldest scheduled backups, keeping ``keep`` of them with ``newest``.
+
+        Only a regular file whose whole name is ``<database>_scheduled-<stamp>[-N]``
+        and that is a valid zip is touched. Purge, upgrade, manual and unrelated files
+        are never deleted. ``newest`` is never deleted, even when older files carry
+        later stamps. Files sort by the stamp and the counter in the name, not by
+        modification time. A failed delete is logged and the rest go on. Returns the
+        deleted files.
+        """
+        if keep < 1:
+            msg = f"keep must be at least 1, not {keep}"
+            raise ValueError(msg)
+        log = logging.getLogger(__name__)
+        archive = Path(self.db.database_data_directory) / "archive"
+        pattern = self._scheduled_pattern()
+        found: list[tuple[tuple[str, int], Path]] = []
+        try:
+            entries = list(archive.iterdir())
+        except OSError:
+            log.exception("could not list the backups in %s", archive)
+            return []
+        for entry in entries:
+            matched = pattern.fullmatch(entry.name)
+            if matched is None or entry.name == newest.name:
+                continue
+            try:
+                if entry.is_symlink() or not entry.is_file() or not zipfile.is_zipfile(entry):
+                    continue
+            except OSError:
+                log.exception("could not check the backup file %s", entry)
+                continue
+            found.append(((matched.group(1), int(matched.group(2) or 1)), entry))
+        found.sort(key=lambda item: item[0])
+        surplus = found[: max(len(found) - (keep - 1), 0)]
+        deleted: list[Path] = []
+        for _key, entry in surplus:
+            try:
+                entry.unlink()
+            except OSError:
+                log.exception("could not delete the old backup %s", entry)
+                continue
+            deleted.append(entry)
+        return deleted
 
     def backup_path(self, name: str) -> Path:
         """The zip file a backup under ``name`` is written to."""

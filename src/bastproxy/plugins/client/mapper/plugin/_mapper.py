@@ -60,7 +60,11 @@ from bastproxy.plugins.client.mapper.libs._schema import (
     TABLES,
     UNKNOWN_UID,
 )
-from bastproxy.plugins.client.mapper.libs._store import MapStore, room_differences
+from bastproxy.plugins.client.mapper.libs._store import (
+    SCHEDULED_BACKUP,
+    MapStore,
+    room_differences,
+)
 from bastproxy.plugins.client.mapper.libs._walk import (
     MAX_REROUTES,
     SEARCHING,
@@ -73,6 +77,10 @@ from bastproxy.plugins.core.commands import AddArgument, AddParser, CommandResul
 from bastproxy.plugins.core.events import RegisterToEvent
 
 DEFAULT_MAX_DEPTH = 300
+DEFAULT_BACKUPS_KEPT = 7
+BACKUP_TIME = "0900"
+BACKUP_TIMER = "mapper_backup"
+BACKUP_FAILED = "the map database could not be backed up, see the log"
 PURGE_BACKUP_FAILED = "nothing was removed: the map database could not be backed up first"
 FIND_LIMIT = 50
 DEFAULT_LOCAL_DEPTH = 10
@@ -296,6 +304,33 @@ class MapperPlugin(BasePlugin):
             True,
             bool,
             "find a new path when a walk ends up elsewhere or an exit is blocked",
+        )
+
+    @RegisterPluginHook("after_load", priority=60)
+    def _phook_add_backup_schedule(self) -> None:
+        """Add the backup settings and the daily catch-up timer (#1152)."""
+        self.api("plugins.core.settings:setting.add")(
+            self.plugin_id,
+            "daily_backup",
+            True,
+            bool,
+            "back up the map database every day at 09:00 UTC",
+        )
+        self.api("plugins.core.settings:setting.add")(
+            self.plugin_id,
+            "backups_kept",
+            DEFAULT_BACKUPS_KEPT,
+            int,
+            "the number of daily backups to keep, older ones are deleted",
+            validator=int_range(1, label="number of backups"),
+        )
+        self.api("plugins.core.timers:timer.add")(
+            BACKUP_TIMER,
+            self._scheduled_backup,
+            86400,
+            time=BACKUP_TIME,
+            catchup=True,
+            enabled=bool(self._setting("daily_backup")),
         )
 
     @RegisterPluginHook("after_load", priority=60)
@@ -1254,6 +1289,13 @@ class MapperPlugin(BasePlugin):
     def _eventcb_localdepth_modified(self) -> None:
         """The local map depth changed, so the local map the clients show is stale."""
         self._provider_changed("local")
+
+    @RegisterToEvent(event_name="ev_{plugin_id}_var_daily_backup_modified")
+    def _eventcb_daily_backup_modified(self) -> None:
+        """The daily backup was turned on or off: enable or disable its timer."""
+        self.api("plugins.core.timers:timer.toggle")(
+            BACKUP_TIMER, bool(self._setting("daily_backup"))
+        )
 
     @RegisterToEvent(event_name="ev_plugin_unloaded")
     def _eventcb_plugin_unloaded(self) -> None:
@@ -2327,17 +2369,44 @@ class MapperPlugin(BasePlugin):
         )
 
     def _purge_backup(self) -> Path | None:
-        """Back up the map database before a purge; the zip file, None when it failed.
+        """Back up the map database before a purge; the zip file, None when it failed."""
+        return self._timed_backup("before-purge")
+
+    def _timed_backup(self, prefix: str) -> Path | None:
+        """Back up the map database as ``<prefix>-<UTC date>-<UTC time>``, with a counter.
 
         The name carries the time to the second, and a counter when that name is taken.
+        Returns the zip file, None when it failed.
         """
-        stamp = datetime.datetime.now(datetime.UTC).strftime("before-purge-%Y%m%d-%H%M%S")
-        name = stamp
-        count = 1
-        while self.store.backup_path(name).exists():
-            count += 1
-            name = f"{stamp}-{count}"
-        return self.store.backup(name)
+        stamp = datetime.datetime.now(datetime.UTC).strftime(f"{prefix}-%Y%m%d-%H%M%S")
+        return self.store.backup_unique(stamp)
+
+    def _scheduled_backup(self) -> None:
+        """Take the daily backup and prune the old ones; a failure is logged, not raised."""
+        try:
+            path = self._timed_backup(SCHEDULED_BACKUP)
+            if path is None:
+                log_to([self.plugin_id], logging.ERROR, "the scheduled map backup failed")
+                return
+            log_to([self.plugin_id], logging.INFO, "scheduled map backup: %s", path)
+            deleted = self.store.prune_backups(int(self._setting("backups_kept")), path)
+            for old in deleted:
+                log_to([self.plugin_id], logging.INFO, "deleted the old map backup %s", old)
+        except Exception:
+            log_to(
+                [self.plugin_id],
+                logging.ERROR,
+                "the scheduled map backup failed",
+                exc_info=True,
+            )
+
+    @AddParser(description="back up the map database now")
+    def _command_backup(self) -> CommandResult:
+        """Back up the map database now; it is kept until deleted by hand."""
+        path = self._timed_backup("manual")
+        if path is None:
+            return CommandResult(False, [BACKUP_FAILED])
+        return CommandResult(True, [f"backup: {path}"])
 
     @AddParser(description="show, set or delete the note of a room")
     @AddArgument("words", help="an optional room uid, then the note text", nargs="*", default=[])

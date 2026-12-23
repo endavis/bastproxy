@@ -29,6 +29,7 @@ The plugin can be unloaded. Its commands are `#bp.client.mapper.<name>`.
 | `speedwalk <start> <target>` | Shows the compressed path between two stored rooms, such as `A to D, cost 3: 2ne`. Runs of plain directions are compressed (`3n2e`); a custom exit, such as `enter portal` or a portal or recall exit, is its own segment, and segments are joined with the proxy's command separator: `2n\|enter portal\|2es` (shown with `\|` here because the table uses the same character). It uses portals and recalls, like `where`. |
 | `showroom [uid]` | Shows a room (default the current room): name, area, terrain, coordinates, flags, details, note and exits. The details are one `key: value` line each, or `(none)`. |
 | `purge -r <uid>` or `purge -a <area>` | Removes a room, or an area with its rooms. `-r` always needs a uid: purge deletes the room, its note and every exit leading to it, so it never defaults to the current room. The map database is backed up first and the reply names the backup file; nothing is removed when the backup fails. An area is removed completely or not at all. |
+| `backup` | Backs up the map database now and replies with the file, such as `backup: .../archive/map_manual-20301231-180000.sqlite.zip`. A backup you ask for is kept until you delete it by hand; it is never pruned. See [Backing up the map](#backing-up-the-map). Fails, saying so, when the backup could not be made; the reason is in the log. |
 | `accept [uid]` | Accepts the area and exit changes a room update held (default the current room), and removes the plain exits that went stale. |
 | `ignoreexits [uid] [-c]` | Sets the `ignoreexits` flag on a room (default the current room): its exits are no longer compared with the game. `-c` clears it. |
 | `note [uid] [text...] [-d]` | Shows, sets or deletes a note. The first word is the room uid when that room is stored, otherwise the current room is used and every word is the note. |
@@ -117,6 +118,30 @@ The mapper offers three JSON data providers through the web plugin, so a web cli
 
 To open the map with the current room selected, take the `url` of `area` and add `&room=<uid>` with the `uid` from `room`; refetch the page when `room` is updated.
 
+## Backing up the map
+
+A lost map takes a long time to walk again, and its notes and custom exits are gone, so the mapper backs it up for you. Every day at 09:00 UTC it writes a zip file into the `archive/` directory of the mapper's data directory, named like `map_scheduled-20301231-090000.sqlite.zip`. A day that passed while the proxy was down is made up once, when the proxy starts: it takes one backup then, not one per missed day.
+
+To change how many daily backups are kept:
+
+```
+#bp.client.mapper.set backups_kept 14
+```
+
+Only the newest `backups_kept` scheduled backups stay (the one just made counts). A value below 1 is refused; to stop the backups use `#bp.client.mapper.set daily_backup False`. Turning it on again waits for the next 09:00 UTC. If the proxy restarts after you turn it on and before that time, it may take one backup straight away.
+
+To take a backup right now:
+
+```
+#bp.client.mapper.backup
+```
+
+The reply is the path of the new file.
+
+Which files are deleted: only the daily ones, named `map_scheduled-<date>-<time>.sqlite.zip` (with `-2`, `-3` and so on when two share a second) that are valid zip files. They are deleted only after a new daily backup succeeded; changing `backups_kept` deletes nothing by itself. Every other file in `archive/` is kept until you delete it by hand: the `manual-` files from `backup`, the `before-purge-` files from `purge`, the upgrade backups, and anything from `dbbackup`. A `dbbackup` name that looks exactly like a daily one, such as `scheduled-20301231-090000`, would be treated as a daily backup.
+
+A failed backup is written to the log, deletes nothing, and the mapper keeps working; the next try is the next day. The backup runs on the proxy's main loop, because the database connection belongs to it. On a map of 30,000 rooms and 90,000 exits it took about 0.65 seconds, during which the proxy does not answer. The timers plugin may log a warning that it had to check several seconds at once.
+
 ## Paths
 
 The path is the cheapest by exit cost. Exits from anywhere (portals and recall) are used when the room allows them, and the game plugin decides which exits the character may take. A portal is an exit from the virtual room `*` and a recall an exit from `**`; a room's own custom exit, such as `enter portal`, is neither. `walkto` and `next` use them unless `-n` is given, and `goto`, `where`, `speedwalk` and the step counts of `find` always use them. A reroute and `resume` search the way the walk started, with or without them. The `maxdepth` setting limits the number of steps: a room whose cheapest route is longer than the limit is reported as unreachable, even if a costlier but shorter route exists. When two exits from a room lead to the same room at the same cost, the game plugin may mark one as preferred, such as a custom exit that opens a door, and that one is taken. A game plugin may also supply assumed exits for cells the map has never stored, such as the squares of an open grid. A path may then cross cells you have not visited and goes around a cell the plugin says cannot be entered. An assumed step costs a little more than a stored one, so a route you have walked before is preferred, and an assumed exit is never saved to the map. If the MUD refuses an assumed step, or you end up elsewhere, the walk avoids that exit and finds another way.
@@ -132,6 +157,8 @@ Set with `#bp.client.mapper.set <name> <value>`.
 | `reroute` | True | find a new path when a walk ends up elsewhere or an exit is blocked |
 | `find_limit` | 50 | the most rooms `find` lists, 0 for no limit |
 | `localdepth` | 10 | the most steps from the current room the `local` provider includes (1 to 50) |
+| `daily_backup` | True | back up the map database every day at 09:00 UTC |
+| `backups_kept` | 7 | the number of daily backups to keep, at least 1; older ones are deleted |
 
 `localdepth` defaults to 10, not to the 300 of MUSHclient's `SCAN` (`aardmapper.lua:166`). MUSHclient clips what it draws to its window; the `local` provider sends every room in range to every subscribed client on each move, so the range is capped at 50 and kept small by default.
 
