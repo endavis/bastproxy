@@ -29,6 +29,12 @@ The plugin creates one sqlite database, `map`, with `plugins.core.sqldb:database
 
 The layout follows the MUSHclient mapper so an adapter can import an existing database. As there, a portal is an exit from the virtual room `*` and recall is an exit from `**`. The Aardwolf-only `level` column is replaced by `requirement`, a JSON value only the adapter understands. An exit with `touid` `-1` is unexplored. The graph is also held in memory, loaded in `after_load` and updated on every write.
 
+### Backups
+
+`backup`, the daily timer and `purge` all call `MapStore.backup_unique(stem)`, which wraps `backup` (the sqldb `backupdb`) and picks a name no file has: `<prefix>-<YYYYmmdd-HHMMSS>` in UTC with `-2`, `-3`... added while the zip or its `.sqlite` sibling exists. The prefixes are `scheduled`, `manual` and `before-purge`. When the backup fails, `backup_unique` removes the partial zip and the full-size `.sqlite`; that is safe only because neither file existed before, so the cleanup is not in `backup`.
+
+`MapStore.prune_backups(keep, newest)` runs only after a successful scheduled backup. It deletes a regular, non-symlink file whose whole name matches `<database>_scheduled-<8 digits>-<6 digits>[-N].sqlite.zip` (built from the escaped `backup_template`) and that passes `zipfile.is_zipfile`. It sorts by the name's stamp and counter as an int, never by mtime, leaves `newest` out of the list, and keeps the newest `keep - 1` of the rest. A failed delete or listing is logged and the rest go on. `keep` below 1 raises `ValueError`. Nothing else in `archive/` is ever deleted.
+
 ## Adapter contract
 
 1. Feed rooms and exits with `room.add` and `exit.add`. A room dict has `uid` (required), `name`, `area`, `terrain`, `x`, `y`, `z`, `flags` and `details`, and optionally `exits` as `{direction: touid}`.
@@ -89,6 +95,7 @@ Walks (`walk.start`, `walk.restart` and reroutes) and the commands `find`, `goto
 - **`load_graph` stays synchronous** at plugin load. The database connection belongs to the loop thread, and an adapter may write rooms right after load.
 - **Web pages draw in a worker too.** The `area` page reads the area and its rooms on the loop, asks the marker callback for each room's markers (adding a `markers` list to a copy of each room dict), reads the `room` query value, takes `graph.freeze()`, `current_room` and the active terrain colours, then draws with `await asyncio.to_thread(draw_area_svg, ...)`. The worker only reads the frozen view and the room dicts; it never calls an API or the database.
 - A search result is dropped when the plugin unloads or the walk was stopped or restarted meanwhile.
+- **Backups stay on the loop.** The sqldb connection uses `check_same_thread=True` and belongs to the loop thread, as `purge` and `dbbackup` already assume; a worker would need a second connection. A backup of a map of 30,000 rooms and 90,000 exits (9.3 MB) took 0.65 s, so the daily one stalls the proxy that long once a day, at 09:00 UTC.
 
 ## Web pages
 
@@ -188,9 +195,13 @@ All are `plugins.client.mapper:<name>`. Names follow [ADR-0004](../decisions/000
 | `reroute` | True | find a new path when a walk ends up elsewhere or an exit is blocked |
 | `find_limit` | 50 | the most rooms `find` lists, 0 for no limit |
 | `localdepth` | 10 | the most steps from the current room the `local` provider includes (1 to 50) |
+| `daily_backup` | True | back up the map database every day at 09:00 UTC; the `mapper_backup` timer is always added, `enabled` follows the setting, and `ev_plugins.client.mapper_var_daily_backup_modified` toggles it |
+| `backups_kept` | 7 | the number of scheduled backups to keep, `int_range(1)` |
+
+The timer is added in its own `after_load` hook with `catchup=True` and an anchor of `0900`, so the timers plugin makes up one missed slot after a restart or a reload and never repeats it. The mapper depends on `plugins.core.timers` for that. A failed backup still counts as fired.
 
 ## Commands
 
-`#bp.client.mapper.find`, `goto`, `walkto`, `next`, `resume`, `stop`, `where`, `speedwalk`, `showroom`, `purge`, `note`, `accept` and `ignoreexits`. See [Mapper](../client/mapper.md).
+`#bp.client.mapper.find`, `goto`, `walkto`, `next`, `resume`, `stop`, `where`, `speedwalk`, `showroom`, `purge`, `backup`, `note`, `accept` and `ignoreexits`. See [Mapper](../client/mapper.md).
 
 An adapter's commands, added with `command.add.for.plugin`, appear under `#bp.client.mapper` in a help section named after the adapter. Their code, logs and errors belong to the adapter.
