@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import sys
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
@@ -19,6 +20,12 @@ from bastproxy.plugins.core.web.libs._server import WebApp, WebServer
 from bastproxy.plugins.core.web.libs._store import PageStore, SessionStore
 
 from .conftest import get_request, http_get
+
+# Linux and Windows answer on all of 127.0.0.0/8; macOS sets up 127.0.0.1 alone.
+needs_loopback_range = pytest.mark.skipif(
+    sys.platform == "darwin",
+    reason="connects from 127.0.0.2 and up, which macOS does not set up",
+)
 
 Conn = tuple[asyncio.StreamReader, asyncio.StreamWriter]
 
@@ -100,6 +107,7 @@ async def listener() -> AsyncIterator[Listener]:
     await server.wait_closed()
 
 
+@needs_loopback_range
 async def test_one_address_at_its_share_does_not_stop_another(listener: Listener) -> None:
     for _ in range(MAX_CONNECTIONS_PER_ADDRESS):
         await listener.hold("127.0.0.1")
@@ -108,6 +116,7 @@ async def test_one_address_at_its_share_does_not_stop_another(listener: Listener
     assert await listener.served("127.0.0.2")
 
 
+@needs_loopback_range
 async def test_the_total_is_shared_between_addresses(listener: Listener) -> None:
     sources = [f"127.0.0.{n}" for n in range(2, 2 + MAX_CONNECTIONS // MAX_CONNECTIONS_PER_ADDRESS)]
     for source in sources:
@@ -163,6 +172,7 @@ async def test_slots_are_released_when_the_peer_aborts(listener: Listener) -> No
     assert await listener.served("127.0.0.1")
 
 
+@needs_loopback_range
 async def test_sockets_do_not_use_request_slots(listener: Listener) -> None:
     sockets = [await listener.socket() for _ in range(MAX_CONNECTIONS_PER_ADDRESS + 1)]
     try:

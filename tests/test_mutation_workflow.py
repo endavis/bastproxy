@@ -39,6 +39,12 @@ needs_bash = pytest.mark.skipif(
     reason="the step runs under bash on Linux; the Windows runner has no usable bash",
 )
 
+# The step that runs mutmut also reads `free`, a Linux command macOS lacks.
+needs_linux = pytest.mark.skipif(
+    sys.platform != "linux",
+    reason="the mutmut step runs Linux's `free`, and the workflow runs on ubuntu-latest only",
+)
+
 
 def _job() -> dict[str, Any]:
     """Return the workflow's only job."""
@@ -156,7 +162,7 @@ def _summary(result: subprocess.CompletedProcess[str]) -> str:
     return summary
 
 
-@needs_bash
+@needs_linux
 def test_a_mutmut_failure_fails_the_step(tmp_path: Path) -> None:
     """mutmut exits 1 when its stats run fails, and the step must fail with it."""
     result = _run_step(tmp_path, mutmut_status=1)
@@ -165,7 +171,7 @@ def test_a_mutmut_failure_fails_the_step(tmp_path: Path) -> None:
     assert "::error::" in result.stdout
 
 
-@needs_bash
+@needs_linux
 def test_a_completed_run_passes_the_step(tmp_path: Path) -> None:
     """Surviving mutants leave mutmut's exit status at 0; the run stays informational."""
     result = _run_step(tmp_path, mutmut_status=0)
@@ -197,7 +203,7 @@ def test_mutmut_failure_is_not_masked_by_the_pipe() -> None:
     assert "PIPESTATUS[0]" in _mutmut_script() or "pipefail" in _mutmut_script()
 
 
-@needs_bash
+@needs_linux
 def test_progress_is_streamed_to_the_log_and_kept_raw(tmp_path: Path) -> None:
     """A lost runner must leave mutmut's progress in the job log (#1088)."""
     stub = (
@@ -218,7 +224,7 @@ def test_progress_is_streamed_to_the_log_and_kept_raw(tmp_path: Path) -> None:
     assert "2/100 killed" in raw
 
 
-@needs_bash
+@needs_linux
 def test_resources_are_logged_before_and_after_the_run(tmp_path: Path) -> None:
     """Memory and disk use around the run are the evidence a lost runner needs (#1088)."""
     result = _run_step(tmp_path, mutmut_status=1)
@@ -458,7 +464,7 @@ def test_mutmut_children_get_a_memory_cap_before_mutmut_runs() -> None:
     assert 2 * 1024 * 1024 <= kb <= 5 * 1024 * 1024
 
 
-@needs_bash
+@needs_linux
 def test_the_stub_mutmut_runs_under_the_cap(tmp_path: Path) -> None:
     """The limit reaches the process that runs mutmut."""
     stub = '#!/bin/bash\necho "STUB_ULIMIT=$(ulimit -v)"\n'
@@ -471,7 +477,7 @@ def test_the_stub_mutmut_runs_under_the_cap(tmp_path: Path) -> None:
     assert 2 * 1024 * 1024 <= int(match.group(1)) <= 5 * 1024 * 1024
 
 
-@needs_bash
+@needs_linux
 def test_memory_is_sampled_while_mutmut_runs(tmp_path: Path) -> None:
     """The log shows free memory and the biggest processes during the run (#1088)."""
     stub = "#!/bin/bash\necho 'stub start'\nsleep 1.5\necho 'stub end'\n"
@@ -488,14 +494,14 @@ def test_memory_is_sampled_while_mutmut_runs(tmp_path: Path) -> None:
     assert out.count("Mem:") >= 5  # free -m: before, after and in samples
 
 
-@needs_bash
+@needs_linux
 def test_the_sampler_starts_before_mutmut(tmp_path: Path) -> None:
     result = _run_script(tmp_path, _mutmut_run_index(), "#!/bin/bash\necho 'stub start'\n")
 
     assert result.stdout.index("memory sampler pid") < result.stdout.index("stub start")
 
 
-@needs_bash
+@needs_linux
 @pytest.mark.parametrize("status", [0, 1])
 def test_the_sampler_is_gone_when_the_step_ends(tmp_path: Path, status: int) -> None:
     """The step must neither hang on the sampler nor leave it running."""
@@ -626,7 +632,7 @@ def _stub_recording_args(tmp_path: Path) -> str:
     return f'#!/bin/bash\nprintf \'%s\\n\' "$@" > "{tmp_path / "args.txt"}"\n'
 
 
-@needs_bash
+@needs_linux
 def test_a_shard_passes_its_globs_to_mutmut_unexpanded(tmp_path: Path) -> None:
     """The shell must not expand the globs against files that happen to match."""
     (tmp_path / "bastproxy.a.x").write_text("", encoding="utf-8")
@@ -639,7 +645,7 @@ def test_a_shard_passes_its_globs_to_mutmut_unexpanded(tmp_path: Path) -> None:
     assert args[args.index("--max-children") + 1] == "3"
 
 
-@needs_bash
+@needs_linux
 def test_without_globs_mutmut_runs_every_mutant(tmp_path: Path) -> None:
     result = _run_script(tmp_path, _mutmut_run_index(), _stub_recording_args(tmp_path))
 
@@ -648,7 +654,7 @@ def test_without_globs_mutmut_runs_every_mutant(tmp_path: Path) -> None:
     assert args[-2:] == ["--max-children", "3"]
 
 
-@needs_bash
+@needs_linux
 def test_the_per_mutant_listing_stays_out_of_the_streamed_log(tmp_path: Path) -> None:
     """With names given, mutmut ends by printing a line for each mutant; the log needs no 6,000."""
     stub = "#!/bin/bash\necho 'starting'\necho '\U0001f389 pkg.a.x_f__mutmut_1'\n"
