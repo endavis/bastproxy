@@ -1,4 +1,4 @@
-"""A line keeps its lock and its change entries on pydatatracker 0.4.0 (#1203).
+"""A line keeps its lock and its change entries on pydatatracker 0.4 (#1203).
 
 The library's whole-object lock would also freeze ``was_sent`` and, on a move, would unlock a
 line that no live parent locks. These tests pin what core relies on: a locked line refuses every
