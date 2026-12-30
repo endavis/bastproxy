@@ -1825,11 +1825,11 @@ wheels = [
 
 [[package]]
 name = "pydatatracker"
-version = "0.2.0"
+version = "0.2.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/79/82/db99c13a69d0b83b55d324da547461a581f9f4e997fff9359025ced7e615/pydatatracker-0.2.0.tar.gz", hash = "sha256:efd6493a28680258b44a0fe2f83101ca87c6c58e84ae5196342aa9cb9bf6c09e", size = 1186283, upload-time = "2026-11-06T12:41:40.575Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/dc/be/24eb7d04e8dddfd78cc9aa8de4b33a39d98ab3f2e7910d362ffe9f718d55/pydatatracker-0.2.1.tar.gz", hash = "sha256:08df5fc608d06b31ed3326db7e7983f5303b52db98f33832cf2e66cd18c54efc", size = 1323444, upload-time = "2026-12-16T21:10:49.411Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/50/b2/58e17be806d244aff465476b2accb75b915655da72132d024ed031b2bd0f/pydatatracker-0.2.0-py3-none-any.whl", hash = "sha256:f71836b68388460c5e2ab30604e11081bb51034bec65f39530c0f1456994691c", size = 51657, upload-time = "2026-11-06T12:41:39.211Z" },
+    { url = "https://files.pythonhosted.org/packages/20/08/b8c0f9cb3795ee7f952335f7331baf007d6227dd6b09a4039e44da9579f6/pydatatracker-0.2.1-py3-none-any.whl", hash = "sha256:4900e434b0a5f63fc744da2359f19886831ad6605376470ba05126a2daf666d5", size = 52839, upload-time = "2026-12-16T21:10:48.032Z" },
 ]
 
 [[package]]
