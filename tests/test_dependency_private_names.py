@@ -25,9 +25,12 @@ import telnetlib3.stream_writer
 from bastproxy.libs.net.mud import MudTelnetClient, MudTelnetReader
 from bastproxy.libs.net.negotiation import RecordingTelnetWriter
 from bastproxy.libs.net.server import CustomTelnetServer
+from bastproxy.libs.records.rtypes.dictrecord import BaseDictRecord
+from bastproxy.libs.records.rtypes.networkdata import NetworkData, NetworkDataLine
 
 SRC = Path(__file__).parent.parent / "src" / "bastproxy"
 NET = SRC / "libs" / "net"
+RECORDS = SRC / "libs" / "records"
 
 
 def _encoding(**_kwargs: Any) -> str:
@@ -66,12 +69,12 @@ def _is_private(name: str) -> bool:
     return name.startswith("_") and not name.startswith("__")
 
 
-def _class_node(filename: str, class_name: str) -> ast.ClassDef:
-    tree = ast.parse((NET / filename).read_text(encoding="utf-8"))
+def _class_node(path: Path, class_name: str) -> ast.ClassDef:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if isinstance(node, ast.ClassDef) and node.name == class_name:
             return node
-    raise AssertionError(f"{class_name} not found in {filename}")
+    raise AssertionError(f"{class_name} not found in {path.name}")
 
 
 def _is_self_or_super(value: ast.expr) -> bool:
@@ -119,7 +122,7 @@ def _bound_private_names(node: ast.ClassDef) -> set[str]:
 async def test_inherited_private_telnetlib3_names_exist(
     filename: str, class_name: str, factory: Callable[[], object]
 ) -> None:
-    node = _class_node(filename, class_name)
+    node = _class_node(NET / filename, class_name)
     inherited = _used_private_names(node) - _bound_private_names(node)
     instance = factory()
     missing = sorted(name for name in inherited if not hasattr(instance, name))
@@ -134,7 +137,7 @@ async def test_shadowed_private_telnetlib3_names_exist(
     make_base, names = spec
     base = make_base()
     filename = next(f for f, c, _ in CLASSES if c == class_name)
-    bound = _bound_private_names(_class_node(filename, class_name))
+    bound = _bound_private_names(_class_node(NET / filename, class_name))
     stale = sorted(set(names) - bound)
     assert not stale, f"{class_name} no longer binds {stale}; update SHADOWED"
     missing = sorted(name for name in names if not hasattr(base, name))
@@ -143,8 +146,82 @@ async def test_shadowed_private_telnetlib3_names_exist(
 
 def test_writer_still_counts_bytes_for_a_protocol_with_tx_bytes() -> None:
     """``MudTelnetClient._tx_bytes`` exists because the writer checks ``hasattr`` for it."""
-    assert "_tx_bytes" in _bound_private_names(_class_node("mud.py", "MudTelnetClient"))
+    assert "_tx_bytes" in _bound_private_names(_class_node(NET / "mud.py", "MudTelnetClient"))
     assert 'hasattr(self._protocol, "_tx_bytes")' in inspect.getsource(telnetlib3.stream_writer)
+
+
+#: (source file, class name, factory for a real instance) for the classes that use or override
+#: pydatatracker's private ``_tracking_*`` names. The mixin is checked through a line.
+TRACKING_CLASSES: list[tuple[Path, str, Callable[[], Any]]] = [
+    (RECORDS / "rtypes" / "networkdata.py", "NetworkDataLine", lambda: NetworkDataLine("a")),
+    (RECORDS / "rtypes" / "networkdata.py", "NetworkData", NetworkData),
+    (RECORDS / "rtypes" / "dictrecord.py", "BaseDictRecord", lambda: BaseDictRecord(data={})),
+    (RECORDS / "tracking.py", "TrackedRecordMixin", lambda: NetworkDataLine("a")),
+]
+
+
+def _is_tracking(name: str) -> bool:
+    return name.startswith("_tracking_")
+
+
+def _library_class(instance: Any, name: str, own: type) -> type | None:
+    """The first class in the MRO after ``own`` that is outside bastproxy and defines ``name``."""
+    for klass in type(instance).__mro__:
+        if klass is own or klass.__module__.startswith("bastproxy"):
+            continue
+        if name in vars(klass):
+            return klass
+    return None
+
+
+@pytest.mark.parametrize(("path", "class_name", "factory"), TRACKING_CLASSES)
+def test_pydatatracker_private_names_used_exist(
+    path: Path, class_name: str, factory: Callable[[], Any]
+) -> None:
+    node = _class_node(path, class_name)
+    used = {n for n in _used_private_names(node) if _is_tracking(n)} - _bound_private_names(node)
+    instance = factory()
+    missing = sorted(name for name in used if not hasattr(instance, name))
+    assert not missing, f"{class_name} uses private names pydatatracker no longer has: {missing}"
+
+
+def _signature_problems(
+    name: str, ours: Callable[..., Any], theirs: Callable[..., Any]
+) -> list[str]:
+    """Differences in parameter count, kinds, defaults and keyword names."""
+    ours_params = list(inspect.signature(ours).parameters.values())
+    theirs_params = list(inspect.signature(theirs).parameters.values())
+    if len(ours_params) != len(theirs_params):
+        return [f"{name}: {len(ours_params)} parameters, pydatatracker has {len(theirs_params)}"]
+    problems: list[str] = []
+    for mine, other in zip(ours_params, theirs_params, strict=True):
+        if mine.kind != other.kind or mine.default != other.default:
+            problems.append(f"{name}: parameter {mine.name!r} differs from {other.name!r}")
+        elif mine.default is not inspect.Parameter.empty and mine.name != other.name:
+            problems.append(f"{name}: keyword {mine.name!r} is {other.name!r} in pydatatracker")
+    return problems
+
+
+@pytest.mark.parametrize(("path", "class_name", "factory"), TRACKING_CLASSES)
+def test_pydatatracker_private_overrides_still_match(
+    path: Path, class_name: str, factory: Callable[[], Any]
+) -> None:
+    """An override of a private hook must still be a hook, with the signature the library calls."""
+    instance = factory()
+    own = next(k for k in type(instance).__mro__ if k.__name__ == class_name)
+    overridden = sorted(
+        name
+        for name in _bound_private_names(_class_node(path, class_name))
+        if _is_tracking(name) and callable(vars(own).get(name))
+    )
+    problems: list[str] = []
+    for name in overridden:
+        base = _library_class(instance, name, own)
+        if base is None:
+            problems.append(f"{name}: pydatatracker no longer has it")
+            continue
+        problems.extend(_signature_problems(name, vars(own)[name], vars(base)[name]))
+    assert not problems, f"{class_name}: {problems}"
 
 
 def test_pydatatracker_names_imported_by_the_source_exist() -> None:

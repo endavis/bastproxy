@@ -170,7 +170,7 @@ def test_bytearray_assigned_to_line_is_stored_as_bytes(plugin_stand_ins: StandIn
 
 def test_bytearray_assigned_to_locked_line_raises(plugin_stand_ins: StandIns) -> None:
     line = _telnet_line(b"\xff\xfb\x01")
-    line.lock()
+    line.tracking_lock()
     with pytest.raises(RuntimeError):
         line.line = bytearray(b"\xff\xfc\x01")  # type: ignore[assignment]
     assert line.line == b"\xff\xfb\x01"

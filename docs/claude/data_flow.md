@@ -226,14 +226,14 @@ A plugin can own a telnet option the core does not handle, such as Aardwolf's op
 
 Properties: `noansi` (every terminal escape sequence stripped, and MXP stripped first when `mxp_mode` is set), `colorcoded` (same), `is_io`, `is_command_telnet`, `internal`, `fromclient`, `frommud`.
 
-`format()` runs at send time. For internal I/O lines it calls `add_preamble()` (`#BP: `). For client lines it calls `fix_double_command_seperator()`, except for a line typed with echo off (`mask_log`), which keeps its doubled separator and reaches the MUD as typed (#1116). Then it calls `color_line()` and `add_line_endings()`; with `to_mud=True` a client line skips `color_line()`. A MUD line gets only `add_line_endings()`, so its `@` and doubled separators reach the client unchanged (#718). A plugin that writes colour codes into a MUD line converts them itself with `plugins.core.colors:colorcode.to.ansicode`. `format(to_mud=True)`, used by `SendDataDirectlyToMud`, skips the preamble and `color_line()` for internal lines and only adds line endings, so the MUD receives the bare command (#555). Colour codes (`@r`) in such a line are not converted: they reach the MUD as literal text. A client line sent to the MUD (`to_mud=True`) is treated the same way: only `fix_double_command_seperator()` and `add_line_endings()` run, so `@R`, `@@` and an e-mail address reach the MUD as typed (#1124). The `@` colour syntax applies only to text shown to clients. `lock()` locks the thirteen tracked fields (the content and flag fields, plus `originated`, `line_type`, `split_from` (#264), `mxp_mode` and `links` (#960)), not `was_sent`; a write to a locked field raises `RuntimeError`. A second `lock()` and a `format()` on a locked line do nothing.
+`format()` runs at send time. For internal I/O lines it calls `add_preamble()` (`#BP: `). For client lines it calls `fix_double_command_seperator()`, except for a line typed with echo off (`mask_log`), which keeps its doubled separator and reaches the MUD as typed (#1116). Then it calls `color_line()` and `add_line_endings()`; with `to_mud=True` a client line skips `color_line()`. A MUD line gets only `add_line_endings()`, so its `@` and doubled separators reach the client unchanged (#718). A plugin that writes colour codes into a MUD line converts them itself with `plugins.core.colors:colorcode.to.ansicode`. `format(to_mud=True)`, used by `SendDataDirectlyToMud`, skips the preamble and `color_line()` for internal lines and only adds line endings, so the MUD receives the bare command (#555). Colour codes (`@r`) in such a line are not converted: they reach the MUD as literal text. A client line sent to the MUD (`to_mud=True`) is treated the same way: only `fix_double_command_seperator()` and `add_line_endings()` run, so `@R`, `@@` and an e-mail address reach the MUD as typed (#1124). The `@` colour syntax applies only to text shown to clients. `tracking_lock()` locks every tracked field (the content and flag fields, plus `originated`, `line_type`, `split_from` (#264), `mxp_mode` and `links` (#960)) except `was_sent`, which `NetworkDataLine` lists in `tracking_lock_exempt`; a write to a locked field raises `RuntimeError`. A second `tracking_lock()` records no new entries, and a `format()` on a locked line does nothing.
 
 ### NetworkData
 
 `src/bastproxy/libs/records/rtypes/networkdata.py`, class `NetworkData(TrackedRecordMixin, TrackedList)`: a batch of lines.
 
-- One hook, `_tracking_convert_item`, handles every way of storing an item: the constructor, `append`, `insert`, `extend`, `+=`, item and slice assignment. Strings, bytes and bytearrays become `NetworkDataLine`, other types raise `TypeError`, and the batch becomes the line's parent, also for a `NetworkDataLine` object passed in.
-- After `lock()`, every mutation (`append`, `insert`, `extend`, `pop`, `sort`, `+=`, item assignment and so on) raises `RuntimeError`. `lock()` also locks the lines, so the send steps format the lines first and lock the batch after.
+- One hook, `tracking_convert_item`, handles every way of storing an item: the constructor, `append`, `insert`, `extend`, `+=`, item and slice assignment. Strings, bytes and bytearrays become `NetworkDataLine`, other types raise `TypeError`, and the batch becomes the line's parent, also for a `NetworkDataLine` object passed in.
+- After `tracking_lock()`, every mutation (`append`, `insert`, `extend`, `pop`, `sort`, `+=`, item assignment and so on) raises `RuntimeError`. `tracking_lock()` also locks the lines, so the send steps format the lines first and lock the batch after.
 - It is a `list` subclass: there is no `.data`, and `.locked` is read-only.
 
 ## Processing Records
@@ -250,9 +250,10 @@ Properties: `noansi` (every terminal escape sequence stripped, and MXP stripped 
 
 Same file, class `SendDataDirectlyToMud(BaseRecord)`. `_exec_()`:
 
-1. `message.lock()`
-2. For each line with `send` set: `line.format()`, `line.lock()`, `mud_connection.send_to(line)`
-3. Raises `ev_to_mud_data_read` with `data_list=[line ...]` (locked `NetworkDataLine` records) and `event_args={"client_id": ...}`
+1. For each line with `send` set: `line.format(to_mud=True)`
+2. `message.tracking_lock()`, which locks every line, whether or not it is sent
+3. For each line: `mud_connection.send_to(line)` when `send` is set, then the sends held for that line
+4. Raises `ev_to_mud_data_read` with `data_list=[line ...]` (locked `NetworkDataLine` records) and `event_args={"client_id": ...}`
 
 Code that wants to send to the MUD without the modify event calls this directly.
 
@@ -269,10 +270,11 @@ The constructor takes only `message`, `clients` and `exclude_clients`. Per-line 
 
 Same file, class `SendDataDirectlyToClient(BaseRecord)`. `_exec_()`:
 
-1. `message.lock()`
-2. For each line with `send` set: `line.format()`, `line.lock()`, then for each target client (`clients`, or every client) that passes `can_send_to_client()`, `plugins.core.clients:client.send`
-3. Runs the sends held during the modify event (`pending`), in the order they were made, each as its own `SendDataDirectlyToClient` that formats, sends and raises its own `ev_to_client_data_read` (#746)
-4. Raises `ev_to_client_data_read` with `data_list=[line ...]` (locked `NetworkDataLine` records)
+1. For each line with `send` set: `line.format()`
+2. `message.tracking_lock()`, which locks every line, whether or not it is sent
+3. For each line with `send` set, for each target client (`clients`, or every client) that passes `can_send_to_client()`: `plugins.core.clients:client.send`
+4. Runs the sends held during the modify event (`pending`), in the order they were made, each as its own `SendDataDirectlyToClient` that formats, sends and raises its own `ev_to_client_data_read` (#746)
+5. Raises `ev_to_client_data_read` with `data_list=[line ...]` (locked `NetworkDataLine` records)
 
 `can_send_to_client(client_uuid, line)` refuses a client that is in `exclude_clients`, refuses internal lines to view-only clients that were not named in `clients`, and otherwise requires the client to be in `clients` (when set) and logged in, unless the line is `prelogin`.
 
@@ -337,7 +339,7 @@ A web client's `input` message enters the same pipeline: `SocketClient.handle_in
          ├─ raise ev_to_mud_data_modify          commands: "#bp..." → run, send=False
          │                                       watch: match watch regexes, may rewrite/stop
          └─ SendDataDirectlyToMud(...)()
-              ├─ lock message; per line: format() → "say hello\r\n", lock()
+              ├─ per line: format(to_mud=True) → "say hello\r\n"; then lock the message once
               ├─ MudConnection.send_to(line)     → send_queue
               │    └─ after each line: the sends held for it (a nested ProcessDataToMud
               │       from command.line.run during the modify event), each as its own
@@ -358,7 +360,7 @@ A `SendDataDirectlyToClient` called while a `ProcessDataToClient` modify event r
     └─ ProcessDataToClient(NetworkData([...]))()
          ├─ raise ev_to_client_data_modify       triggers: match, gag or change lines
          └─ SendDataDirectlyToClient(...)()
-              ├─ lock message; per line: format() → adds "\r\n", lock()
+              ├─ per line: format() → adds "\r\n"; then lock the message once
               ├─ per client: can_send_to_client() → clients:client.send → send_queue
               ├─ sends held during the modify event (plugin output), in the order made
               └─ raise ev_to_client_data_read
@@ -465,12 +467,12 @@ The **actor** is the context name set by `tracking_actor(...)`: the events plugi
 
 The processing records (`ProcessDataToClient`, `ProcessDataToMud`, `SendDataDirectlyToClient`, `SendDataDirectlyToMud`, `ProcessRaisedEvent`) are plain nodes that call `addupdate(...)`. Each call stores a `ChangeLogEntry` in the record's capped deque with the flag (`Modify`, `Set Flag` or `Info`), the action, any extra data, the actor from `tracking_actor(...)` and the event stack. The entry carries a call stack (15 frames) only while `capture_stacks` is on. A processing record watches no attributes, so assigning to one records nothing.
 
-Update history of a line, produced by a script that creates a `NetworkData`, changes the line under `tracking_actor("plugins.core.proxy:ev_mud_read")`, locks the batch and sets `was_sent` (flag, action, actor, location):
+Update history of a line, produced by a script that creates a `NetworkData`, changes the line under `tracking_actor("plugins.core.proxy:ev_mud_read")`, locks the batch and sets `was_sent` (flag, action, actor, location). It ran against pydatatracker 0.4.2 as `uv run python <script>` on the final code, and the line had 17 entries in all:
 
 ```
 Modify  update  plugins.core.proxy:ev_mud_read  line
 Modify  update  plugins.core.proxy:ev_mud_read  line_modified
-Info    lock    (none)                          (one entry per locked field, 8 in all)
+Info    lock    (none)                          (one entry per locked field, 13 in all, then one for the whole lock)
 Modify  update  (none)                          was_sent
 ```
 

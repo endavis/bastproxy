@@ -64,7 +64,7 @@ _MUTATORS: dict[str, Callable[[NetworkData], object]] = {
 @pytest.mark.parametrize("mutator", list(_MUTATORS))
 def test_locked_mutator_raises(mutator: str) -> None:
     net_data = NetworkData(["b", "a"])
-    net_data.lock()
+    net_data.tracking_lock()
     assert net_data.locked
     before = [line.line for line in net_data]
     with pytest.raises(RuntimeError):
@@ -85,7 +85,7 @@ def test_unlocked_mutator_records_change_and_keeps_parent(mutator: str) -> None:
 
 def test_locked_line_refuses_but_was_sent_stays_writable() -> None:
     net_data = NetworkData("a")
-    net_data.lock()
+    net_data.tracking_lock()
     line = net_data[0]
     with pytest.raises(RuntimeError):
         line.line = "x"
@@ -97,9 +97,9 @@ def test_locked_line_refuses_but_was_sent_stays_writable() -> None:
 
 def test_line_lock_is_idempotent_and_original_is_locked() -> None:
     line = NetworkDataLine("a")
-    line.lock()
+    line.tracking_lock()
     count = len(line.tracking_changes())
-    line.lock()
+    line.tracking_lock()
     assert len(line.tracking_changes()) == count
     with pytest.raises(RuntimeError):
         line.original_line = "x"
@@ -107,7 +107,7 @@ def test_line_lock_is_idempotent_and_original_is_locked() -> None:
 
 def test_format_on_locked_line_is_noop() -> None:
     line = NetworkDataLine("a", originated="client")
-    line.lock()
+    line.tracking_lock()
     line.format()
     assert line.line == "a"
 
@@ -179,7 +179,7 @@ def test_send_formats_then_locks(monkeypatch: pytest.MonkeyPatch, record_cls: ty
 )
 def test_locked_line_refuses_origin_fields(name: str, value: Any) -> None:
     line = NetworkDataLine("a", originated=Originated.CLIENT)
-    line.lock()
+    line.tracking_lock()
     before = getattr(line, name)
     with pytest.raises(RuntimeError):
         setattr(line, name, value)

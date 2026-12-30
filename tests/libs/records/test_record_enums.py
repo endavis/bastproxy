@@ -140,7 +140,7 @@ def test_set_flag_as_enum_or_string(flag: Any) -> None:
 def test_flags_pydatatracker_leaves_out_are_worked_out() -> None:
     line = NetworkDataLine("x")
     line.line = "changed"
-    line.lock()
+    line.tracking_lock()
     flags = [(update.action, update.flag) for update in line.updates]
     assert ("update", "Modify") in flags
     assert any(action in ("init", "lock") and flag == "Info" for action, flag in flags)

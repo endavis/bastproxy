@@ -93,7 +93,7 @@ def test_addupdate_savedata_false() -> None:
 @pytest.mark.parametrize("name", list(_MUTATORS))
 def test_locked_writes_raise(name: str) -> None:
     rec = BaseDictRecord(data={"a": 1})
-    rec.lock()
+    rec.tracking_lock()
     assert rec.locked
     with pytest.raises(RuntimeError):
         _MUTATORS[name](rec)
@@ -102,7 +102,7 @@ def test_locked_writes_raise(name: str) -> None:
 
 def test_locked_reads_work() -> None:
     rec = BaseDictRecord(data={"a": 1})
-    rec.lock()
+    rec.tracking_lock()
     assert rec.get("a") == 1
     assert "a" in rec
     assert list(rec) == ["a"]
@@ -113,7 +113,7 @@ def test_locked_reads_work() -> None:
 
 def test_locked_record_value_stays_locked_in_unlocked_record() -> None:
     net_data = NetworkData("x")
-    net_data.lock()
+    net_data.tracking_lock()
     rec = BaseDictRecord(data={})
     rec["net_data"] = net_data
     assert net_data.locked
@@ -124,7 +124,7 @@ def test_locking_record_does_not_lock_stored_line() -> None:
     line = NetworkDataLine("x")
     rec = BaseDictRecord(data={})
     rec["line"] = line
-    rec.lock()
+    rec.tracking_lock()
     line.line = "changed"
     line.was_sent = True
     assert line.line == "changed"
@@ -143,7 +143,7 @@ def test_nested_tracked_dict_is_locked_by_cascade() -> None:
     inner = TrackedDict({"x": 1})
     rec = BaseDictRecord(data={})
     rec["inner"] = inner
-    rec.lock()
+    rec.tracking_lock()
     with pytest.raises(RuntimeError):
         inner["x"] = 2
 
@@ -156,7 +156,7 @@ def test_plain_list_value_is_not_tracked_or_locked() -> None:
     before = len(rec.updates)
     items.append(2)
     assert len(rec.updates) == before
-    rec.lock()
+    rec.tracking_lock()
     items.append(3)
     assert items == [1, 2, 3]
 

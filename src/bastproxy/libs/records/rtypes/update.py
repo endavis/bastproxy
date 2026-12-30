@@ -23,7 +23,6 @@ from pydatatracker.utils.changelog import ChangeLogEntry
 # Project
 from bastproxy.libs.context import get_command_args
 from bastproxy.libs.records.enums import UpdateFlag
-from bastproxy.libs.records.managers.records import next_creation_sequence
 
 __all__ = [
     "INFO_ACTIONS",
@@ -34,10 +33,21 @@ __all__ = [
 # Entries pydatatracker creates itself carry no flag. These actions are informational.
 INFO_ACTIONS = frozenset({"init", "lock", "unlock"})
 # Keys of a change entry that are not part of the caller's ``extra``.
-_ENTRY_KEYS = frozenset({"action", "flag", "type", "locked", "event_stack"})
+_ENTRY_KEYS = frozenset({"action", "flag", "type", "locked", "event_stack", "creation_sequence"})
 # Keys that pydatatracker or the update reads itself, so a caller's ``extra`` may not use them.
 RESERVED_KEYS = frozenset(
-    {"action", "flag", "type", "locked", "actor", "location", "method", "event_stack"}
+    {
+        "action",
+        "flag",
+        "type",
+        "locked",
+        "actor",
+        "location",
+        "method",
+        "event_stack",
+        "creation_sequence",
+        "path",
+    }
 )
 # Separates event names in the ``event_stack`` entry key.
 EVENT_STACK_SEPARATOR = " > "
@@ -48,7 +58,8 @@ class TrackedUpdate:
 
     A record's ``updates`` builds one view per entry on every access, so the class declares
     ``__slots__`` (#434): no per-view ``__dict__``, 32 bytes less per view. Nothing formats
-    strings from a view's ``__dict__``, and a view takes no new attributes.
+    strings from a view's ``__dict__``, and a view takes no new attributes. A view never
+    changes the entry.
     """
 
     __slots__ = ("entry", "parent")
@@ -63,18 +74,16 @@ class TrackedUpdate:
         """
         self.entry = entry
         self.parent = parent
-        # The sequence lives on the entry, so every view of it agrees. Entries made by
-        # ``BaseRecord.addupdate`` get it at creation; a pydatatracker entry gets it the
-        # first time it is viewed, as the library offers no hook (its own timestamps
-        # never tie).
-        if not hasattr(entry, "creation_sequence"):
-            # ChangeLogEntry (pydatatracker) declares no such attribute.
-            entry.creation_sequence = next_creation_sequence()  # type: ignore[attr-defined]
 
     @property
     def creation_sequence(self) -> int:
-        """The process-wide creation sequence number of the entry."""
-        return int(self.entry.creation_sequence)  # type: ignore[attr-defined]  # set in __init__
+        """The process-wide creation sequence number of the entry.
+
+        An entry made by ``addupdate`` carries it in its ``extra`` from creation. An entry
+        that pydatatracker makes itself has none and reads -1: its own timestamps never tie,
+        so the sequence has nothing to decide for it.
+        """
+        return int(self.entry.extra.get("creation_sequence", -1))
 
     @property
     def uuid(self) -> str:

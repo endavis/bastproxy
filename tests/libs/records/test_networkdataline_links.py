@@ -37,7 +37,7 @@ def test_network_data_keeps_the_links() -> None:
 
 def test_links_are_frozen_by_the_lock() -> None:
     line = NetworkDataLine(_linked())
-    line.lock()
+    line.tracking_lock()
     with pytest.raises(RuntimeError):
         line.links = ()
 

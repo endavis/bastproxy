@@ -266,7 +266,7 @@ class SendDataDirectlyToMud(BaseRecord):
         for line in self.message:
             if line.send:
                 line.format(to_mud=True)
-        self.message.lock()
+        self.message.tracking_lock()
         mud_connection = self.api("plugins.core.proxy:mud.connection.get")()
         for line in self.message:
             if mud_connection and line.send:
