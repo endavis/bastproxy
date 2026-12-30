@@ -511,6 +511,26 @@ def test_the_sampler_is_gone_when_the_step_ends(tmp_path: Path, status: int) -> 
     assert not _pid_alive(_sampler_pid(result))
 
 
+@needs_linux
+def test_a_stop_right_after_the_sleep_starts_leaves_no_sleep(tmp_path: Path) -> None:
+    """A sleep left behind holds the step's output open for a whole interval (#1194).
+
+    The step's script gets a pause right behind the line that starts the sleep, and the stub
+    ends mutmut once the sampler is in that pause, so the stop arrives there.
+    """
+    start = 'sleep "$SAMPLE_INTERVAL" &\n'
+    steps = _steps()
+    step = steps[_mutmut_run_index()]
+    assert step["run"].count(start) == 1
+    step["run"] = step["run"].replace(start, f"{start}touch in-pause; command sleep 1\n")
+    stub = "#!/bin/bash\nuntil [ -e in-pause ]; do sleep 0.05; done\n"
+
+    # a leftover sleep of 60 seconds would run into _run_script's timeout
+    result = _run_script(tmp_path, _mutmut_run_index(), stub, steps=steps)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_the_step_kills_no_process_by_name() -> None:
     """Another job's or the owner's process could share a name; kill by PID only."""
     script = "\n".join(_code_lines(_mutmut_script()))

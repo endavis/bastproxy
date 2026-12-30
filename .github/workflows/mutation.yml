@@ -239,15 +239,16 @@ jobs:
           # not start. MEM_SAMPLE_INTERVAL is only for the tests.
           SAMPLE_INTERVAL=${MEM_SAMPLE_INTERVAL:-60}
           sample_memory() {
-            local sleep_pid=""
-            trap '[ -n "$sleep_pid" ] && kill "$sleep_pid" 2>/dev/null; exit 0' TERM
+            # $! is set as soon as the sleep starts. A variable set on the next line
+            # is not: a stop between the two would leave the sleep running, and it
+            # would hold the step's output open (#1194).
+            trap '[ -n "${!:-}" ] && kill "$!" 2>/dev/null; exit 0' TERM
             while true; do
               echo "=== Memory sample $(date -u +%H:%M:%S) ==="
               free -m
               ps -eo pid,rss,etime,args --sort=-rss | head -6 | cut -c1-160
               sleep "$SAMPLE_INTERVAL" &
-              sleep_pid=$!
-              wait "$sleep_pid"
+              wait "$!"
             done
           }
           stop_sampler() {
