@@ -467,7 +467,7 @@ The **actor** is the context name set by `tracking_actor(...)`: the events plugi
 
 The processing records (`ProcessDataToClient`, `ProcessDataToMud`, `SendDataDirectlyToClient`, `SendDataDirectlyToMud`, `ProcessRaisedEvent`) are plain nodes that call `addupdate(...)`. Each call stores a `ChangeLogEntry` in the record's capped deque with the flag (`Modify`, `Set Flag` or `Info`), the action, any extra data, the actor from `tracking_actor(...)` and the event stack. The entry carries a call stack (15 frames) only while `capture_stacks` is on. A processing record watches no attributes, so assigning to one records nothing.
 
-Update history of a line, produced by a script that creates a `NetworkData`, changes the line under `tracking_actor("plugins.core.proxy:ev_mud_read")`, locks the batch and sets `was_sent` (flag, action, actor, location). It ran against pydatatracker 0.4.1 as `uv run python <script>` on the final code, and the line had 17 entries in all:
+Update history of a line, produced by a script that creates a `NetworkData`, changes the line under `tracking_actor("plugins.core.proxy:ev_mud_read")`, locks the batch and sets `was_sent` (flag, action, actor, location). It ran against pydatatracker 0.4.2 as `uv run python <script>` on the final code, and the line had 17 entries in all:
 
 ```
 Modify  update  plugins.core.proxy:ev_mud_read  line

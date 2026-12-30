@@ -12,7 +12,7 @@ tags: [adr, records]
 
 Accepted
 
-Updated for pydatatracker 0.4.1 in #1203: decisions 5 and 7 and their rationale changed, and the benchmark figures under Consequences were measured again. The 0.2.0 text is kept under "History" below.
+Updated for pydatatracker 0.4.2 in #1203: decisions 5 and 7 and their rationale changed, and the benchmark figures under Consequences were measured again. The 0.2.0 text is kept under "History" below.
 
 ## Context
 
@@ -65,19 +65,19 @@ test_bench_networkdataline_lock            1,052.8 us per 15 lines  = 70.2 us pe
 test_bench_networkdata_get_formatted_details 1,421.1 us per 15 lines
 ```
 
-Measured with the same command on the code of #1203, Python 3.12.12, pydatatracker 0.4.1, the middle one of three runs, nothing else running. Medians:
+Measured with the same command on the code of #1203, Python 3.12.12, pydatatracker 0.4.2, the middle one of three runs, nothing else running. Medians:
 
 ```
-test_bench_networkdataline_create            317.6 us per 15 lines  = 21.2 us per line   (gate 75)
-test_bench_networkdataline_attribute_change    7.1 us per change                         (gate 20)
-test_bench_networkdata_build                 434.8 us per 15 lines  = 29.0 us per line
-test_bench_networkdataline_lock            1,294.8 us per 15 lines  = 86.3 us per line   (informational)
-test_bench_networkdata_get_formatted_details 1,291.9 us per 15 lines
+test_bench_networkdataline_create            317.9 us per 15 lines  = 21.2 us per line   (gate 75)
+test_bench_networkdataline_attribute_change    6.5 us per change                         (gate 20)
+test_bench_networkdata_build                 433.7 us per 15 lines  = 28.9 us per line
+test_bench_networkdataline_lock            1,109.9 us per 15 lines  = 74.0 us per line   (informational)
+test_bench_networkdata_get_formatted_details 1,341.0 us per 15 lines
 ```
 
-The 0.2.0 figures above were measured on another day and possibly on another machine, so the two sets show a size, not a like-for-like change; the before and after medians on one machine are the job of `.github/scripts/benchmark_vs_base.sh`. That script, run on this change against its base (pydatatracker 0.2.0), gave 294.8 us against 442.8 us to create 15 lines and 6.2 us against 6.2 us per change. In a separate measurement during planning (pydatatracker 0.4.0, pure pydatatracker classes shaped like a line, 13 locked fields, median, locking 15 lines and their list and then each line again), the designs cost: whole lock with `was_sent` exempt and no guard, 204 us per line and 28 entries; per-field lock on line and list, 268 us and 27 entries; whole lock with `was_sent` exempt, a no-op when already locked and `_tracking_syncs_on_link` False, 83 to 95 us and 14 entries. The last is the design in decision 5.
+The 0.2.0 figures above were measured on another day and possibly on another machine, so the two sets show a size, not a like-for-like change; the before and after medians on one machine are the job of `.github/scripts/benchmark_vs_base.sh`. That script, run on this change against its base (pydatatracker 0.2.0), gave 291.3 us against 425.9 us to create 15 lines and 6.3 us against 6.4 us per change. In a separate measurement during planning (pydatatracker 0.4.0, pure pydatatracker classes shaped like a line, 13 locked fields, median, locking 15 lines and their list and then each line again), the designs cost: whole lock with `was_sent` exempt and no guard, 204 us per line and 28 entries; per-field lock on line and list, 268 us and 27 entries; whole lock with `was_sent` exempt, a no-op when already locked and `_tracking_syncs_on_link` False, 83 to 95 us and 14 entries. The last is the design in decision 5.
 
-`NetworkDataLine.__init__` sets its fields before it calls `TrackedAttr.__init__`, which then starts tracking them as they are. Set afterwards, each first value goes through the library's change pipeline: 742 to 822 us per 15 lines instead of 286 to 332 (three runs each, one machine, pydatatracker 0.4.0). The lower bound is 0.4.1 because on 0.4.0 a single change cost about half as much again as on 0.2.0 (9.1 to 10.2 us against 6.4 to 6.8 on the same machine); 0.4.1 removed that cost (endavis/pydatatracker#280). Creating an entry or a container still costs about twice as much as on 0.2.0 (endavis/pydatatracker#283), so the benchmarks that the pull request gate does not cover are slower: `test_bench_mud_to_client_round_at_cap` 518 us against 437 us and `test_bench_raise_no_callbacks` 80 us against 59 us (0.4.1 against 0.2.0, medians of three alternating runs on one machine).
+`NetworkDataLine.__init__` sets its fields before it calls `TrackedAttr.__init__`, which then starts tracking them as they are. Set afterwards, each first value goes through the library's change pipeline: 742 to 822 us per 15 lines instead of 286 to 332 (three runs each, one machine, pydatatracker 0.4.0). The lower bound is 0.4.2 because the two releases before it cost more: on 0.4.0 a single change cost about half as much again as on 0.2.0 (9.1 to 10.2 us against 6.4 to 6.8 on the same machine; endavis/pydatatracker#280, fixed in 0.4.1), and on 0.4.1 creating an entry or a container cost about twice as much (endavis/pydatatracker#283, fixed in 0.4.2). Some benchmarks that the pull request gate does not cover are still slower than on 0.2.0: `test_bench_mud_to_client_round_at_cap` 488 us against 435 us and `test_bench_raise_no_callbacks` 74 us against 60 us (0.4.2 against 0.2.0, medians of three alternating runs on one machine).
 
 History: with pydatatracker 0.2.0 decision 5 read "Per-field line lock. `NetworkDataLine.lock()` locks the eight fields the old code locked and leaves `was_sent` writable. A second call does nothing, and `format()` does nothing on a locked line. The send steps format first, then lock the message." (it locked each tracked field except `was_sent` by name, because the 0.2.0 whole-object lock refused `was_sent`), and decision 7 named the hook `_tracking_convert_item`.
 
@@ -102,7 +102,7 @@ ADR-0005 measured the old `NetworkDataLine` at 95.9 us to create and 42.2 us per
 - #79 (ADR-0005)
 - #412 (creation gate raised to 75 us for CI runner speed)
 - #439 (pull requests gated against their base on the same runner)
-- #1203 (pydatatracker 0.4.1: whole-object lock with `was_sent` exempt, hook names, creation sequence in the entry)
+- #1203 (pydatatracker 0.4.2: whole-object lock with `was_sent` exempt, hook names, creation sequence in the entry)
 
 ## Related Documentation
 
