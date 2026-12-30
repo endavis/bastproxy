@@ -144,10 +144,13 @@ async def _run(ttype: bytes, *, naws: tuple[int, int] | None = None) -> _Result:
         # short window, then log in, then read until it is quiet again.
         async with asyncio.timeout(5):
             while True:
+                # The shell may start just as a quiet window ends, with its first bytes still
+                # unread, so only a window that began after the start counts (#1193).
+                was_started = started.is_set()
                 try:
                     chunk = await asyncio.wait_for(reader.read(4096), QUIET)
                 except TimeoutError:
-                    if started.is_set():
+                    if was_started:
                         break
                     continue
                 if not chunk:
