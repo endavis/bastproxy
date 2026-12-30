@@ -72,10 +72,11 @@ Records compare and hash by UUID (`__eq__`, `__hash__`) and sort by creation tim
 | Part of an update | Where it comes from |
 |-------------------|---------------------|
 | `flag` | The argument: an `UpdateFlag` or its string (`Modify`, `Set Flag` or `Info`). An unknown value raises `ValueError` |
-| `action`, `extra` | The arguments. A key of `extra` that the entry reads itself (`action`, `flag`, `type`, `locked`, `actor`, `location`, `method`, `event_stack`) is stored as `extra_<key>` |
+| `action`, `extra` | The arguments. A key of `extra` that the entry reads itself (`action`, `flag`, `type`, `locked`, `actor`, `location`, `method`, `event_stack`, `creation_sequence`, `path`) is stored as `extra_<key>` |
 | `actor` | The tracking actor of the context (`tracking_actor(...)`); with none set, the innermost caller outside `bastproxy.libs.records`, as `module:function` (found by walking frame objects, not by formatting a stack) |
 | `event_stack` | The `event_stack` context variable, joined with ` > `. Shown as an `Event Stack` section in the details when it is not empty |
 | `stack` | Empty unless `capture_stacks` is on, then the last 15 frames |
+| `creation_sequence` | Passed to the entry when it is created and kept in its `extra`, where `TrackedUpdate.creation_sequence` reads it. An entry that pydatatracker makes itself has none and reads -1; its own timestamps never tie. It is not part of `TrackedUpdate.extra` |
 | time, uuid | Set by pydatatracker |
 
 | Flag | Used for |
@@ -181,7 +182,7 @@ network_data.append("look")   # converted to a NetworkDataLine whose parent is n
 
 Each update holds the flag, action and extra details, the time, the actor and the event stack (for the processing records), and a stack when capture is on. No update carries a copy of the data.
 
-**`__slots__` (#434).** Only `TrackedUpdate` is slotted: it is a standalone class, built once per entry on every `updates` access, and 32 bytes smaller per view (80 to 48). Record classes are not slotted. `BaseRecord` subclasses and the pydatatracker containers (`TrackedAttr`, `TrackedList`, `TrackedDict`, `ChangeLogEntry`) inherit a `__dict__` from non-slotted bases (`RecordDisplayMixin`, `TrackBase`), so slots on a subclass would save nothing. `ChangeLogEntry` also takes a dynamic `creation_sequence` attribute. Re-measure with the tracemalloc script described on the issue before changing this.
+**`__slots__` (#434).** Only `TrackedUpdate` is slotted: it is a standalone class, built once per entry on every `updates` access, and 32 bytes smaller per view (80 to 48). Record classes are not slotted. `BaseRecord` subclasses and the pydatatracker containers (`TrackedAttr`, `TrackedList`, `TrackedDict`, `ChangeLogEntry`) inherit a `__dict__` from non-slotted bases (`RecordDisplayMixin`, `TrackBase`), so slots on a subclass would save nothing. A `ChangeLogEntry` is slotted and immutable, so nothing adds an attribute to one: the creation sequence is a key of its `extra`, and `TrackedUpdate` never changes the entry it shows. Re-measure with the tracemalloc script described on the issue before changing this.
 
 The processing records keep their updates in a deque of pydatatracker `ChangeLogEntry` objects. `NetworkDataLine`, `NetworkData` and the dict records keep them in pydatatracker's change log. For the containers, `updates` is a read-only list of `TrackedUpdate` views over the container's own entries (a child entry that pydatatracker re-homes onto the parent is left out). The actor is the context name set by `tracking_actor(...)`: the events plugin sets `<owner_id>:<callback name>` around each callback and the commands plugin sets `<plugin_id>:<command name>` around each command. For a container it is empty on the raw network read path, which the details show as "Unknown"; a processing record falls back to its caller, as above. Each record keeps up to `RMANAGER.max_changes` entries, 1000 by default (the `tracking_max_changes` setting of `plugins.debug.records`; `MAX_CHANGES` is the default). Pydatatracker's own entries use the actions `update`, `add` and `lock`, flagged `Modify`, or `Info` for `init`, `lock` and `unlock`.
 
@@ -299,23 +300,25 @@ Every option negotiation on the MUD link and on each client link makes a `Telnet
 
 ## Tracked network data
 
-`NetworkDataLine` (`TrackedAttr`) declares its monitored fields with `_tracking_fields`, so the first assignment records nothing and later ones record an `update` entry. `line_modified` is set when `line` changes to a different value. `original_line` is a read-only property. A `bytearray` line, given to `__init__` or assigned to `line`, is stored as `bytes`, so it cannot change in place and `original_line` is a snapshot (#48).
+`NetworkDataLine` (`TrackedAttr`) declares its monitored fields with `tracking_fields`, so the first assignment records nothing and later ones record an `update` entry. `line_modified` is set when `line` changes to a different value. `original_line` is a read-only property. A `bytearray` line, given to `__init__` or assigned to `line`, is stored as `bytes`, so it cannot change in place and `original_line` is a snapshot (#48).
 
 `originated` and `line_type` are the `StrEnum`s `Originated` and `LineType` (in `src/bastproxy/libs/records/enums.py`, exported from `bastproxy.libs.records`). `NetworkDataLine.__init__` coerces its arguments first, so a string still works and an unknown value raises `ValueError` before any record is registered. A member equals its old string, so logs and debug output do not change. Locking these fields is tracked in #264.
 
-`NetworkData` (`TrackedList`) converts every stored item through one hook, `_tracking_convert_item`: str, bytes and bytearray become a `NetworkDataLine`, any other type raises `TypeError`, and the list becomes the line's parent (including for a `NetworkDataLine` object given to `append`, `insert`, `extend`, `+=` or item or slice assignment). A line the list stops holding (item or slice assignment, `del`, `remove`, `pop`, `clear`, `*= 0`) is detached through the `_tracking_remove_child_tracked_item` override: the list leaves its `parents`, its `parent` becomes `None`, and `get_children` no longer lists it. A line still held at another index keeps its parent. A detached line is a pending record for the prune. `NetworkDataLine.copy_attributes` sets no parent; `split_from` links a piece to the line it came from.
+`NetworkData` (`TrackedList`) converts every stored item through one hook, `tracking_convert_item`: str, bytes and bytearray become a `NetworkDataLine`, any other type raises `TypeError`, and the list becomes the line's parent (including for a `NetworkDataLine` object given to `append`, `insert`, `extend`, `+=` or item or slice assignment). A line the list stops holding (item or slice assignment, `del`, `remove`, `pop`, `clear`, `*= 0`) is detached through the `_tracking_remove_child_tracked_item` override (it takes the library's `scan` argument and passes it on): the list leaves its `parents`, its `parent` becomes `None`, and `get_children` no longer lists it. A line still held at another index keeps its parent. A detached line is a pending record for the prune. `NetworkDataLine.copy_attributes` sets no parent; `split_from` links a piece to the line it came from.
 
 **A locked write raises `RuntimeError`**:
 
 ```python
 data = NetworkData("look")
-data.lock()
+data.tracking_lock()
 data.append("x")        # RuntimeError (also pop, sort, +=, insert, extend, item assignment)
 data[0].line = "x"      # RuntimeError
 data[0].was_sent = True # allowed
 ```
 
-`NetworkDataLine.lock()` locks the eleven tracked fields, including `originated`, `line_type` and `split_from` (all but `was_sent`, #264, which the network layer sets after the line is locked). `NetworkData.lock()` locks its lines through it. A second `lock()` does nothing, and `format()` does nothing on a locked line. The send steps (`SendDataDirectlyToClient`, `SendDataDirectlyToMud`) format the lines first and then lock the message, so unsent lines are locked too.
+`NetworkDataLine.tracking_lock()` is the library's whole-object lock. `NetworkDataLine` lists `was_sent` in `tracking_lock_exempt`, so every other tracked field, including `originated`, `line_type` and `split_from` (#264), refuses a write, and `was_sent`, which the network layer sets after the line is locked, stays writable. `NetworkData.tracking_lock()` locks its lines too. A line that is already locked records no second set of lock entries, whether it is locked twice, before its list or after it, and `format()` does nothing on a locked line. Storing a locked line somewhere else (another list, as another line's `split_from`, after a pop) does not unlock it: both classes answer False to `_tracking_syncs_on_link`. The library still syncs a lock in two cases that the code read shows and no core path was found to reach: a link deferred because another thread holds the other tree's lock, and a link made when a cycle breaks. See [ADR-0006](../decisions/0006-records-adapt-pydatatracker-containers-and-locked-writes-raise-runtimeerror.md).
+
+Since pydatatracker 0.3.0 the data fields of an entry (`value`, `old_value` and the others) are recorded as `repr`, so a string shows with quotes in `#bp.debug.records.detail`, and an assignment that changes nothing records no entry. The send steps (`SendDataDirectlyToClient`, `SendDataDirectlyToMud`) format the lines first and then lock the message, so unsent lines are locked too.
 
 **Plugin note:** a callback on `ev_to_client_data_read` or `ev_to_mud_data_read` that writes to a line now gets a `RuntimeError`. `Event.raise_priority` logs it and continues. No bundled plugin writes in those events. Change the line in the `*_data_modify` events, before the lock.
 

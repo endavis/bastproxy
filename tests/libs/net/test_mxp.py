@@ -250,7 +250,7 @@ def test_mxp_mode_is_tracked_locked_and_copied() -> None:
     new = NetworkDataLine("y")
     line.copy_attributes(new)
     assert new.mxp_mode is MxpMode.SECURE
-    line.lock()
+    line.tracking_lock()
     with pytest.raises(RuntimeError):
         line.mxp_mode = None
 
@@ -387,7 +387,7 @@ async def test_two_clients_get_their_own_copy_of_one_line_and_of_bp_output() -> 
         await _start_writers(stack, conn_a, conn_b)
         # what mud_read makes of the MUD's line
         line = _line(tagged, PROTOCOLS.mxp_line_mode(tagged, ended=True, enabled=True))
-        line.lock()
+        line.tracking_lock()
         for conn in (conn_a, conn_b):
             _enqueue(conn, line)
         await with_mxp.wait_for(lambda: "shield" in _text(with_mxp))

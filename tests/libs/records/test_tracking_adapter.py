@@ -65,7 +65,7 @@ def test_addupdate_appears_in_updates() -> None:
 
 def test_pydatatracker_entries_get_flags() -> None:
     data = NetworkData("a")
-    data.lock()
+    data.tracking_lock()
     flags = {u.action: u.flag for u in data.updates}
     assert flags["init"] == "Info"
     assert flags["lock"] == "Info"

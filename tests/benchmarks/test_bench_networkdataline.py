@@ -179,7 +179,7 @@ def test_bench_networkdataline_lock(benchmark: Any) -> None:
 
     def lock() -> None:
         with tracking_actor("bench"):
-            pending.pop().lock()
+            pending.pop().tracking_lock()
 
     benchmark.pedantic(lock, rounds=ROUNDS, iterations=1)
     # A disabled benchmark (doit code_check) runs lock() once, an enabled one ROUNDS times.

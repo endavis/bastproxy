@@ -364,12 +364,12 @@ class BaseRecord(RecordDisplayMixin):
             actor=current_actor.get() or _caller_actor(),
             action=action,
             flag=flag,
+            creation_sequence=next_creation_sequence(),
             **kwargs,
         )
         if RMANAGER.capture_stacks:
-            entry.stack = self._format_stack(UPDATE_STACK_LIMIT)
-        # pydatatracker's ChangeLogEntry declares no such attribute; it is set dynamically.
-        entry.creation_sequence = next_creation_sequence()  # type: ignore[attr-defined]
+            # An entry cannot be changed; replace() keeps its uuid, time and extra.
+            entry = entry.replace(stack=self._format_stack(UPDATE_STACK_LIMIT))
         self._updates.append(entry)
 
     @property

@@ -42,10 +42,6 @@ _LINE_FIELDS = (
     "mxp_mode",
     "links",
 )
-# The fields a lock freezes. was_sent stays writable because the network layer sets it after
-# the line is locked. originated, line_type and split_from are tracked so the lock freezes them
-# too (#264).
-_LOCKED_FIELDS = tuple(name for name in _LINE_FIELDS if name != "was_sent")
 # Fields the detail view does not list as monitored rows: line_modified has its own row, and
 # originated and line_type already show through get_attributes_to_format.
 _UNMONITORED_ROWS = ("line_modified", "originated", "line_type", "split_from", "links")
@@ -57,7 +53,11 @@ class NetworkDataLine(TrackedRecordMixin, TrackedAttr):
     or the mud.
     """
 
-    _tracking_fields = _LINE_FIELDS
+    tracking_fields = _LINE_FIELDS
+    # A lock freezes every tracked field except was_sent, which the network layer sets after the
+    # line is locked. originated, line_type and split_from are tracked so the lock freezes them
+    # too (#264).
+    tracking_lock_exempt = ("was_sent",)
     # One API for every line, so no API is built per line.
     api = API(owner_id="NetworkDataLine")
 
@@ -90,13 +90,9 @@ class NetworkDataLine(TrackedRecordMixin, TrackedAttr):
         # Coerce first so a bad value never registers a half-built record.
         originated = Originated(originated)
         line_type = LineType(line_type)
-        TrackedAttr.__init__(
-            self,
-            tracking_max_changes=current_max_changes(),
-            tracking_capture_stack=current_capture_stacks(),
-        )
-        self._init_record()
-        self._line_locked = False
+        # The tracked fields are set before ``TrackedAttr.__init__``, which then starts tracking
+        # them as they are. Set after it, each one would go through the full change pipeline,
+        # which records nothing for a first value and doubles the cost of a line (#1203).
         # Links ride beside the text and only a proxy-made line keeps them: a line from the MUD
         # never has any (#960).
         links: tuple[LinkAnchor, ...] = ()
@@ -104,16 +100,7 @@ class NetworkDataLine(TrackedRecordMixin, TrackedAttr):
             if originated is Originated.INTERNAL:
                 links = line.links
             line = str(line)
-        if originated is not Originated.INTERNAL and (
-            (isinstance(line, str) and ("\n" in line or "\r" in line))
-            or (isinstance(line, (bytes, bytearray)) and (b"\n" in line or b"\r" in line))
-        ):
-            logger.error(
-                "NetworkDataLine: %s %s is multi line with \\n and/or \\r",
-                self.uuid,
-                line,
-                stack_info=True,
-            )
+        multi_line = line if self._is_multi_line(line, originated) else None
         self.line_type: LineType = line_type
         self.originated: Originated = originated
         if (isinstance(line, (bytes, bytearray))) and not self.is_command_telnet:
@@ -149,6 +136,29 @@ class NetworkDataLine(TrackedRecordMixin, TrackedAttr):
         # because not much data is sent to a client before login
         self.prelogin = prelogin
 
+        TrackedAttr.__init__(
+            self,
+            tracking_max_changes=current_max_changes(),
+            tracking_capture_stack=current_capture_stacks(),
+        )
+        self._init_record()
+        if multi_line is not None:
+            logger.error(
+                "NetworkDataLine: %s %s is multi line with \\n and/or \\r",
+                self.uuid,
+                multi_line,
+                stack_info=True,
+            )
+
+    @staticmethod
+    def _is_multi_line(line: str | bytes | bytearray, originated: Originated) -> bool:
+        """Whether a line from the MUD or a client holds a line break, which it should not."""
+        if originated is Originated.INTERNAL:
+            return False
+        if isinstance(line, str):
+            return "\n" in line or "\r" in line
+        return b"\n" in line or b"\r" in line
+
     @property
     def original_line(self) -> str | bytes:
         """The line as it was created, which never changes."""
@@ -161,10 +171,23 @@ class NetworkDataLine(TrackedRecordMixin, TrackedAttr):
         raise RuntimeError(msg)
 
     def __setattr__(self, name: str, value: Any) -> None:
-        """Store a ``bytearray`` assigned to ``line`` as ``bytes``, so it cannot change in place."""
-        if name == "line" and isinstance(value, bytearray):
+        """Store a value; for ``line``, keep it immutable and flag a change.
+
+        A ``bytearray`` is stored as ``bytes``, so the line cannot change in place.
+        ``line_modified`` is set after the new line is stored, so its change entry follows the
+        line's own.
+        """
+        if name != "line":
+            super().__setattr__(name, value)
+            return
+        if isinstance(value, bytearray):
             value = bytes(value)
+        # Unset only while ``__init__`` sets the fields.
+        created = "line_modified" in self.__dict__
+        original_value = self.line if created else value
         super().__setattr__(name, value)
+        if created and not self.line_modified and original_value != value:
+            self.line_modified = True
 
     def add_parent(self, parent: Any, reset: bool = True) -> None:
         """Add a parent to this record.
@@ -187,19 +210,6 @@ class NetworkDataLine(TrackedRecordMixin, TrackedAttr):
     def _original_value(self, name: str) -> Any:
         """Return the value a monitored field had when it was first set."""
         return self.tracking_get_original_value(name)
-
-    def _tracking_attribute_change(
-        self, method: str, attribute_name: str, original_value: Any, new_value: Any
-    ) -> None:
-        """Record the change, then set line_modified when the line changed."""
-        super()._tracking_attribute_change(method, attribute_name, original_value, new_value)
-        if (
-            attribute_name == "line"
-            and "line_modified" in self.__dict__
-            and not self.line_modified
-            and original_value != new_value
-        ):
-            self.line_modified = True
 
     def _without_mxp(self) -> str | bytes:
         """The line with MXP markup stripped when ``mxp_mode`` is set, else the line (#61)."""
@@ -235,20 +245,35 @@ class NetworkDataLine(TrackedRecordMixin, TrackedAttr):
         )
         return colorcoded
 
-    def lock(self, attribute_name: str = "") -> None:
-        """Lock the line so its fields refuse writes with ``RuntimeError``.
+    @property
+    def _line_locked(self) -> bool:
+        """Whether the whole line is locked."""
+        return bool(self._tracking_locked)
 
-        A whole-object lock would also refuse the later ``was_sent = True``, so this locks
-        each field except ``was_sent``. A second call does nothing.
+    def _tracking_lock_flag_steps(self, seen: set[int]) -> Any:
+        """Record a line's lock once, however many times or in which order it is locked.
+
+        A list lock walks its lines through this method without calling their
+        ``tracking_lock()``, so a check there alone would miss a line locked before its list
+        and a ``split_from`` source shared by two lines. A locked line has nothing left to
+        record. This stays a generator, as the library's is.
         """
-        if attribute_name:
-            super().lock(attribute_name)
-            return
-        if self._line_locked:
-            return
-        for name in _LOCKED_FIELDS:
-            super().lock(name)
-        self._line_locked = True
+        if self._tracking_locked:
+            return []
+        return (yield from super()._tracking_lock_flag_steps(seen))
+
+    def _tracking_syncs_on_link(self, _location: Any) -> bool:
+        """Say that storing a line does not change its lock.
+
+        By default pydatatracker unlocks a locked child that is stored in an unlocked container
+        when no other parent locks it, so a sent line put in a new list would become writable.
+        Answering False keeps the lock a line had.
+
+        Limit: the library still syncs a lock for a link deferred because another thread holds
+        the other tree's lock, and for a link made when a cycle breaks. No core path was found
+        that does either.
+        """
+        return False
 
     def escapecolor(self) -> str | bytes:
         """Get the line with color codes escaped for display.
@@ -468,7 +493,14 @@ class NetworkData(TrackedRecordMixin, TrackedList):  # type: ignore[misc]  # mix
         self._init_record(owner_id)
         self.api = API(owner_id=self.owner_id)
 
-    def _tracking_convert_item(self, value: Any, _location: Any = "") -> NetworkDataLine:
+    def _tracking_syncs_on_link(self, _location: Any) -> bool:
+        """Say that storing a line does not change the line's lock.
+
+        See ``NetworkDataLine._tracking_syncs_on_link``, including its limit.
+        """
+        return False
+
+    def tracking_convert_item(self, value: Any, location: Any = "") -> NetworkDataLine:
         """Turn a stored value into a ``NetworkDataLine`` that has this list as its parent.
 
         Every way of storing an item goes through here: construction, ``append``,
@@ -490,7 +522,7 @@ class NetworkData(TrackedRecordMixin, TrackedList):  # type: ignore[misc]  # mix
         line.add_parent(self)
         return line
 
-    def _tracking_remove_child_tracked_item(self, trackable_item: Any) -> None:
+    def _tracking_remove_child_tracked_item(self, trackable_item: Any, scan: bool = True) -> None:
         """Detach a line that this list no longer holds anywhere.
 
         pydatatracker calls this once for each removed item that is no longer stored at
@@ -498,7 +530,7 @@ class NetworkData(TrackedRecordMixin, TrackedList):  # type: ignore[misc]  # mix
         Identity is used because ``==`` on records compares uuids.
         """
         was_child = trackable_item._tracking_uuid in self._tracking_child_tracked_items
-        super()._tracking_remove_child_tracked_item(trackable_item)
+        super()._tracking_remove_child_tracked_item(trackable_item, scan)
         if was_child and isinstance(trackable_item, NetworkDataLine):
             trackable_item.parents = [p for p in trackable_item.parents if p is not self]
             if trackable_item.parent is self:

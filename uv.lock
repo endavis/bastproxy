@@ -224,7 +224,7 @@ requires-dist = [
     { name = "pip-licenses", marker = "extra == 'security'", specifier = ">=6.0.1" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=4.7.0" },
     { name = "psutil", specifier = ">=6.0.0" },
-    { name = "pydatatracker", specifier = ">=0.2.0,<0.3" },
+    { name = "pydatatracker", specifier = ">=0.4.0,<0.5" },
     { name = "pymdown-extensions", marker = "extra == 'dev'", specifier = ">=13.1.2" },
     { name = "pyproject-fmt", marker = "extra == 'dev'", specifier = ">=2.31.4" },
     { name = "pyright", marker = "extra == 'dev'", specifier = ">=1.1.414" },
@@ -1825,11 +1825,11 @@ wheels = [
 
 [[package]]
 name = "pydatatracker"
-version = "0.2.0"
+version = "0.4.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/79/82/db99c13a69d0b83b55d324da547461a581f9f4e997fff9359025ced7e615/pydatatracker-0.2.0.tar.gz", hash = "sha256:efd6493a28680258b44a0fe2f83101ca87c6c58e84ae5196342aa9cb9bf6c09e", size = 1186283, upload-time = "2026-11-06T12:41:40.575Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9c/82/79784747697672b5e3ae44415c4c2e998a8529a0c85568e931a03082c2e9/pydatatracker-0.4.0.tar.gz", hash = "sha256:b492df3d0f70350e45cc286c873387b83a0b93d7672b614bd2095aaaf024c8a0", size = 582969, upload-time = "2026-12-30T18:26:13.301Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/50/b2/58e17be806d244aff465476b2accb75b915655da72132d024ed031b2bd0f/pydatatracker-0.2.0-py3-none-any.whl", hash = "sha256:f71836b68388460c5e2ab30604e11081bb51034bec65f39530c0f1456994691c", size = 51657, upload-time = "2026-11-06T12:41:39.211Z" },
+    { url = "https://files.pythonhosted.org/packages/57/a0/fc7620655c6b6bade176c53c9f4a3026fdcfb10f6855bcd3d2efe7f81af3/pydatatracker-0.4.0-py3-none-any.whl", hash = "sha256:17f6f65e506f3cdbe616f894064a0a5be398fda22a4fa49d7e56d9ae9dcd1e24", size = 101672, upload-time = "2026-12-30T18:26:12.004Z" },
 ]
 
 [[package]]

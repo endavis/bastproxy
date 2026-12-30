@@ -270,7 +270,7 @@ class SendDataDirectlyToClient(BaseRecord):
             for line in self.message:
                 if line.send:
                     line.format()
-            self.message.lock()
+            self.message.tracking_lock()
             for line in self.message:
                 if line.send:
                     clients = self.clients or self.api("plugins.core.clients:client.list")(

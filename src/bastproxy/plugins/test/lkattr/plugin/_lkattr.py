@@ -38,9 +38,9 @@ class LkAttrPlugin(BasePlugin):
         def set_item() -> None:
             testdata[0] = "straight assignment to index 0"
 
-        testdata[0].lock()
+        testdata[0].tracking_lock()
         attempt("line write on a locked line", set_line)
-        testdata.lock()
+        testdata.tracking_lock()
         attempt("append", lambda: testdata.append("appended line"))
         attempt("extend", lambda: testdata.extend(["list line 1", "list line 2"]))
         attempt("insert", lambda: testdata.insert(1, "inserted line at index 1"))

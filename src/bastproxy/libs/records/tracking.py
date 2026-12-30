@@ -159,7 +159,9 @@ class TrackedRecordMixin(RecordDisplayMixin):
             (f"extra_{key}" if key in RESERVED_KEYS else key): value
             for key, value in (extra or {}).items()
         }
-        self.tracking_create_change(action=action, flag=flag, **kwargs)  # type: ignore[attr-defined]
+        self.tracking_create_change(  # type: ignore[attr-defined]
+            action=action, flag=flag, creation_sequence=next_creation_sequence(), **kwargs
+        )
 
     @property
     def updates(self) -> list[TrackedUpdate]:
