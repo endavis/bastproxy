@@ -31,7 +31,10 @@ def prompt_line(h: Harness, text: str = "<hp>") -> list[str]:
 
 
 def last_args(h: Harness, name: str) -> dict[str, Any]:
-    return next(args for _e, args in reversed(h.raised) if args["trigger_name"] == name)
+    found: dict[str, Any] = next(
+        args for _e, args in reversed(h.raised) if args["trigger_name"] == name
+    )
+    return found
 
 
 def test_fires_immediately_before_any_prompt(harness: Harness) -> None:

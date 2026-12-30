@@ -162,7 +162,7 @@ def test_log_to_passes_exc_info_and_stack_info(caplog: pytest.LogCaptureFixture)
         except ValueError:
             log_to(["t247.exc"], logging.ERROR, "failed", exc_info=True, stack_info=True)
     record = next(r for r in caplog.records if r.name == "t247.exc")
-    assert record.exc_info is not None
+    assert record.exc_info
     assert record.exc_info[0] is ValueError
     assert record.stack_info
 

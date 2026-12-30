@@ -52,7 +52,7 @@ async def test_failed_ipv4_task_logs_and_leaves_flag_false(
     assert obj.ipv6_start is True
     failures = [r for r in caplog.records if "IPv4 listener task failed" in r.getMessage()]
     assert len(failures) == 1
-    assert failures[0].exc_info is not None
+    assert failures[0].exc_info
     assert "address in use" in str(failures[0].exc_info[1])
     assert not any("IPv6 listener task failed" in r.getMessage() for r in caplog.records)
 
