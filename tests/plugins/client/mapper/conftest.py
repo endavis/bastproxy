@@ -71,7 +71,8 @@ class Harness:
 
     def event(self, short: str) -> dict[str, Any]:
         """Return the args of the last event with this short name."""
-        return next(a for n, a in reversed(self.events) if n.endswith(f"_{short}"))
+        args: dict[str, Any] = next(a for n, a in reversed(self.events) if n.endswith(f"_{short}"))
+        return args
 
 
 def build_map(plugin: Any) -> None:

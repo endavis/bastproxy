@@ -2,6 +2,7 @@
 
 import importlib.util
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -76,7 +77,7 @@ def test_set_list_returns_formatted_settings() -> None:
     for name in ("", "list"):
         stub = _Stub(
             {
-                "plugins.core.commands:command.current.args.get": lambda n=name: _Args(n),
+                "plugins.core.commands:command.current.args.get": partial(_Args, name),
                 "plugins.core.settings:setting.list.formatted": lambda pid: f"fmt {pid}",
             }
         )

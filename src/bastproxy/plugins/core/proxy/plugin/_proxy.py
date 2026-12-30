@@ -345,13 +345,8 @@ class ProxyPlugin(BasePlugin):
     @AddAPI("preamble.color.get", description="get the preamble color")
     def _api_preamble_color_get(self, error: bool = False) -> str:
         """Get the preamble color."""
-        color: str
-        if error:
-            color = self.api("plugins.core.settings:setting.get")(
-                self.plugin_id, "preambleerrorcolor"
-            )
-            return color
-        color = self.api("plugins.core.settings:setting.get")(self.plugin_id, "preamblecolor")
+        setting = "preambleerrorcolor" if error else "preamblecolor"
+        color: str = self.api("plugins.core.settings:setting.get")(self.plugin_id, setting)
         return color
 
     @RegisterToEvent(event_name=MUD_DISCONNECT_EVENT)

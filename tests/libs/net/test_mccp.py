@@ -470,7 +470,8 @@ def _stream(*chunks: bytes, finish: bool = False) -> bytes:
 
 
 async def _line(proxy: Any, index: int = 0) -> str:
-    return await asyncio.wait_for(proxy.readers[index].readline(), TIMEOUT)
+    line: str = await asyncio.wait_for(proxy.readers[index].readline(), TIMEOUT)
+    return line
 
 
 def _sb_mccp3_recorded(proxy: Any, index: int = 0) -> bool:
