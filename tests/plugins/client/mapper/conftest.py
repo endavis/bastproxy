@@ -59,6 +59,7 @@ class Harness:
             "shownotes": True,
             "reroute": True,
             "find_limit": 50,
+            "find_sort": False,
             "localdepth": 10,
         }
         self.args: dict[str, Any] = {}
@@ -155,6 +156,7 @@ def harness(tmp_path: Path) -> Iterator[Harness]:
     plugin._goto_pending = None
     plugin.last_find = []
     plugin.last_find_next = 0
+    plugin._find_seq = 0
     plugin.requirement_callbacks = {}
     plugin._search_token = 0
     plugin._unload_token = 0

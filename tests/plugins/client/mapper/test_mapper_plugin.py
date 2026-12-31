@@ -406,7 +406,7 @@ def test_after_load_creates_database(tmp_path: Path) -> None:
     p._phook_initialize()
     assert created == [((OWNER, DB_NAME, TABLES), {"version": DB_VERSION})]
     assert len(TABLES) == 5
-    assert len(added) == len(EVENTS) + 5
+    assert len(added) == len(EVENTS) + 6
     assert {"maxdepth", "shownotes", "reroute", "find_limit"} <= set(added)
     assert p.store.db is db
 
@@ -1759,3 +1759,30 @@ async def test_walk_search_finishing_while_unknown_fails_quietly(
     await _finish(test_map)
     assert test_map.mud == []
     assert test_map.event("walk_failed")["reason"] == "moved during search"
+
+
+def test_room_next_set_sets_the_list(test_map: Harness) -> None:
+    """room.next.set copies the list, starts at the first uid and next follows it (#1206)."""
+    p = test_map.plugin
+    p.current_room = "A"
+    p.last_find_next = 2
+    uids = ["C", "B"]
+    assert p._api_room_next_set(uids) is True
+    uids.append("D")
+    assert p.last_find == ["C", "B"]
+    assert p.last_find_next == 0
+    assert p._api_room_next_set(("B", "C")) is True
+    assert p.last_find == ["B", "C"]
+
+
+@pytest.mark.parametrize("bad", [[], [""], ["A", 1], ["A", None], "ABC", None, 5])
+def test_room_next_set_refuses_bad_input(test_map: Harness, bad: Any) -> None:
+    """An empty or invalid list is refused with False and the previous list stays (#1206)."""
+    p = test_map.plugin
+    p.last_find = ["C", "D"]
+    p.last_find_next = 1
+    seq = p._find_seq
+    assert p._api_room_next_set(bad) is False
+    assert p.last_find == ["C", "D"]
+    assert p.last_find_next == 1
+    assert p._find_seq == seq

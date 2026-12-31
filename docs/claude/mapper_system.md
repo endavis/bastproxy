@@ -87,7 +87,7 @@ A walk has four states: `idle`, `searching`, `walking` and `stopped`.
 
 ## Threading
 
-Walks (`walk.start`, `walk.restart` and reroutes) and the commands `find`, `goto`, `where`, `speedwalk`, `walkto`, `next` and `resume` run the pathfinder in a worker thread, so a long search does not stall the event loop. The search does not run in parallel with the loop, as Python runs one thread at a time; it frees the loop, which keeps running between the switches. A command answers at once with a line like "finding a path to X" and reports its result in a later line to the client.
+Walks (`walk.start`, `walk.restart` and reroutes) and the commands `find`, `goto`, `where`, `speedwalk`, `walkto`, `next` and `resume` run the pathfinder in a worker thread, so a long search does not stall the event loop. The search does not run in parallel with the loop, as Python runs one thread at a time; it frees the loop, which keeps running between the switches. A command answers at once with a line like "finding a path to X" and reports its result in a later line to the client. A sorted `find` (`-s`, or the `find_sort` setting) measures every matching room with one `find_distances` search in the worker thread, which pops rooms in the same order as `find_path` with its default options, so each count equals the steps `find_path` gives; the limit is applied after the sort. It sets the list `next` follows when the table is sent, and a newer `find` or `room.next.set` drops a sorted find that is still searching.
 
 - **Copy-on-write views.** A search reads a frozen view of the graph. Taking the view shares the graph's outer dicts, and the first write after it copies them, so writes on the loop never change what a worker reads and no lock is needed. Per-room exit dicts are replaced on a write, never mutated.
 - **Requirement callbacks stay on the loop.** Before the search the plugin asks the callback about every distinct requirement in the map and gives the worker a lookup, so adapters keep the API and the log. A requirement missing from the answers blocks its exit.
@@ -170,6 +170,7 @@ All are `plugins.client.mapper:<name>`. Names follow [ADR-0004](../decisions/000
 | `room.list(name=None, area=None, flag=None, limit=None)` | rooms; `name` is a case-insensitive substring |
 | `room.list.unexplored(area=None)` | rooms with an exit whose `touid` is `-1` |
 | `room.current.set(uid)`, `room.current.get()`, `room.current.clear()` | None, the uid or None, bool. `set` also publishes the uid as the `libs.state` value `client.mapper.room.current`; `clear` and `ev_libs.net.mud_muddisconnect` remove it. `clear` returns True when a room was known, raises no `room_arrived`, and leaves the walk and goto alone |
+| `room.next.set(uids)` | bool. Replaces the list `next` walks (the one `find` keeps), starting at the first uid; `next <index>` counts from 1. An empty list, a non-list value or an item that is not a non-empty string is refused with a warning, returns False and keeps the previous list. The uids are not checked against the map. It also drops a sorted `find` that is still searching |
 | `room.note.set(uid, text)`, `room.note.get(uid)`, `room.note.remove(uid)` | bool, str or None, bool |
 | `map.batch.add(areas=None, rooms=None, exits=None, notes=None, overwrite=True)` | the counts dict, or None when over `BATCH_LIMIT` |
 | `exit.add(fromuid, dir, touid="-1", cost=1, requirement=None)`, `exit.remove(fromuid, dir)`, `exit.list(fromuid)` | bool, bool, list of dicts |
@@ -200,6 +201,7 @@ All are `plugins.client.mapper:<name>`. Names follow [ADR-0004](../decisions/000
 | `shownotes` | True | show a room's note when entering it |
 | `reroute` | True | find a new path when a walk ends up elsewhere or an exit is blocked |
 | `find_limit` | 50 | the most rooms `find` lists, 0 for no limit |
+| `find_sort` | False | `find` lists the nearest room first; it then searches every match, not only the first `find_limit` |
 | `localdepth` | 10 | the most steps from the current room the `local` provider includes (1 to 50) |
 | `daily_backup` | True | back up the map database every day at 09:00 UTC; the `mapper_backup` timer is always added, `enabled` follows the setting, and `ev_plugins.client.mapper_var_daily_backup_modified` toggles it |
 | `backups_kept` | 7 | the number of scheduled backups to keep, `int_range(1)` |

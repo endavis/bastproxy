@@ -28,6 +28,8 @@ def _run(h: Harness, name: str, **args: Any) -> CommandResult:
             "exact": False,
             "flag": None,
             "unexplored": False,
+            "sort": False,
+            "unsorted": False,
         },
         "walkto": {"noportals": False},
         "next": {"index": None, "noportals": False},
@@ -1050,3 +1052,114 @@ def test_goto_started_not_raised_when_the_search_failed(test_map: Harness) -> No
     test_map.events.clear()
     p._goto_found("A", "C", True, True, None, RuntimeError("boom"))
     assert "goto_started" not in test_map.names()
+
+
+def _sorted_map(h: Harness, here: str = "A") -> None:
+    """Add an unreachable room G to the test map and stand in ``here``."""
+    h.plugin._api_room_add({"uid": "G", "name": "Room G", "area": "test"})
+    h.plugin.current_room = here
+
+
+def test_find_sort_orders_by_steps(test_map: Harness) -> None:
+    """find -s lists the nearest room first, ties in uid order, unreachable last (#1206)."""
+    _sorted_map(test_map)
+    text = _find_text(test_map, text=["room"], sort=True)
+    assert _uids(text) == ["A", "B", "F", "C", "D", "E", "G"]
+    assert [row[4] for row in _rows(text)[1:]] == ["0", "1", "1", "2", "3", "4", "-"]
+    assert test_map.plugin.last_find == ["A", "B", "F", "C", "D", "E", "G"]
+    assert _uids(_find_text(test_map, text=["room"])) == ["A", "B", "C", "D", "E", "F", "G"]
+
+
+def test_find_sort_limit_applies_after_the_sort(test_map: Harness) -> None:
+    """A nearer room is never dropped for a farther one by find_limit (#1206)."""
+    _sorted_map(test_map, "E")
+    test_map.settings["find_limit"] = 3
+    text = _find_text(test_map, text=["room"], sort=True)
+    assert _uids(text) == ["E", "A", "F"]
+    assert "showing 3" in text
+    assert test_map.plugin.last_find == ["E", "A", "F"]
+    assert _uids(_find_text(test_map, text=["room"])) == ["A", "B", "C"]
+
+
+def test_find_sort_setting_and_unsorted(test_map: Harness) -> None:
+    """find_sort sorts by default and --unsorted turns it off for one find (#1206)."""
+    _sorted_map(test_map, "E")
+    test_map.settings["find_sort"] = True
+    assert _uids(_find_text(test_map, text=["room"]))[:3] == ["E", "A", "F"]
+    assert _uids(_find_text(test_map, text=["room"], unsorted=True))[:3] == ["A", "B", "C"]
+
+
+def test_find_sort_and_unsorted_are_refused(test_map: Harness) -> None:
+    """-s with --unsorted fails before any search, and the next list is kept (#1206)."""
+    p = test_map.plugin
+    p.current_room = "A"
+    p.last_find = ["C"]
+    seq = p._find_seq
+    result = _run(test_map, "find", text=["room"], sort=True, unsorted=True)
+    assert result.success is False
+    assert "only one of -s and --unsorted" in _text(result)
+    assert p.last_find == ["C"]
+    assert p._find_seq == seq
+
+
+def test_find_sort_with_unknown_current_room(test_map: Harness) -> None:
+    """With no current room the rooms are listed in uid order and the table says so (#1206)."""
+    p = test_map.plugin
+    p.current_room = None
+    result = _run(test_map, "find", text=["room"], sort=True)
+    assert result.success is True
+    text = _text(result)
+    assert _uids(text) == ["A", "B", "C", "D", "E", "F"]
+    assert "not sorted" in text
+    assert p.last_find == ["A", "B", "C", "D", "E", "F"]
+
+
+def test_next_follows_the_sorted_order(test_map: Harness) -> None:
+    """next and next <index> walk the rooms in the order the sorted find showed (#1206)."""
+    p = test_map.plugin
+    _sorted_map(test_map, "E")
+    _find_text(test_map, text=["room"], sort=True)
+    assert p.last_find[:3] == ["E", "A", "F"]
+    assert _run(test_map, "next", index=3).success is True
+    assert test_map.mud == ["portal f"]
+    assert p.last_find_next == 3
+    p.walk.finish()
+    assert _run(test_map, "next", index=2).success is True
+    assert test_map.mud == ["portal f", "recall"]
+
+
+def test_stale_sorted_find_is_dropped(test_map: Harness) -> None:
+    """A sorted find that a newer find or room.next.set overtook sets nothing (#1206)."""
+    p = test_map.plugin
+    _sorted_map(test_map)
+    pending: list[Any] = []
+    p._in_thread = lambda work, done, name: pending.append((work, done))
+    p.last_find = ["C"]
+    _run(test_map, "find", text=["room"], sort=True)
+    assert p._api_room_next_set(["D"]) is True
+    work, done = pending.pop()
+    test_map.client.clear()
+    done(work(), None)
+    assert "dropped" in _sent(test_map)
+    assert p.last_find == ["D"]
+    _run(test_map, "find", text=["room"], sort=True)
+    _run(test_map, "find", text=["room", "c"], sort=True)
+    (old_work, old_done), (new_work, new_done) = pending
+    test_map.client.clear()
+    old_done(old_work(), None)
+    assert "dropped" in _sent(test_map)
+    assert p.last_find == ["D"]
+    new_done(new_work(), None)
+    assert p.last_find == ["C"]
+
+
+def test_next_walks_the_list_a_plugin_set(test_map: Harness) -> None:
+    """next walks the rooms room.next.set gave, from the first (#1206)."""
+    p = test_map.plugin
+    p.current_room = "A"
+    assert p._api_room_next_set(["C", "F"]) is True
+    assert _run(test_map, "next").success is True
+    assert test_map.mud == ["n"]
+    p.walk.finish()
+    assert _run(test_map, "next").success is True
+    assert test_map.mud == ["n", "portal f"]
