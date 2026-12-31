@@ -194,7 +194,7 @@ An unknown area or room gives a 404 page and a missing `uid` a 400 page.
 
 ## Web requests
 
-A web client logged in with the full password (not the view password) can make these socket requests (the six below, and the seven in [Edit rooms and exits from a web client](#edit-rooms-and-exits-from-a-web-client)), sent as `{"type":"request","name":"client.mapper.<name>","data":{...}}` (see the [web server](../web-server.md) page). A view-only session is refused with `view_only` and nothing runs. A reply is `{ok: true, data}` or `{ok: false, code, message}`.
+A web client logged in with the full password (not the view password) can make these socket requests (the six below, which include `local`, and the seven in [Edit rooms and exits from a web client](#edit-rooms-and-exits-from-a-web-client)), sent as `{"type":"request","name":"client.mapper.<name>","data":{...}}` (see the [web server](../web-server.md) page). A view-only session is refused with `view_only` and nothing runs. A reply is `{ok: true, data}` or `{ok: false, code, message}`.
 
 | Request | Data | Reply `data` |
 | :--- | :--- | :--- |
@@ -227,7 +227,7 @@ Seven more requests change the map, for a client logged in with the full passwor
 
 Error codes: `bad_request` (a value of the wrong type, empty, too long or with a control character; for `action`, also a bad or unknown argument), `unknown_room` (also for `*`, `**` and `-1`), `unknown_exit`, `plain_exit`, `bad_name`, `exit_exists`, `backup_failed`, `unknown_action`, `refused` (the adapter said no; `message` is its reason) and `action_failed` (the adapter's code failed; the reason is in the proxy log only). `action` checks in this order: `bad_request`, `unknown_action`, `bad_request` from the arguments, `unknown_room`, `unknown_exit` (an exit argument names an exit the room lacks), then the adapter runs.
 
-After a real change to a room that is not the current one, the `room` and `local` providers are updated, so a Map window that follows the character shows the edit.
+After a real change to a room that is not the current one, the `room` and `local` providers are updated whether or not the Map window shows that room (a window that shows it is updated by the write itself, and the client gets one update for both), so a Map window that follows the character shows the edit.
 
 Rename the exit `enter portal` of room `A`:
 
@@ -328,7 +328,7 @@ The `local` provider always follows the character. To preview the map around any
 
 The reply is `{ok: true, data}` with the same data as the provider, centred on room `102` (its `uid` is `102` and it is at `0,0,0`), to `localdepth` steps. It changes nothing: the provider's rooms, the current room and a walk stay as they are. The request is refused with `bad_request` (no `uid`, or one that is not a text of 1 to 200 characters), `unknown_room`, or `view_only` for a view-only session.
 
-`room` and `local` are updated on every room change (and `local` also when `localdepth` is changed): arriving in a room (also the same one again), and writing the current room, its flags or its exits, or removing it. `area` is updated only when the area of the current room changes, or the current area is renamed or removed, so a client does not refetch the map on every step. `local` is also updated when a game plugin registers or removes its `kind` callback, and when a stored room it shows (or a room one of its exits leads to) gets a new note, exit or flag, or when an area it shows is renamed or removed. Writes to any other room update nothing, except the edits a web client makes with the [edit requests](#edit-rooms-and-exits-from-a-web-client), which update `room` and `local` so a Map window that follows the character shows them.
+`room` and `local` are updated on every room change (and `local` also when `localdepth` is changed): arriving in a room (also the same one again), and writing the current room, its flags or its exits, or removing it. `area` is updated only when the area of the current room changes, or the current area is renamed or removed, so a client does not refetch the map on every step. `local` is also updated when a game plugin registers or removes its `kind` callback, and when a stored room it shows (or a room one of its exits leads to) gets a new note, exit or flag, or when an area it shows is renamed or removed. A write to any other room updates nothing, except one the last `local` data showed (see above) and the edits a web client makes with the [edit requests](#edit-rooms-and-exits-from-a-web-client), which update `room` and `local` for any room but the current one, so a Map window that follows the character shows them. A client gets one update when several of these come close together.
 
 To open the map with the current room selected, take the `url` of `area` and add `&room=<uid>` with the `uid` from `room`; refetch the page when `room` is updated.
 

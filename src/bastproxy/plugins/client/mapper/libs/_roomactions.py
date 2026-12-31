@@ -25,6 +25,7 @@ BUILTIN_NAMES = frozenset(
         "goto",
         "walkto",
         "stop",
+        "local",
         "room",
         "note",
         "exitchange",

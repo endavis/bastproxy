@@ -1,7 +1,9 @@
 """The room action registry and the ``room.action`` APIs (#1208)."""
 
+import inspect
 import logging
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -9,6 +11,7 @@ from bastproxy.plugins.client.mapper.libs._roomactions import (
     BUILTIN_NAMES,
     RoomActions,
 )
+from bastproxy.plugins.client.mapper.plugin._mapper import MapperPlugin
 
 from .conftest import Harness
 
@@ -25,12 +28,35 @@ def _cb(uid: str, args: dict[str, Any]) -> tuple[bool, str]:
     return True, "done"
 
 
-def test_builtin_names_are_the_twelve_requests() -> None:
-    names = {
-        "goto", "walkto", "stop", "room", "note", "exitchange", "exitrename",
-        "ignoreexits", "exitdel", "purge", "actions", "action",
-    }  # fmt: skip
-    assert names == BUILTIN_NAMES
+def test_builtin_names_are_every_request_the_mapper_registers(test_map: Harness) -> None:
+    """A request added without reserving its name here fails this test."""
+    plugin = test_map.plugin
+    registered: list[str] = []
+    fakes = plugin.api.table
+
+    class Api:
+        command_separator = "|"
+
+        def __call__(self, name: str) -> Any:
+            if name == "plugins.core.web:web.request.add":
+                return lambda _owner, request, *_a, **_k: registered.append(request)
+            return fakes.get(name) or MagicMock()
+
+    plugin.api = Api()
+    hooks = [
+        method
+        for _name, method in inspect.getmembers(MapperPlugin, inspect.isfunction)
+        if "after_load" in getattr(method, "plugin_hooks", {})
+    ]
+    assert hooks
+    for hook in hooks:
+        before = len(registered)
+        try:
+            hook(plugin)
+        except Exception:  # a hook the stub cannot run, checked below
+            assert len(registered) == before, f"{hook.__name__} failed after adding a request"
+    assert len(registered) == len(set(registered))
+    assert set(registered) == BUILTIN_NAMES
 
 
 def test_register_get_items_and_describe() -> None:
