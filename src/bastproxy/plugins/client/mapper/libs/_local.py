@@ -23,6 +23,14 @@ from ._schema import UNKNOWN_UID
 
 LOCAL_TEXT_LIMIT = 500
 KIND_LIMIT = 32
+_OPPOSITE_DIRECTIONS = {
+    "n": "s",
+    "s": "n",
+    "e": "w",
+    "w": "e",
+    "u": "d",
+    "d": "u",
+}
 
 
 def cut(text: str, limit: int = LOCAL_TEXT_LIMIT) -> str:
@@ -54,13 +62,26 @@ def valid_kind(value: Any) -> str | None:
 
 
 def is_one_way(view: MapGraph, exit_: Exit) -> bool:
-    """Whether the destination is stored and none of its exits leads back to this room.
+    """Whether the exit is one-way, as the original MUSHclient mapper marks it.
 
-    Any stored exit back counts, a custom one too. Exits from ``*`` and ``**`` do not, an
-    unexplored exit is not one-way and neither is an exit to the room it leaves from.
+    An exit is only judged when it leads to a stored room. Unexplored exits and exits to rooms
+    that are not stored are not one-way, and exits from ``*`` and ``**`` never count as a way
+    back. For ``n``, ``s``, ``e``, ``w``, ``u`` and ``d`` the exit in the opposite direction
+    must lead back to this exit's room: one-way when it is missing, unexplored or leads
+    elsewhere, and another exit of the destination leading back does not help. That holds for
+    an exit to its own room too, so it is one-way unless the opposite direction also leads to
+    the same room. For any other (custom) exit any stored exit of the destination back to
+    this room counts, and an exit to its own room is not one-way.
     """
     target = exit_.touid
-    if target == UNKNOWN_UID or target == exit_.fromuid or not view.has_room(target):
+    if target == UNKNOWN_UID or not view.has_room(target):
+        return False
+    opposite = _OPPOSITE_DIRECTIONS.get(exit_.dir)
+    if opposite is not None:
+        return not any(
+            back.dir == opposite and back.touid == exit_.fromuid for back in view.exits_from(target)
+        )
+    if target == exit_.fromuid:
         return False
     return not any(back.touid == exit_.fromuid for back in view.exits_from(target))
 

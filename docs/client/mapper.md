@@ -230,7 +230,7 @@ Besides the fields above, `local` has `area` (`{uid, name}` of the room at the c
 | room | `kind` | one word of 1 to 32 characters the game plugin gives the room, such as `shop`; a map window can fill the room by it |
 | exit | `has_requirement` | `true` when the exit has a requirement, met or not |
 | exit | `locked` | `true` when it has a requirement the game plugin says you cannot meet now; with no game plugin to ask, nothing is locked. The requirement itself is never sent |
-| exit | `one_way` | `true` when the room it leads to is stored and none of that room's exits leads back |
+| exit | `one_way` | `true` when the room it leads to is stored and the way back is missing, as the original MUSHclient mapper marks it: for `n`, `s`, `e`, `w`, `u` and `d` the exit in the opposite direction must lead back to this room, so it is `true` when that exit is missing, unexplored or leads elsewhere (another exit of the destination leading back does not count, and an exit to its own room is `true` unless the opposite direction also leads there); for any other exit, any stored exit of the destination back to this room counts, and an exit to its own room is not one-way. Unexplored exits and exits to rooms that are not stored are never marked |
 
 A full example, for a character standing at the fountain of a made-up market, where the armoury's cellar door is locked:
 

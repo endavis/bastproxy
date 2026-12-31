@@ -55,7 +55,7 @@ def test_valid_kind_is_one_to_thirty_two_characters_of_text() -> None:
         assert valid_kind(bad) is None
 
 
-def test_one_way_needs_a_stored_destination_without_an_exit_back() -> None:
+def test_custom_exits_are_one_way_only_without_any_stored_exit_back() -> None:
     graph = _graph(
         ["a", "b", "c", "d"],
         [
@@ -78,6 +78,58 @@ def test_one_way_needs_a_stored_destination_without_an_exit_back() -> None:
         "in": False,
         "up": False,
     }
+
+
+def _one_way(exits: list[tuple[str, str, str]], rooms: list[str] | None = None) -> bool:
+    graph = _graph(rooms or ["a", "b", "c"], exits)
+    return is_one_way(graph, graph.exits_from("a")[0])
+
+
+def test_a_compass_exit_is_not_one_way_when_the_opposite_leads_back() -> None:
+    assert _one_way([("a", "n", "b"), ("b", "s", "a")]) is False
+
+
+def test_a_compass_exit_is_one_way_when_only_another_direction_leads_back() -> None:
+    assert _one_way([("a", "n", "b"), ("b", "e", "a")]) is True
+
+
+def test_a_compass_exit_is_one_way_when_the_opposite_is_unexplored() -> None:
+    assert _one_way([("a", "n", "b"), ("b", "s", "-1")]) is True
+
+
+def test_a_compass_exit_is_one_way_when_the_opposite_leads_elsewhere() -> None:
+    assert _one_way([("a", "n", "b"), ("b", "s", "c")]) is True
+
+
+def test_a_compass_exit_is_one_way_when_the_opposite_is_missing() -> None:
+    assert _one_way([("a", "n", "b")]) is True
+
+
+def test_a_compass_self_loop_is_one_way_unless_the_opposite_also_leads_there() -> None:
+    assert _one_way([("a", "n", "a")]) is True
+    assert _one_way([("a", "n", "a"), ("a", "s", "a")]) is False
+
+
+def test_a_custom_self_loop_is_not_one_way() -> None:
+    assert _one_way([("a", "in", "a")]) is False
+
+
+def test_a_custom_exit_is_one_way_only_without_a_stored_way_back() -> None:
+    assert _one_way([("a", "portal", "b")]) is True
+    assert _one_way([("a", "portal", "b"), ("b", "n", "a")]) is False
+    assert _one_way([("a", "portal", "b"), ("b", "back", "a")]) is False
+
+
+@pytest.mark.parametrize(
+    ("direction", "opposite"),
+    [("n", "s"), ("s", "n"), ("e", "w"), ("w", "e"), ("u", "d"), ("d", "u")],
+)
+def test_each_compass_direction_needs_its_opposite_back(direction: str, opposite: str) -> None:
+    other = next(d for d in "nsewud" if d not in (direction, opposite))
+    assert _one_way([("a", direction, "b"), ("b", opposite, "a")]) is False
+    assert _one_way([("a", direction, "b"), ("b", other, "a")]) is True
+    assert _one_way([("a", direction, "b"), ("b", opposite, "c")]) is True
+    assert _one_way([("a", direction, "b")]) is True
 
 
 def test_exits_from_anywhere_do_not_count_as_a_way_back() -> None:
