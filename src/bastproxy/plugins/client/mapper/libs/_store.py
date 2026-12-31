@@ -197,6 +197,11 @@ class MapStore:
         """List all areas by uid."""
         return [_row_to_room(r) for r in self.db.select("SELECT * FROM areas ORDER BY uid")]
 
+    def area_names(self, uids: Sequence[str]) -> dict[str, str]:
+        """Get the names of the stored areas among ``uids`` by uid, in chunks of 500 parameters."""
+        rows = _select_in(self.db, "SELECT uid, name FROM areas WHERE uid IN ({marks})", list(uids))
+        return {r["uid"]: r["name"] or "" for r in rows}
+
     def remove_area(self, uid: str) -> list[str]:
         """Remove an area, its rooms, their exits and notes, all or none.
 
@@ -572,6 +577,13 @@ class MapStore:
         """Get the note of a room, or None."""
         rows = self.db.select("SELECT notes FROM bookmarks WHERE uid = ?", (uid,))
         return rows[0]["notes"] if rows else None
+
+    def get_notes(self, uids: Sequence[str]) -> dict[str, str]:
+        """Get the notes of the rooms among ``uids`` by uid, in chunks of 500 parameters."""
+        rows = _select_in(
+            self.db, "SELECT uid, notes FROM bookmarks WHERE uid IN ({marks})", list(uids)
+        )
+        return {r["uid"]: r["notes"] for r in rows if r["notes"] is not None}
 
     def remove_note(self, uid: str) -> bool:
         """Remove a note. Returns True when it existed."""

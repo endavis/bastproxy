@@ -49,6 +49,7 @@ from bastproxy.plugins.client.mapper.libs._graph import (
     rooms_within,
     speedwalk,
 )
+from bastproxy.plugins.client.mapper.libs._local import build_rooms, linked_rooms, valid_kind
 from bastproxy.plugins.client.mapper.libs._pages import (
     AREA_COLUMNS,
     EXIT_COLUMNS,
@@ -56,12 +57,11 @@ from bastproxy.plugins.client.mapper.libs._pages import (
     draw_area_svg,
     escape_rows,
     link_cell,
-    local_positions,
     page_rows,
     terrain_color,
     valid_color,
 )
-from bastproxy.plugins.client.mapper.libs._requests import MapperRequests
+from bastproxy.plugins.client.mapper.libs._requests import LocalMapRequest, MapperRequests
 from bastproxy.plugins.client.mapper.libs._schema import (
     DB_NAME,
     DB_VERSION,
@@ -249,6 +249,11 @@ class MapperPlugin(BasePlugin):
         self.requirement_callbacks: dict[str, Callable[[Any, dict[str, Any]], bool]] = {}
         self.movement_callbacks: dict[str, Callable[[list[dict[str, Any]]], list[str]]] = {}
         self.marker_callbacks: dict[str, Callable[[dict[str, Any]], list[str]]] = {}
+        self.kind_callbacks: dict[str, Callable[[dict[str, Any]], str | None]] = {}
+        # the rooms of the last ``local`` snapshot and the destinations of their exits, and its
+        # areas by uid with the name sent; a write to one of them raises ``local`` (#1213)
+        self.local_rooms: frozenset[str] = frozenset()
+        self.local_areas: dict[str, str] = {}
         self.step_callbacks: dict[str, Callable[[dict[str, Any]], list[str]]] = {}
         self.preference_callbacks: dict[str, Callable[[dict[str, Any]], bool]] = {}
         self.extra_callbacks: dict[
@@ -414,6 +419,17 @@ class MapperPlugin(BasePlugin):
         for name, (handler, view_only) in requests.table().items():
             add(self.plugin_id, name, handler, view_only=view_only)
 
+    @RegisterPluginHook("after_load", priority=60)
+    def _phook_add_web_local_request(self) -> None:
+        """Add the ``local`` request: the local map around any stored room (#1213)."""
+        request = LocalMapRequest(
+            room_exists=lambda uid: self.store.get_room(uid) is not None,
+            local_map=self._local_map,
+        )
+        self.api("plugins.core.web:web.request.add")(
+            self.plugin_id, "local", request.handle, view_only=False
+        )
+
     def _request_room(self, uid: str) -> dict[str, Any] | None:
         """A room for the room request: ``room.get`` plus markers and richer exits."""
         room: dict[str, Any] | None = self._api_room_get(uid)
@@ -463,61 +479,77 @@ class MapperPlugin(BasePlugin):
     async def _provider_local(self) -> dict[str, Any] | None:
         """The rooms within ``localdepth`` steps of the current room, each with a position.
 
-        None when the current room is unknown or not stored. The layout runs in a worker
-        thread on a frozen graph; the store read and the marker callback stay on the loop.
+        None when the current room is unknown or not stored. The snapshot also sets the rooms
+        and areas whose writes raise ``local`` again.
         """
         current = self.current_room
-        if current is None or not self.graph.has_room(current):
+        data = None if current is None else await self._local_map(current, track=True)
+        if data is None:
+            self.local_rooms = frozenset()
+            self.local_areas = {}
+        return data
+
+    async def _local_map(self, center: str, *, track: bool = False) -> dict[str, Any] | None:
+        """The local map data around a stored room, None when it is not stored.
+
+        The store reads and the callbacks run here on the loop; the layout and the item
+        assembly run in a worker thread on a frozen graph. With ``track`` the rooms and areas
+        are remembered, before the worker starts, for the refresh rules.
+        """
+        if not self.graph.has_room(center):
             return None
         depth = int(self._setting("localdepth"))
-        steps = rooms_within(self.graph, current, depth)
+        steps = rooms_within(self.graph, center, depth)
         stored = self.store.get_rooms(list(steps))
         rooms = [stored[uid] for uid in steps if uid in stored]
-        if not any(room["uid"] == current for room in rooms):
+        if not any(room["uid"] == center for room in rooms):
             return None
         markers = {room["uid"]: self._room_markers(room) for room in rooms}
+        kinds = self._room_kinds(rooms)
+        uids = [room["uid"] for room in rooms]
+        notes = self.store.get_notes(uids)
+        area_uids = sorted({room["area"] for room in rooms if room["area"]})
+        names = self.store.area_names(area_uids)
+        areas = {uid: names.get(uid, "") for uid in area_uids}
         view = self.graph.freeze()
-        positions, layout = await asyncio.to_thread(local_positions, rooms, view, current)
-        items: list[dict[str, Any]] = []
-        for room in rooms:
-            uid = room["uid"]
-            x, y, z = positions[uid]
-            items.append(
-                {
-                    "uid": uid,
-                    "name": room["name"],
-                    "area": room["area"],
-                    "terrain": room["terrain"],
-                    "x": room["x"],
-                    "y": room["y"],
-                    "z": room["z"],
-                    "flags": list(room["flags"]),
-                    "markers": markers[uid],
-                    "exits": [
-                        {
-                            "dir": e.dir,
-                            "touid": e.touid,
-                            "unexplored": e.touid == UNKNOWN_UID,
-                        }
-                        for e in view.exits_from(uid)
-                    ],
-                    "steps": steps[uid],
-                    "pos": {"x": x, "y": y, "z": z},
-                }
-            )
-        items.sort(key=lambda item: (item["steps"], item["uid"]))
+        locked = self._locked_exits(view, uids)
+        if track:
+            self.local_rooms = linked_rooms(view, uids)
+            self.local_areas = dict(areas)
+        items, layout = await asyncio.to_thread(
+            build_rooms, rooms, view, center, steps, markers, kinds, notes, locked
+        )
         terrain_colors = self._active(self.terrain_color_maps)
         colors = {
             terrain: terrain_color(terrain, terrain_colors)
             for terrain in sorted({item["terrain"] for item in items})
         }
+        center_area = next(room["area"] for room in rooms if room["uid"] == center)
         return {
-            "uid": current,
+            "uid": center,
             "depth": depth,
             "layout": layout,
             "colors": colors,
+            "area": {"uid": center_area, "name": areas[center_area]} if center_area else None,
+            "areas": areas,
             "rooms": items,
         }
+
+    def _locked_exits(self, view: MapGraph, uids: list[str]) -> frozenset[tuple[str, str]]:
+        """The ``(fromuid, dir)`` of the exits the requirement callback refuses now.
+
+        The callback is asked once per distinct requirement, and only for exits that have
+        one; with no callback nothing is locked.
+        """
+        if self._active(self.requirement_callbacks) is None:
+            return frozenset()
+        allowed = self._allowed()
+        return frozenset(
+            (exit_.fromuid, exit_.dir)
+            for uid in uids
+            for exit_ in view.exits_from(uid)
+            if exit_.requirement is not None and not allowed(exit_)
+        )
 
     def _current_area(self) -> tuple[str, str] | None:
         """The uid and name of the area of the current room, or None."""
@@ -561,6 +593,13 @@ class MapperPlugin(BasePlugin):
         """A stored room was written: tell the providers when it is the current room."""
         if uid == self.current_room:
             self._current_changed()
+        else:
+            self._local_touched(uid)
+
+    def _local_touched(self, uid: str) -> None:
+        """A stored room was written: raise ``local`` when the last snapshot showed it."""
+        if uid in self.local_rooms:
+            self._provider_changed("local")
 
     # web pages
     def _web_link(self, subpath: str, text: str, **params: str) -> Any:
@@ -773,6 +812,8 @@ class MapperPlugin(BasePlugin):
             return False
         self.store.add_area(uid, name, flags, details or {})
         self._current_changed(room=False)
+        if uid in self.local_areas and self.local_areas[uid] != name:
+            self._provider_changed("local")
         return True
 
     @AddAPI("area.get", description="get an area")
@@ -799,6 +840,8 @@ class MapperPlugin(BasePlugin):
             self._current_changed()
         else:
             self._current_changed(room=False)
+            if uid in self.local_areas or any(r in self.local_rooms for r in rooms):
+                self._provider_changed("local")
         return len(rooms)
 
     # rooms
@@ -982,6 +1025,7 @@ class MapperPlugin(BasePlugin):
         if self.store.get_room(uid) is None:
             return False
         self.store.set_note(uid, text)
+        self._local_touched(uid)
         return True
 
     @AddAPI("room.note.get", description="get the note of a room")
@@ -992,7 +1036,10 @@ class MapperPlugin(BasePlugin):
     @AddAPI("room.note.remove", description="remove the note of a room")
     def _api_room_note_remove(self, uid: str) -> bool:
         """Remove the note of a room. This function returns True when there was one."""
-        return self.store.remove_note(uid)
+        removed = self.store.remove_note(uid)
+        if removed:
+            self._local_touched(uid)
+        return removed
 
     @AddAPI("room.next.set", description="set the rooms the next command walks through")
     def _api_room_next_set(self, uids: list[str]) -> bool:
@@ -1303,6 +1350,29 @@ class MapperPlugin(BasePlugin):
         """Remove the room marker callback of an owner."""
         self.marker_callbacks.pop(owner_id, None)
 
+    @AddAPI("room.kind.register", description="register the callback that gives rooms a kind")
+    def _api_room_kind_register(
+        self, owner_id: str, callback: Callable[[dict[str, Any]], str | None]
+    ) -> None:
+        """Register the room kind callback.
+
+        @Yowner_id@w   = the plugin id
+        @Ycallback@w   = ``callback(room) -> str or None``, room being a copy of the room dict.
+                         The kind is one word of 1 to 32 characters, such as ``shop``, that a
+                         map window draws as a fill. None or an empty string means no kind. A
+                         callback that raises, or returns anything else, gives the room no kind.
+
+        The most recent registration is the active one. The ``local`` data is sent again.
+        """
+        self._register(self.kind_callbacks, "kind", owner_id, callback)
+        self._provider_changed("local")
+
+    @AddAPI("room.kind.unregister", description="remove a room kind callback")
+    def _api_room_kind_unregister(self, owner_id: str) -> None:
+        """Remove the room kind callback of an owner. The ``local`` data is sent again."""
+        if self.kind_callbacks.pop(owner_id, None) is not None:
+            self._provider_changed("local")
+
     @AddAPI("terrain.color.register", description="register the terrain colours of the area map")
     def _api_terrain_color_register(self, owner_id: str, colors: Any) -> None:
         """Register the terrain colours.
@@ -1357,6 +1427,46 @@ class MapperPlugin(BasePlugin):
             )
             return []
 
+    def _room_kinds(self, rooms: list[dict[str, Any]]) -> dict[str, str]:
+        """Ask the kind callback for the kind of each room; a bad answer gives none.
+
+        One error is logged per call, for the first room that failed.
+        """
+        callback = self._active(self.kind_callbacks)
+        if callback is None:
+            return {}
+        kinds: dict[str, str] = {}
+        failed: str | None = None
+        for room in rooms:
+            try:
+                result = callback(dict(room))
+            except Exception:
+                if failed is None:
+                    failed = room["uid"]
+                    log_to(
+                        [self.plugin_id],
+                        logging.ERROR,
+                        "kind callback failed for room %s, no kind",
+                        failed,
+                        exc_info=True,
+                    )
+                continue
+            if result is None or result == "":
+                continue
+            kind = valid_kind(result)
+            if kind is None:
+                if failed is None:
+                    failed = room["uid"]
+                    log_to(
+                        [self.plugin_id],
+                        logging.ERROR,
+                        "kind callback returned a bad kind for room %s, no kind",
+                        failed,
+                    )
+                continue
+            kinds[room["uid"]] = kind
+        return kinds
+
     @RegisterToEvent(event_name="ev_{plugin_id}_var_localdepth_modified")
     def _eventcb_localdepth_modified(self) -> None:
         """The local map depth changed, so the local map the clients show is stale."""
@@ -1377,6 +1487,8 @@ class MapperPlugin(BasePlugin):
             self.requirement_callbacks.pop(owner, None)
             self.movement_callbacks.pop(owner, None)
             self.marker_callbacks.pop(owner, None)
+            if self.kind_callbacks.pop(owner, None) is not None:
+                self._provider_changed("local")
             self.step_callbacks.pop(owner, None)
             self.preference_callbacks.pop(owner, None)
             self.extra_callbacks.pop(owner, None)
