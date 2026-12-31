@@ -237,6 +237,9 @@ class MapperPlugin(BasePlugin):
         self.current_room: str | None = None
         self.walk = Walk()
         self.goto_target: GotoTarget | None = None
+        # the room the last goto or walk was started for, with its path options; where
+        # uses it when no room is given (#1209)
+        self.last_destination: GotoTarget | None = None
         # one number per goto search: only the newest search sends its path (#1127)
         self._goto_seq = 0
         # the number of the goto search still running, None when none is
@@ -1385,6 +1388,7 @@ class MapperPlugin(BasePlugin):
         self._api_walk_clear("disconnected")
         self._cancel_goto_search()
         self.goto_target = None
+        self.last_destination = None
         self._forget_room()
 
     # paths
@@ -1867,6 +1871,7 @@ class MapperPlugin(BasePlugin):
             self._fail(target, "current room unknown")
             return False
         self.goto_target = None
+        self.last_destination = GotoTarget(target, portals, recalls)
         self._walk_id += 1
         self.walk.unblock_all()
         self._begin_walk(target, start, "start", report, portals=portals, recalls=recalls)
@@ -2155,11 +2160,18 @@ class MapperPlugin(BasePlugin):
         self._in_thread(work, done, "find")
         return [f"{len(rooms)} rooms found, finding the steps"]
 
-    def _path_command(self, uid: str, done: Callable[[Any, Exception | None], None]) -> str:
+    def _path_command(
+        self,
+        uid: str,
+        done: Callable[[Any, Exception | None], None],
+        *,
+        portals: bool = True,
+        recalls: bool = True,
+    ) -> str:
         """Start the search of a path command from the current room; return the reply."""
         if self.current_room is None:
             return ""
-        self._search(self.current_room, uid, done, "path")
+        self._search(self.current_room, uid, done, "path", portals=portals, recalls=recalls)
         return f"finding a path to {uid}"
 
     def _goto_search(self, uid: str, *, portals: bool, recalls: bool) -> str:
@@ -2180,10 +2192,13 @@ class MapperPlugin(BasePlugin):
 
     @AddParser(description="send the whole path to a room at once")
     @AddArgument("uid", help="the room uid")
+    @AddArgument("-n", "--noportals", help="avoid portal and recall exits", action="store_true")
     def _command_goto(self) -> CommandResult:
-        """Go to a room, sending the whole path through the movement callback."""
-        uid = self._args()["uid"]
-        if not self._api_goto_start(uid):
+        """Go to a room, sending the whole path, with no ``*`` or ``**`` exit given ``-n``."""
+        args = self._args()
+        uid = args["uid"]
+        use_exits = not args.get("noportals", False)
+        if not self._api_goto_start(uid, portals=use_exits, recalls=use_exits):
             return CommandResult(False, ["the current room is not known"])
         return CommandResult(True, [f"finding a path to {uid}"])
 
@@ -2206,7 +2221,10 @@ class MapperPlugin(BasePlugin):
         drops its path: only the newest goto sends.
         """
         self.goto_target = None
-        return bool(self._goto_search(uid, portals=portals, recalls=recalls))
+        started = bool(self._goto_search(uid, portals=portals, recalls=recalls))
+        if started:
+            self.last_destination = GotoTarget(uid, portals, recalls)
+        return started
 
     def _cancel_goto_search(self) -> bool:
         """Make a goto search still running drop its result; True when one was running."""
@@ -2357,15 +2375,29 @@ class MapperPlugin(BasePlugin):
             return CommandResult(True, lines)
         return CommandResult(False, ["there is nothing to stop"])
 
-    @AddParser(description="show the path to a room without moving")
-    @AddArgument("uid", help="the room uid")
+    @AddParser(description="show the path to a room, default the last destination, without moving")
+    @AddArgument("uid", help="the room uid, default the last goto or walk destination", nargs="?")
     def _command_where(self) -> CommandResult:
-        """Show a path."""
+        """Show a path; with no room, the path to the last destination with its options."""
         uid = self._args()["uid"]
-        reply = self._path_command(uid, partial(self._where_found, uid))
+        portals = recalls = True
+        suffix = ""
+        if uid is None:
+            last = self.last_destination
+            if last is None:
+                return CommandResult(False, ["there is no last destination, give a room"])
+            if self.store.get_room(last.target) is None:
+                return CommandResult(
+                    False, [f"the last destination {last.target} is no longer in the map"]
+                )
+            uid, portals, recalls = last.target, last.portals, last.recalls
+            suffix = " (the last destination)"
+        reply = self._path_command(
+            uid, partial(self._where_found, uid), portals=portals, recalls=recalls
+        )
         if not reply:
             return CommandResult(False, ["the current room is not known"])
-        return CommandResult(True, [reply])
+        return CommandResult(True, [f"{reply}{suffix}"])
 
     def _where_found(self, uid: str, result: Any, error: Exception | None) -> None:
         """Send the path found for where."""
