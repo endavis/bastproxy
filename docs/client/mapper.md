@@ -51,7 +51,7 @@ A game adapter can add its own commands under `#bp.client.mapper`. They are list
 
 When the game sends a stored room again, its name, terrain, coordinates and details are updated. A different area and exits that contradict stored ones are kept and reported (the `room_mismatch` event) until you run `accept`; a stored custom exit is never reported as removed. `accept` is gentler than `purge -r`, which deletes the room, its note and every exit leading to it. Use `purge -a` for a replaced area. For a room whose exits vary, set `ignoreexits`; a game update that carries the flag is not compared on its exits either; list those rooms with `find -f ignoreexits`.
 
-The mapper publishes the uid of the current room as `client.mapper.room.current`, so an action can use `state:client.mapper.room.current=<uid>` as a [condition](actions.md#published-values). It is withdrawn when the MUD connection closes.
+The mapper publishes the uid of the current room as `client.mapper.room.current`, so an action can use `state:client.mapper.room.current=<uid>` as a [condition](actions.md#published-values). It is withdrawn when the MUD connection closes, and when the game plugin says the character is in a room it does not number.
 
 ## Importing maps
 

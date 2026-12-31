@@ -932,6 +932,26 @@ class MapperPlugin(BasePlugin):
         self._handle_walk_update(self.walk.arrived(uid), uid)
         self.api("libs.state:state.value.set")(ROOM_CURRENT_STATE, str(uid))
 
+    @AddAPI("room.current.clear", description="tell the mapper the room is not known")
+    def _api_room_current_clear(self) -> bool:
+        """Set the current room to unknown, for a game plugin that entered an unnumbered room.
+
+        The published ``client.mapper.room.current`` is withdrawn and the ``room``, ``local``
+        and ``area`` providers are told. No ``room_arrived`` is raised, as it names a room, and
+        a walk or goto under way is left alone: a walk goes on when its step's destination is
+        reached. This function returns True when a room was known, False when nothing changed.
+        """
+        if self.current_room is None:
+            return False
+        self._forget_room()
+        return True
+
+    def _forget_room(self) -> None:
+        """Make the current room unknown, tell the providers and withdraw the published value."""
+        self.current_room = None
+        self._current_changed()
+        self.api("libs.state:state.value.remove")(ROOM_CURRENT_STATE)
+
     # notes
     @AddAPI("room.note.set", description="set the note of a room")
     def _api_room_note_set(self, uid: str, text: str) -> bool:
@@ -1316,9 +1336,7 @@ class MapperPlugin(BasePlugin):
         self._api_walk_clear("disconnected")
         self._cancel_goto_search()
         self.goto_target = None
-        self.current_room = None
-        self._current_changed()
-        self.api("libs.state:state.value.remove")(ROOM_CURRENT_STATE)
+        self._forget_room()
 
     # paths
     def _ask(self, callback: Callable[[Any, dict[str, Any]], bool], exit_: Exit) -> bool:
