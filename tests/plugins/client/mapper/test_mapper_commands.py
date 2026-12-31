@@ -294,6 +294,8 @@ def test_command_names_do_not_shadow_base_plugin_commands() -> None:
         "next",
         "speedwalk",
         "backup",
+        "areas",
+        "unmapped",
     }
     assert not own & base_names
 

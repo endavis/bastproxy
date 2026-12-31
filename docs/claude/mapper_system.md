@@ -27,7 +27,7 @@ The plugin creates one sqlite database, `map`, with `plugins.core.sqldb:database
 | `bookmarks` | `uid`, `notes`: the room notes |
 | `storage` | `name`, `data`: free storage for an adapter |
 
-The layout follows the MUSHclient mapper so an adapter can import an existing database. As there, a portal is an exit from the virtual room `*` and recall is an exit from `**`. The Aardwolf-only `level` column is replaced by `requirement`, a JSON value only the adapter understands. An exit with `touid` `-1` is unexplored. The graph is also held in memory, loaded in `after_load` and updated on every write.
+The layout follows the MUSHclient mapper so an adapter can import an existing database. As there, a portal is an exit from the virtual room `*` and recall is an exit from `**`. The Aardwolf-only `level` column is replaced by `requirement`, a JSON value only the adapter understands. An exit with `touid` `-1` is unexplored. The graph is also held in memory, loaded in `after_load` and updated on every write. The `unmapped` command lists the exits whose `touid` is neither `-1` nor a stored room (`MapStore.unmapped_exits`, a join on `rooms`, so the exits from `*` and `**` are not reported); `areas` uses `MapStore.area_room_counts`.
 
 ### Backups
 

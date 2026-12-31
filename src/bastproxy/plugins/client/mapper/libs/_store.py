@@ -472,6 +472,35 @@ class MapStore:
             params.append(area)
         return [_row_to_room(r) for r in self.db.select(sql + " ORDER BY uid", params)]
 
+    def area_room_counts(self) -> list[dict[str, Any]]:
+        """List the areas that have stored rooms, with ``uid``, ``name`` and ``rooms``.
+
+        Ordered by name (the uid when it has none). The name is empty for an area only rooms name.
+        """
+        names = {a["uid"]: a["name"] or "" for a in self.list_areas()}
+        found = [
+            {"uid": r["area"], "name": names.get(r["area"], ""), "rooms": r["total"]}
+            for r in self.db.select(
+                "SELECT area, COUNT(*) AS total FROM rooms WHERE area != '' GROUP BY area"
+            )
+        ]
+        return sorted(found, key=lambda a: ((a["name"] or a["uid"]).lower(), a["uid"]))
+
+    def unmapped_exits(self) -> list[dict[str, Any]]:
+        """List the exits whose destination is not a stored room and is not unexplored.
+
+        Only exits from stored rooms count, so the exits from ``*`` and ``**`` are left out.
+        Each item has ``uid``, ``name`` and ``area`` of the room, and ``dir`` and ``touid``.
+        """
+        rows = self.db.select(
+            "SELECT r.uid AS uid, r.name AS name, r.area AS area, e.dir AS dir, "
+            "e.touid AS touid FROM exits e JOIN rooms r ON r.uid = e.fromuid "
+            "WHERE e.touid != ? AND e.touid NOT IN (SELECT uid FROM rooms) "
+            "ORDER BY r.area, r.uid, e.dir",
+            (UNKNOWN_UID,),
+        )
+        return [dict(r) for r in rows]
+
     # exits
     def upsert_exit(self, exit_: Exit, *, keep_details: bool = False) -> Exit:
         """Add or update an exit and return the stored one.
