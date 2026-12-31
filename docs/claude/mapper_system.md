@@ -208,6 +208,6 @@ The timer is added in its own `after_load` hook with `catchup=True` and an ancho
 
 ## Commands
 
-`#bp.client.mapper.find`, `goto`, `walkto`, `next`, `resume`, `stop`, `where`, `speedwalk`, `showroom`, `purge`, `backup`, `note`, `accept`, `ignoreexits`, `exitdel`, `exitchange`, `exitrename`, `noportal` and `norecall`. See [Mapper](../client/mapper.md).
+`#bp.client.mapper.find`, `goto`, `walkto`, `next`, `resume`, `stop`, `where`, `speedwalk`, `showroom`, `purge`, `backup`, `note`, `accept`, `ignoreexits`, `areas`, `unmapped`, `exitdel`, `exitchange`, `exitrename`, `noportal` and `norecall`. See [Mapper](../client/mapper.md).
 
 An adapter's commands, added with `command.add.for.plugin`, appear under `#bp.client.mapper` in a help section named after the adapter. Their code, logs and errors belong to the adapter.
