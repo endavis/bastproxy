@@ -40,6 +40,7 @@ Rejected alternatives:
 - Issue #918: store named web client layouts on the proxy
 - Issue #1052: the mapper adds `goto`, `walkto`, `stop`, `room` and `note` requests
 - Issue #1213: the mapper adds a `local` request, the local map around any stored room
+- Issue #1208: the mapper adds requests that edit exits, purge a room and run room actions
 
 ## Related Documentation
 

@@ -39,6 +39,7 @@ from bastproxy.plugins.client.mapper.libs._edit import (
     rename_exit,
     set_flag,
 )
+from bastproxy.plugins.client.mapper.libs._editrequests import MapperEditRequests
 from bastproxy.plugins.client.mapper.libs._graph import (
     AssumedExits,
     Exit,
@@ -62,7 +63,9 @@ from bastproxy.plugins.client.mapper.libs._pages import (
     valid_color,
 )
 from bastproxy.plugins.client.mapper.libs._requests import LocalMapRequest, MapperRequests
+from bastproxy.plugins.client.mapper.libs._roomactions import RoomAction, RoomActions
 from bastproxy.plugins.client.mapper.libs._schema import (
+    ANYWHERE_UIDS,
     DB_NAME,
     DB_VERSION,
     IGNORE_EXITS_FLAG,
@@ -235,6 +238,7 @@ class MapperPlugin(BasePlugin):
         # mapper empties its callback tables, so they reload with it and register again (#1134)
         self.reload_dependents_f = True
         self.current_room: str | None = None
+        self.room_actions = RoomActions()
         self.walk = Walk()
         self.goto_target: GotoTarget | None = None
         # the room the last goto or walk was started for, with its path options; where
@@ -429,6 +433,50 @@ class MapperPlugin(BasePlugin):
         self.api("plugins.core.web:web.request.add")(
             self.plugin_id, "local", request.handle, view_only=False
         )
+
+    def _request_edited(self, uid: str) -> None:
+        """A room other than the current one was edited: the providers show the current room."""
+        if self.current_room is not None and self.current_room != uid:
+            self._current_changed()
+
+    def _stored_room(self, uid: str) -> bool:
+        """True when ``uid`` is a stored room, not a virtual one or ``-1``."""
+        return (
+            uid not in ANYWHERE_UIDS and uid != UNKNOWN_UID and self.store.get_room(uid) is not None
+        )
+
+    def _action_log(self, action: RoomAction, what: str) -> None:
+        """Log a failed room action callback with its traceback; the client gets no detail."""
+        log_to(
+            [self.plugin_id],
+            logging.ERROR,
+            "%s of room action %s of %s failed",
+            what,
+            action.name,
+            action.owner,
+            exc_info=True,
+        )
+
+    @RegisterPluginHook("after_load", priority=60)
+    def _phook_add_web_edit_requests(self) -> None:
+        """Add the requests that edit rooms and exits and run room actions to the web plugin."""
+        add = self.api("plugins.core.web:web.request.add")
+        requests = MapperEditRequests(
+            room_stored=self._stored_room,
+            exit_stored=lambda uid, direction: self.store.get_exit(uid, direction) is not None,
+            change_exit=self._edit_change_exit,
+            rename_exit=self._edit_rename_exit,
+            set_ignore=lambda uid, on: self._edit_set_flag(uid, IGNORE_EXITS_FLAG, on),
+            delete_exit=self._edit_delete_exit,
+            purge_room=self._purge_room,
+            room_get=self._api_room_get,
+            edited=self._request_edited,
+            actions=self.room_actions,
+            action_failed=lambda action: self._action_log(action, "the callback"),
+            current_failed=lambda action: self._action_log(action, "the current callback"),
+        )
+        for name, (handler, view_only) in requests.table().items():
+            add(self.plugin_id, name, handler, view_only=view_only)
 
     def _request_room(self, uid: str) -> dict[str, Any] | None:
         """A room for the room request: ``room.get`` plus markers and richer exits."""
@@ -1330,6 +1378,50 @@ class MapperPlugin(BasePlugin):
         """Remove the assumed exit factory of an owner."""
         self.extra_callbacks.pop(owner_id, None)
 
+    @AddAPI("room.action.register", description="register an action on rooms for the web map")
+    def _api_room_action_register(
+        self,
+        owner_id: str,
+        name: str,
+        label: str,
+        callback: Callable[[str, dict[str, Any]], tuple[bool, str]],
+        args: Any = (),
+        current: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    ) -> bool:
+        """Register a room action a web client can list and run.
+
+        @Yowner_id@w   = the plugin id
+        @Yname@w       = the action name, lower case letters, digits, ``_`` and ``-``
+        @Ylabel@w      = the text the client shows
+        @Ycallback@w   = ``callback(uid, args) -> (ok, message)``, synchronous; ``args`` holds
+                         the checked values, omitted optional arguments left out
+        @Yargs@w       = a list of ``{"name", "type" (exit, int, text or bool), "label",
+                         "required", "min", "max"}``; at most one, required, ``exit`` argument
+        @Ycurrent@w    = ``current(room) -> {arg: value}``, or ``{dir: {arg: value}}`` when the
+                         action has an exit argument; the values the room has now
+
+        Returns False, with a warning, when the action is refused: a bad spec, a built-in name
+        or a name another owner holds. The same owner registering a name again replaces it.
+        """
+        try:
+            self.room_actions.register(owner_id, name, label, callback, args, current)
+        except ValueError as err:
+            log_to(
+                [self.plugin_id],
+                logging.WARNING,
+                "room action %s of %s refused: %s",
+                name,
+                owner_id,
+                err,
+            )
+            return False
+        return True
+
+    @AddAPI("room.action.unregister", description="remove the room actions of an owner")
+    def _api_room_action_unregister(self, owner_id: str) -> int:
+        """Remove every room action of an owner; returns how many."""
+        return self.room_actions.unregister(owner_id)
+
     @AddAPI("room.marker.register", description="register the callback that marks rooms on the map")
     def _api_room_marker_register(
         self, owner_id: str, callback: Callable[[dict[str, Any]], list[str]]
@@ -1493,6 +1585,7 @@ class MapperPlugin(BasePlugin):
             self.preference_callbacks.pop(owner, None)
             self.extra_callbacks.pop(owner, None)
             self.terrain_color_maps.pop(owner, None)
+            self.room_actions.unregister(owner)
 
     @RegisterToEvent(event_name="ev_libs.net.mud_muddisconnect")
     def _eventcb_disconnect(self) -> None:
@@ -2729,7 +2822,7 @@ class MapperPlugin(BasePlugin):
         self._api_room_flag_add(uid, IGNORE_EXITS_FLAG)
         return CommandResult(True, [f"room {uid} exits are no longer compared"])
 
-    # edits of exits and portal flags; the methods without ``_command`` are for a later request
+    # edits of exits and portal flags; the methods without ``_command`` also serve the web requests
     def _edit_delete_exit(self, uid: str, direction: str) -> Exit:
         """Delete one exit of a room, see ``libs/_edit.py``; raises ``EditError``."""
         removed = delete_exit(self.store, self.graph, uid, direction)
@@ -2900,10 +2993,9 @@ class MapperPlugin(BasePlugin):
         if args["room"]:
             if self.store.get_room(args["room"]) is None:
                 return CommandResult(False, [f"room {args['room']} is not known"])
-            backup = self._purge_backup()
+            backup = self._purge_room(args["room"])
             if backup is None:
                 return CommandResult(False, [PURGE_BACKUP_FAILED])
-            self._api_room_remove(args["room"])
             return CommandResult(True, [f"room {args['room']} removed", f"backup: {backup}"])
         backup = self._purge_backup()
         if backup is None:
@@ -2912,6 +3004,14 @@ class MapperPlugin(BasePlugin):
         return CommandResult(
             True, [f"area {args['area']} removed with {count} rooms", f"backup: {backup}"]
         )
+
+    def _purge_room(self, uid: str) -> Path | None:
+        """Back up the map, then remove a stored room; the backup, None when nothing was done."""
+        backup = self._purge_backup()
+        if backup is None:
+            return None
+        self._api_room_remove(uid)
+        return backup
 
     def _purge_backup(self) -> Path | None:
         """Back up the map database before a purge; the zip file, None when it failed."""
