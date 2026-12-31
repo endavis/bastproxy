@@ -18,10 +18,14 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import random
 import re
+import signal
 import stat
 import subprocess
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -529,6 +533,67 @@ def test_a_stop_right_after_the_sleep_starts_leaves_no_sleep(tmp_path: Path) -> 
     result = _run_script(tmp_path, _mutmut_run_index(), stub, steps=steps)
 
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _sampler_function() -> str:
+    match = re.search(r"^sample_memory\(\) \{.*?^\}$", _mutmut_script(), re.MULTILINE | re.DOTALL)
+    assert match, "the step has no sample_memory function"
+    return match.group(0)
+
+
+def test_a_sample_runs_no_pipeline() -> None:
+    """A stop must never meet a half-started pipeline (#1218).
+
+    A TERM that arrives while bash starts `ps | head | cut` runs the trap before `head`
+    exists, and `ps` blocks on the full pipe for ever.
+    """
+    body = "\n".join(_code_lines(_sampler_function()))
+
+    assert not re.search(r"\|(?!\|)", body), body
+
+
+@needs_linux
+def test_a_stop_at_any_point_of_a_sample_ends_the_sampler(tmp_path: Path) -> None:
+    """Whenever the TERM arrives, the sampler ends and leaves no child behind (#1218).
+
+    The interval is 0, so the sampler spends its time inside a sample and the stops land at
+    every point of it. Before the fix, about one stop in 250 hung the sampler.
+    """
+    (tmp_path / "tmp").mkdir()
+    script = tmp_path / "sampler.sh"
+    script.write_text(
+        f"SAMPLE_INTERVAL=0\n{_sampler_function()}\nsample_memory\n", encoding="utf-8"
+    )
+    stuck: list[int] = []
+
+    def stop_once(seed: int) -> None:
+        proc = subprocess.Popen(
+            ["bash", str(script)],
+            cwd=tmp_path,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        time.sleep(random.Random(seed).uniform(0.0, 0.06))
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            stuck.append(proc.pid)
+            # stop what this test started, by PID: its child first, so the bash can end
+            for pid in _children_of(proc.pid):
+                os.kill(pid, signal.SIGKILL)
+            proc.kill()
+            proc.wait()
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(stop_once, range(400)))
+
+    assert not stuck, f"{len(stuck)} of 400 samplers did not end after a TERM"
+
+
+def _children_of(pid: int) -> list[int]:
+    out = subprocess.run(["ps", "-o", "pid=", "--ppid", str(pid)], capture_output=True, text=True)
+    return [int(p) for p in out.stdout.split()]
 
 
 def test_the_step_kills_no_process_by_name() -> None:
