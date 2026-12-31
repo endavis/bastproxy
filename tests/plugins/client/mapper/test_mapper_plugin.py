@@ -1651,3 +1651,111 @@ def test_disconnect_forgets_the_room_and_goto_target(test_map: Harness) -> None:
     assert p._current_area() is None
     assert p.published_area is None
     assert p._api_goto_start("C") is False
+
+
+def test_room_current_clear_forgets_the_room(test_map: Harness) -> None:
+    """clear returns True once, the room is unknown and the value is withdrawn (#1214)."""
+    p = test_map.plugin
+    p._api_room_current_set("A")
+    test_map.events.clear()
+    assert p._api_room_current_clear() is True
+    assert p._api_room_current_get() is None
+    assert p._provider_room() is None
+    assert p.published_area is None
+    assert test_map.state == {}
+    assert "room_arrived" not in test_map.names()
+
+
+def test_room_current_clear_tells_the_providers_once(test_map: Harness) -> None:
+    """The providers hear of the clear once, and a second clear does nothing."""
+    p = test_map.plugin
+    p._api_room_current_set("A")
+    told = MagicMock()
+    p._provider_changed = told
+    assert p._api_room_current_clear() is True
+    assert [c.args[0] for c in told.call_args_list] == ["room", "local", "area"]
+    told.reset_mock()
+    assert p._api_room_current_clear() is False
+    told.assert_not_called()
+
+
+def test_room_current_clear_without_a_room_does_nothing(test_map: Harness) -> None:
+    """Before any room is known, clear returns False and changes nothing."""
+    p = test_map.plugin
+    assert p._api_room_current_clear() is False
+    assert test_map.state == {}
+    assert test_map.events == []
+
+
+def test_arrival_after_clear_has_no_previous_and_shows_the_note(test_map: Harness) -> None:
+    """The next set is a normal arrival, even for the same room."""
+    p = test_map.plugin
+    p._api_room_note_set("B", "careful")
+    p._api_room_current_set("B")
+    assert test_map.client == [["Note: careful"]]
+    p._api_room_current_clear()
+    test_map.events.clear()
+    p._api_room_current_set("B")
+    assert test_map.event("room_arrived") == {"uid": "B", "previous": None}
+    assert test_map.client == [["Note: careful"], ["Note: careful"]]
+    assert test_map.state == {"client.mapper.room.current": "B"}
+
+
+def test_room_current_clear_leaves_the_walk_and_goto_alone(test_map: Harness) -> None:
+    """A walk goes on after a clear, when the step's destination is reached."""
+    p = test_map.plugin
+    p._api_room_current_set("A")
+    assert p._api_walk_start("C") is True
+    assert test_map.mud == ["n"]
+    p.goto_target = GotoTarget("E")
+    p._api_room_current_clear()
+    assert p._api_walk_get()["state"] == "walking"
+    assert p.goto_target is not None
+    p._api_room_current_set("B")
+    assert test_map.mud == ["n", "n"]
+    p._api_room_current_set("C")
+    assert p._api_walk_get()["state"] == "idle"
+    assert "walk_failed" not in test_map.names()
+
+
+def test_resume_while_the_room_is_unknown(test_map: Harness) -> None:
+    """resume says the room is not known and sends nothing."""
+    p = test_map.plugin
+    p._api_room_current_set("A")
+    p._api_walk_start("C")
+    p._api_room_current_clear()
+    test_map.mud.clear()
+    result = p._command_resume()
+    assert result.success is False
+    assert test_map.mud == []
+
+
+async def test_goto_search_finishing_while_unknown_sends_nothing(
+    test_map: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A goto search that ends after a clear sends nothing and does not raise."""
+    p = test_map.plugin
+    p._api_room_current_set("A")
+    gate = threading.Event()
+    monkeypatch.setattr(mapper_module, "find_path", _blocking_find(gate, []))
+    p._api_goto_start("C")
+    p._api_room_current_clear()
+    gate.set()
+    await _finish(test_map)
+    assert test_map.mud == []
+
+
+async def test_walk_search_finishing_while_unknown_fails_quietly(
+    test_map: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A walk search that ends after a clear fails with a reason and sends nothing."""
+    p = test_map.plugin
+    p._api_room_current_set("A")
+    gate = threading.Event()
+    monkeypatch.setattr(mapper_module, "find_path", _blocking_find(gate, []))
+    p._api_walk_start("C")
+    p._api_room_current_clear()
+    gate.set()
+    await _finish(test_map)
+    assert test_map.mud == []
+    assert test_map.event("walk_failed")["reason"] == "moved during search"
