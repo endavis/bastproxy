@@ -243,10 +243,21 @@ jobs:
             # is not: a stop between the two would leave the sleep running, and it
             # would hold the step's output open (#1194).
             trap '[ -n "${!:-}" ] && kill "$!" 2>/dev/null; exit 0' TERM
+            # The sample runs no pipeline: a stop that arrived while bash was
+            # starting `ps | head | cut` ran the trap before `head` existed, and
+            # `ps` then blocked on a full pipe for ever, with bash waiting for it
+            # (#1218). `ps` writes to a file that bash trims itself, so no child
+            # can block on a reader, and every child ends on its own.
+            local sample_file="tmp/mem-sample-$BASHPID.txt" line count
             while true; do
               echo "=== Memory sample $(date -u +%H:%M:%S) ==="
               free -m
-              ps -eo pid,rss,etime,args --sort=-rss | head -6 | cut -c1-160
+              ps -eo pid,rss,etime,args --sort=-rss > "$sample_file"
+              count=0
+              while (( count < 6 )) && IFS= read -r line; do
+                echo "${line:0:160}"
+                count=$((count + 1))
+              done < "$sample_file"
               sleep "$SAMPLE_INTERVAL" &
               wait "$!"
             done
