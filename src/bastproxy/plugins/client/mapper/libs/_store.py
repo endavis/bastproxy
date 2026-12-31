@@ -536,6 +536,28 @@ class MapStore:
         self.db.modify("DELETE FROM exits WHERE fromuid = ? AND dir = ?", (fromuid, direction))
         return existed
 
+    def remove_exits_to(self, fromuid: str, touid: str) -> list[Exit]:
+        """Remove every exit from one room to another and return them, sorted by direction."""
+        with self.db.transaction():
+            rows = self.db.select(
+                "SELECT * FROM exits WHERE fromuid = ? AND touid = ? ORDER BY dir",
+                (fromuid, touid),
+            )
+            self.db.modify("DELETE FROM exits WHERE fromuid = ? AND touid = ?", (fromuid, touid))
+        return [_row_to_exit(r) for r in rows]
+
+    def rename_exit(self, fromuid: str, old: str, new: str) -> Exit | None:
+        """Change the direction of an exit and keep everything else.
+
+        Returns the renamed exit, None when there is no exit ``old`` or ``new`` is taken.
+        """
+        if self.get_exit(fromuid, old) is None or self.get_exit(fromuid, new) is not None:
+            return None
+        self.db.modify(
+            "UPDATE exits SET dir = ? WHERE fromuid = ? AND dir = ?", (new, fromuid, old)
+        )
+        return self.get_exit(fromuid, new)
+
     def exits_from(self, fromuid: str) -> list[Exit]:
         """List the exits stored for a room or ``*``/``**``."""
         rows = self.db.select("SELECT * FROM exits WHERE fromuid = ? ORDER BY dir", (fromuid,))

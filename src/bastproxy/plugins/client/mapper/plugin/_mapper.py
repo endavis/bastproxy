@@ -31,6 +31,14 @@ from bastproxy.plugins.client.mapper.libs._batch import (
     count_rows,
     exit_problem,
 )
+from bastproxy.plugins.client.mapper.libs._edit import (
+    EditError,
+    change_exit,
+    delete_exit,
+    delete_exits_between,
+    rename_exit,
+    set_flag,
+)
 from bastproxy.plugins.client.mapper.libs._graph import (
     AssumedExits,
     Exit,
@@ -57,6 +65,8 @@ from bastproxy.plugins.client.mapper.libs._schema import (
     DB_NAME,
     DB_VERSION,
     IGNORE_EXITS_FLAG,
+    NOPORTAL_FLAG,
+    NORECALL_FLAG,
     TABLES,
     UNKNOWN_UID,
 )
@@ -2460,6 +2470,166 @@ class MapperPlugin(BasePlugin):
             return CommandResult(True, [f"room {uid} exits are compared again"])
         self._api_room_flag_add(uid, IGNORE_EXITS_FLAG)
         return CommandResult(True, [f"room {uid} exits are no longer compared"])
+
+    # edits of exits and portal flags; the methods without ``_command`` are for a later request
+    def _edit_delete_exit(self, uid: str, direction: str) -> Exit:
+        """Delete one exit of a room, see ``libs/_edit.py``; raises ``EditError``."""
+        removed = delete_exit(self.store, self.graph, uid, direction)
+        self._room_touched(uid)
+        return removed
+
+    def _edit_delete_exits_between(self, fromuid: str, touid: str) -> list[Exit]:
+        """Delete every exit from one room to another; raises ``EditError``."""
+        removed = delete_exits_between(self.store, self.graph, fromuid, touid)
+        self._room_touched(fromuid)
+        return removed
+
+    def _edit_change_exit(self, uid: str, direction: str, touid: str) -> tuple[Exit, Exit]:
+        """Point an exit at another stored room; raises ``EditError``."""
+        old, new = change_exit(self.store, self.graph, uid, direction, touid)
+        if old != new:
+            self._room_touched(uid)
+        return old, new
+
+    def _edit_rename_exit(self, uid: str, old: str, new: str) -> tuple[Exit, Exit]:
+        """Rename a custom exit; raises ``EditError``."""
+        before, after = rename_exit(self.store, self.graph, uid, old, new)
+        if before != after:
+            self._room_touched(uid)
+        return before, after
+
+    def _edit_set_flag(self, uid: str, flag: str, on: bool) -> bool:
+        """Set or clear a room flag; True when it changed. Raises ``EditError``."""
+        changed = set_flag(self.store, self.graph, uid, flag, on)
+        if changed:
+            self._room_touched(uid)
+        return changed
+
+    def _edit_room(self, room: str | None) -> str | None:
+        """The room an edit command works on: the one given, else the current room."""
+        return room or self.current_room
+
+    def _exit_text(self, exit_: Exit) -> str:
+        """One exit as a line: direction, destination, cost and requirement."""
+        escape = self.api("plugins.core.colors:colorcode.escape")
+        text = f"{escape(exit_.dir)} -> {exit_.touid} (cost {exit_.cost})"
+        if exit_.requirement is not None:
+            text += f" requires {escape(json.dumps(exit_.requirement))}"
+        return text
+
+    def _edit_failed(self, error: EditError) -> list[str]:
+        """The lines that tell a refused edit."""
+        escape = self.api("plugins.core.colors:colorcode.escape")
+        return [escape(error.message)]
+
+    @AddParser(description="delete an exit, or every exit between two rooms")
+    @AddArgument("direction", help="the exit to delete", nargs="?", default=None)
+    @AddArgument("-t", "--to", help="delete every exit from the room to this room", default=None)
+    @AddArgument(
+        "-f",
+        "--from",
+        dest="from_uid",
+        help="delete every exit from this room to the room",
+        default=None,
+    )
+    @AddArgument("-r", "--room", help="the room, default the current room", default=None)
+    def _command_exitdel(self) -> CommandResult:
+        """Delete an exit, or every exit from or to a room."""
+        args = self._args()
+        given = [args["direction"], args["to"], args["from_uid"]]
+        if sum(g is not None for g in given) != 1:
+            return CommandResult(
+                False, ["Please give exactly one of DIRECTION, -t ROOM or -f ROOM"]
+            )
+        uid = self._edit_room(args["room"])
+        if uid is None:
+            return CommandResult(False, ["no room given and the current room is not known"])
+        try:
+            if args["direction"] is not None:
+                removed = [self._edit_delete_exit(uid, args["direction"])]
+            elif args["to"] is not None:
+                removed = self._edit_delete_exits_between(uid, args["to"])
+            else:
+                removed = self._edit_delete_exits_between(args["from_uid"], uid)
+        except EditError as error:
+            return CommandResult(False, self._edit_failed(error))
+        return CommandResult(
+            True,
+            [f"deleted {len(removed)} exit(s):", *(f"    {self._exit_text(e)}" for e in removed)],
+        )
+
+    @AddParser(description="point an exit at another room, keeping its cost and requirement")
+    @AddArgument("direction", help="the exit to change")
+    @AddArgument("touid", help="the room the exit leads to")
+    @AddArgument("-r", "--room", help="the room, default the current room", default=None)
+    def _command_exitchange(self) -> CommandResult:
+        """Change the destination of an exit."""
+        args = self._args()
+        uid = self._edit_room(args["room"])
+        if uid is None:
+            return CommandResult(False, ["no room given and the current room is not known"])
+        try:
+            old, new = self._edit_change_exit(uid, args["direction"], args["touid"])
+        except EditError as error:
+            return CommandResult(False, self._edit_failed(error))
+        if old == new:
+            return CommandResult(True, [f"nothing changed: {self._exit_text(new)}"])
+        return CommandResult(
+            True, [f"exit changed: {self._exit_text(old)} -> {self._exit_text(new)}"]
+        )
+
+    @AddParser(description="rename a custom exit, keeping its destination, cost and requirement")
+    @AddArgument("old", help="the custom exit to rename")
+    @AddArgument("new", help="the new name")
+    @AddArgument("-r", "--room", help="the room, default the current room", default=None)
+    def _command_exitrename(self) -> CommandResult:
+        """Rename a custom exit."""
+        args = self._args()
+        uid = self._edit_room(args["room"])
+        if uid is None:
+            return CommandResult(False, ["no room given and the current room is not known"])
+        try:
+            old, new = self._edit_rename_exit(uid, args["old"], args["new"])
+        except EditError as error:
+            return CommandResult(False, self._edit_failed(error))
+        if old == new:
+            return CommandResult(True, [f"nothing changed: {self._exit_text(new)}"])
+        return CommandResult(
+            True, [f"exit renamed: {self._exit_text(old)} -> {self._exit_text(new)}"]
+        )
+
+    def _flag_command(self, flag: str, blocks: str) -> tuple[bool, list[str]]:
+        """Set or clear a portal flag of a room for ``noportal`` and ``norecall``."""
+        args = self._args()
+        uid = args["uid"] or self.current_room
+        if uid is None:
+            return False, ["no room given and the current room is not known"]
+        on = not args["clear"]
+        try:
+            changed = self._edit_set_flag(uid, flag, on)
+        except EditError as error:
+            return False, self._edit_failed(error)
+        if on:
+            text = f"room {uid} {blocks} are no longer used"
+            same = f"room {uid} already has the flag {flag}"
+        else:
+            text = f"room {uid} {blocks} are used again"
+            same = f"room {uid} does not have the flag {flag}"
+        return True, [text if changed else same]
+
+    @AddParser(description="stop paths using the portals from a room, or start again")
+    @AddArgument("uid", help="the room uid, default the current room", nargs="?", default=None)
+    @AddArgument("-c", "--clear", help="clear the flag", action="store_true")
+    def _command_noportal(self) -> CommandResult:
+        """Set or clear the noportal flag of a room."""
+        return CommandResult(*self._flag_command(NOPORTAL_FLAG, "portals"))
+
+    @AddParser(description="stop paths using recall from a room, or start again")
+    @AddArgument("uid", help="the room uid, default the current room", nargs="?", default=None)
+    @AddArgument("-c", "--clear", help="clear the flag", action="store_true")
+    def _command_norecall(self) -> CommandResult:
+        """Set or clear the norecall flag of a room."""
+        return CommandResult(*self._flag_command(NORECALL_FLAG, "recalls"))
 
     @AddParser(description="remove a room or an area")
     @AddArgument("-r", "--room", help="the room uid to remove", default=None)

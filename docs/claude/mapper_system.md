@@ -13,7 +13,7 @@ tags:
 
 `plugins.client.mapper` owns the map (areas, rooms, exits and notes), a pathfinder and a step-by-step walk engine. It knows nothing about any game. A game plugin is an adapter: it feeds the mapper rooms and exits, tells it which room the character is in, and answers game rules through two callbacks. The decision is recorded in [ADR-0021](../decisions/0021-the-mapper-owns-the-map-and-walking-and-game-plugins-adapt-it-through-callbacks.md) (issue #754). For using the commands, see [Mapper](../client/mapper.md).
 
-The pure logic is in `plugins/client/mapper/libs/` and imports nothing from bastproxy: `_graph.py` (graph and pathfinder), `_walk.py` (walk state machine), `_store.py` (database access and change detection) and `_schema.py` (tables). the plugin class in the `plugin` package wires them to APIs, events, settings and commands.
+The pure logic is in `plugins/client/mapper/libs/` and imports nothing from bastproxy: `_graph.py` (graph and pathfinder), `_walk.py` (walk state machine), `_store.py` (database access and change detection), `_edit.py` (the exit and flag edits) and `_schema.py` (tables). the plugin class in the `plugin` package wires them to APIs, events, settings and commands.
 
 ## Storage
 
@@ -138,6 +138,12 @@ An `after_load` hook (priority 60) registers three `json` providers with `web.pr
 
 An exit that already exists keeps its stored `cost` and `requirement`, only `exit.add` changes them. `room.add` never deletes an exit. The held update is kept per room in memory (lost on reload) until a matching `room.add`, `room.remove` or `area.remove`. `accept [uid]` runs `room.add(update, accept=True)`, which writes the area and `touid`s as given and raises no `room_mismatch`, then removes the stale plain exits. `purge -a` stays for a replaced area.
 
+## Map edits
+
+`src/bastproxy/plugins/client/mapper/libs/_edit.py` holds `delete_exit`, `delete_exits_between`, `change_exit`, `rename_exit` and `set_flag`: plain functions over `(store, graph, uid, ...)` that raise `EditError(code, message)` with the code `unknown_room`, `unknown_exit`, `plain_exit`, `bad_name` or `exit_exists`. Every check runs before the first write; then the database is written, then the graph, through `MapGraph` methods (there is no path cache to clear). The virtual rooms `*` and `**` and the uid `-1` are never a room to edit. A repeated edit that changes nothing succeeds and writes nothing. `MapStore.remove_exits_to` and `MapStore.rename_exit` back them.
+
+The plugin wraps them in `_edit_*` methods that call `_room_touched` after a real change, so a web provider of the current room is raised; the commands `exitdel`, `exitchange`, `exitrename`, `noportal` and `norecall` call those methods and print their result, and a later request can call them too. `_api_exit_remove` and `room.flag.add`/`remove` are unchanged. A game update after an edit follows the rules of [Change detection](#change-detection): `room.add` keeps an edited destination and reports it, adds a deleted exit again as a new one, and keeps `noportal` and `norecall` unless the update lists its own flags.
+
 ## Batch writes
 
 `map.batch.add` writes many rows in one call, one sqlite transaction and one commit. It is synchronous and never awaits.
@@ -202,6 +208,6 @@ The timer is added in its own `after_load` hook with `catchup=True` and an ancho
 
 ## Commands
 
-`#bp.client.mapper.find`, `goto`, `walkto`, `next`, `resume`, `stop`, `where`, `speedwalk`, `showroom`, `purge`, `backup`, `note`, `accept` and `ignoreexits`. See [Mapper](../client/mapper.md).
+`#bp.client.mapper.find`, `goto`, `walkto`, `next`, `resume`, `stop`, `where`, `speedwalk`, `showroom`, `purge`, `backup`, `note`, `accept`, `ignoreexits`, `areas`, `unmapped`, `exitdel`, `exitchange`, `exitrename`, `noportal` and `norecall`. See [Mapper](../client/mapper.md).
 
 An adapter's commands, added with `command.add.for.plugin`, appear under `#bp.client.mapper` in a help section named after the adapter. Their code, logs and errors belong to the adapter.
