@@ -534,3 +534,30 @@ def test_prune_refuses_a_keep_below_one_and_deletes_nothing(store: MapStore, kee
         store.prune_backups(keep, newest)
     assert old.exists()
     assert newest.exists()
+
+
+def test_remove_exits_to(store: MapStore) -> None:
+    """Every exit between two rooms is removed and returned; others stay."""
+    store.upsert_exit(Exit("1", "n", "2"))
+    store.upsert_exit(Exit("1", "jump", "2", 3, {"k": 1}))
+    store.upsert_exit(Exit("1", "s", "3"))
+    store.upsert_exit(Exit("3", "n", "2"))
+    removed = store.remove_exits_to("1", "2")
+    assert removed == [Exit("1", "jump", "2", 3, {"k": 1}), Exit("1", "n", "2")]
+    assert [e.dir for e in store.exits_from("1")] == ["s"]
+    assert len(store.exits_from("3")) == 1
+    assert store.remove_exits_to("1", "2") == []
+
+
+def test_rename_exit(store: MapStore) -> None:
+    """A rename changes the direction only, and refuses a taken or missing name."""
+    store.upsert_exit(Exit("1", "enter", "2", 4, {"k": 1}))
+    store.upsert_exit(Exit("1", "other", "3"))
+    ident = store.db.select("SELECT exit_id FROM exits WHERE dir = 'enter'")[0]["exit_id"]
+    assert store.rename_exit("1", "enter", "other") is None
+    assert store.rename_exit("1", "nope", "x") is None
+    renamed = store.rename_exit("1", "enter", 'it\'s "new"')
+    assert renamed == Exit("1", 'it\'s "new"', "2", 4, {"k": 1})
+    assert store.get_exit("1", "enter") is None
+    rows = store.db.select("SELECT exit_id FROM exits WHERE dir = ?", ('it\'s "new"',))
+    assert rows[0]["exit_id"] == ident

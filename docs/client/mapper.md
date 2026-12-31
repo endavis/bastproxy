@@ -34,6 +34,10 @@ The plugin can be unloaded. Its commands are `#bp.client.mapper.<name>`.
 | `backup` | Backs up the map database now and replies with the file, such as `backup: .../archive/map_manual-20301231-180000.sqlite.zip`. A backup you ask for is kept until you delete it by hand; it is never pruned. See [Backing up the map](#backing-up-the-map). Fails, saying so, when the backup could not be made; the reason is in the log. |
 | `accept [uid]` | Accepts the area and exit changes a room update held (default the current room), and removes the plain exits that went stale. |
 | `ignoreexits [uid] [-c]` | Sets the `ignoreexits` flag on a room (default the current room): its exits are no longer compared with the game. `-c` clears it. |
+| `exitdel <direction> [-r room]`, `exitdel -t <uid> [-r room]` or `exitdel -f <uid> [-r room]` | Deletes an exit of a room (default the current room). With a direction it deletes that one exit; `-t` deletes every exit from the room to the room `uid`, `-f` every exit from the room `uid` to the room. Give exactly one of the three. The reply lists each deleted exit with its destination, cost and requirement. A name with a space is quoted: `exitdel "enter portal"`. Fails, changing nothing, when the room or the exit is not stored; the reply lists the exits the room has. |
+| `exitchange <direction> <uid> [-r room]` | Points an exit at another stored room and keeps its cost and requirement. Says so when the exit already leads there. |
+| `exitrename <old> <new> [-r room]` | Renames a custom exit (a command such as `enter portal`) and keeps its destination, cost and requirement. A plain direction such as `n` cannot be renamed or taken as the new name, and neither can a name the room already has. |
+| `noportal [uid] [-c]`, `norecall [uid] [-c]` | Sets the `noportal` or `norecall` flag on a room (default the current room): paths then do not use the portal exits (`*`) or the recall exits (`**`) from it. `-c` clears the flag. Says so when the flag already has that value; other flags are not touched. |
 | `note [uid] [text...] [-d]` | Shows, sets or deletes a note. The first word is the room uid when that room is stored, otherwise the current room is used and every word is the note. |
 
 Example, after a game plugin has filled the map:
@@ -72,6 +76,50 @@ A game adapter can add its own commands under `#bp.client.mapper`. They are list
 When the game sends a stored room again, its name, terrain, coordinates and details are updated. A different area and exits that contradict stored ones are kept and reported (the `room_mismatch` event) until you run `accept`; a stored custom exit is never reported as removed. `accept` is gentler than `purge -r`, which deletes the room, its note and every exit leading to it. Use `purge -a` for a replaced area. For a room whose exits vary, set `ignoreexits`; a game update that carries the flag is not compared on its exits either; list those rooms with `find -f ignoreexits`.
 
 The mapper publishes the uid of the current room as `client.mapper.room.current`, so an action can use `state:client.mapper.room.current=<uid>` as a [condition](actions.md#published-values). It is withdrawn when the MUD connection closes, and when the game plugin says the character is in a room it does not number.
+
+## Correcting the map
+
+I want to fix an exit the map has wrong. The commands work on the current room, or on the room you name with `-r`, and each refuses (changing nothing) when the room or the exit is not stored. Back the map up first, so you can go back:
+
+```text
+#bp.client.mapper.backup
+```
+
+To delete an exit that leads nowhere, or every exit between two rooms:
+
+```text
+#bp.client.mapper.exitdel n
+#bp.client.mapper.exitdel -t 1234 -r 1230
+#bp.client.mapper.exitdel -f 1230 -r 1234
+```
+
+To point an exit at another room, or rename a custom exit:
+
+```text
+#bp.client.mapper.exitchange n 1234
+#bp.client.mapper.exitrename "enter portal" "go in"
+```
+
+To stop paths using the portals, or recall, from a room:
+
+```text
+#bp.client.mapper.noportal
+#bp.client.mapper.norecall 1234
+#bp.client.mapper.noportal -c
+```
+
+Paths change at once: the next `where` or `goto` uses the corrected map.
+
+What happens when the game sends the room again. A game update does not undo your edits quietly, but it can bring back what you removed:
+
+- An exit you deleted comes back as a new exit (cost 1, no requirement) when the game still sends it, and the update is reported as a change. When the game does not send it, it stays deleted.
+- An exit you pointed at another room keeps your destination. When the game sends a different known room, the difference is reported on every update until you run `accept`, which takes the game's destination. When the game sends the exit as unexplored (`-1`) nothing is reported. A room with `ignoreexits` is not compared, so the game's destination replaces yours without a report.
+- A plain exit you pointed elsewhere that the game no longer sends is kept and reported as removed; `accept` deletes it.
+- A custom exit you renamed keeps its new name. When the game sends the old name again, it is added as a new exit beside it.
+- `noportal` and `norecall` are kept when the update carries no flags or the same flags. An update that lists its own flags replaces them, except `ignoreexits`, which is always kept.
+- An edit does not drop a held update: `accept` still applies it.
+
+A `map.batch.add` import with `overwrite=True` takes the import's destinations over your edits; with `overwrite=False` it keeps a changed destination. Both add a deleted exit again when it is in the import.
 
 ## Importing maps
 
