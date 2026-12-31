@@ -194,7 +194,7 @@ An unknown area or room gives a 404 page and a missing `uid` a 400 page.
 
 ## Web requests
 
-A web client logged in with the full password (not the view password) can make six socket requests, sent as `{"type":"request","name":"client.mapper.<name>","data":{...}}` (see the [web server](../web-server.md) page). A view-only session is refused with `view_only` and nothing runs. A reply is `{ok: true, data}` or `{ok: false, code, message}`.
+A web client logged in with the full password (not the view password) can make these socket requests (the six below, and the seven in [Edit rooms and exits from a web client](#edit-rooms-and-exits-from-a-web-client)), sent as `{"type":"request","name":"client.mapper.<name>","data":{...}}` (see the [web server](../web-server.md) page). A view-only session is refused with `view_only` and nothing runs. A reply is `{ok: true, data}` or `{ok: false, code, message}`.
 
 | Request | Data | Reply `data` |
 | :--- | :--- | :--- |
@@ -207,7 +207,61 @@ A web client logged in with the full password (not the view password) can make s
 
 Errors are checked in this order: `bad_request` (`uid` is not a text of 1 to 200 characters, `portals` is not a bool, `text` is not a text or is over 2000 characters), `unknown_room`, then, for `goto` and `walkto`, `no_current_room`. `local` also answers `unknown_room` when the room is gone by the time it is read. `stop` answers `nothing_to_stop` when there is nothing to stop.
 
-`goto` and `walkto` do what the commands do, and every connected client sees the usual mapper messages (`going to ...`), not only the one that asked. One difference: the commands accept an unknown `uid` and later say `no path`; the requests refuse it at once with `unknown_room`. MUD-specific actions are not part of core.
+`goto` and `walkto` do what the commands do, and every connected client sees the usual mapper messages (`going to ...`), not only the one that asked. One difference: the commands accept an unknown `uid` and later say `no path`; the requests refuse it at once with `unknown_room`. A game-specific change, such as an exit level lock, is not part of core: a game adapter registers it as a room action, which `actions` lists and `action` runs.
+
+### Edit rooms and exits from a web client
+
+Seven more requests change the map, for a client logged in with the full password; a view-only session is refused with `view_only` and nothing runs. They do what the commands `exitchange`, `exitrename`, `ignoreexits`, `exitdel` and `purge -r` do, with the same checks, and a game adapter can add its own actions. A reply is `{ok: true, data}` or `{ok: false, code, message}`. Every text value (`uid`, `touid`, `dir`, `new`, `action`) is 1 to 200 characters (1 to 1000 for an exit name) without control characters, and an exit name must match exactly. The `text` and `exit` arguments of an action follow the same rule (and 2000 characters at most for `text`).
+
+| Request | Data | Reply `data` |
+| :--- | :--- | :--- |
+| `exitchange` | `uid`, `dir`, `touid` | `{uid, changed, exit}`: the exit now points at `touid`, keeping its cost and requirement; `changed` is false when it already did |
+| `exitrename` | `uid`, `dir`, `new` | `{uid, changed, exit}`: renames a custom exit (`new` is stripped); a plain direction cannot be renamed or taken |
+| `ignoreexits` | `uid`, `on` (bool) | `{uid, on, changed}`: stops or restarts comparing the exits of the room with the game's |
+| `exitdel` | `uid`, `dir` | `{uid, exit}`: the exit that was deleted |
+| `purge` | `uid` | `{uid, backup}`: removes a room, the exits from and to it and its note; `backup` is the file name of the backup taken first |
+| `actions` | optional `uid` | `{actions: [{name, label, args: [{name, label, type, required, min?, max?}]}]}`; with a `uid`, each action that can tell has `current`, the values the room has now |
+| `action` | `uid`, `action`, optional `args` (object, default `{}`) | `{uid, action, message}` |
+
+`exit` is the exit as in `room`: `{fromuid, touid, dir, cost, requirement}`. `purge` cannot be undone except by restoring the backup, so ask before sending it. It takes a room uid only; an area is purged with the command. When the backup fails the reply is `backup_failed` and nothing is deleted.
+
+Error codes: `bad_request` (a value of the wrong type, empty, too long or with a control character; for `action`, also a bad or unknown argument), `unknown_room` (also for `*`, `**` and `-1`), `unknown_exit`, `plain_exit`, `bad_name`, `exit_exists`, `backup_failed`, `unknown_action`, `refused` (the adapter said no; `message` is its reason) and `action_failed` (the adapter's code failed; the reason is in the proxy log only). `action` checks in this order: `bad_request`, `unknown_action`, `bad_request` from the arguments, `unknown_room`, `unknown_exit` (an exit argument names an exit the room lacks), then the adapter runs.
+
+After a real change to a room that is not the current one, the `room` and `local` providers are updated, so a Map window that follows the character shows the edit.
+
+Rename the exit `enter portal` of room `A`:
+
+```json
+{"v":1,"type":"request","id":"1","name":"client.mapper.exitrename","data":{"uid":"A","dir":"enter portal","new":"go portal"}}
+```
+
+The reply:
+
+```json
+{"v":1,"type":"response","id":"1","name":"client.mapper.exitrename","ok":true,"data":{"uid":"A","changed":true,"exit":{"fromuid":"A","touid":"C","dir":"go portal","cost":5,"requirement":null}}}
+```
+
+A game adapter that registered a `lockexit` action shows up in `actions`. First ask which actions there are and what room `A` has now:
+
+```json
+{"v":1,"type":"request","id":"2","name":"client.mapper.actions","data":{"uid":"A"}}
+```
+
+```json
+{"v":1,"type":"response","id":"2","name":"client.mapper.actions","ok":true,"data":{"actions":[{"name":"lockexit","label":"Change exit level lock","args":[{"name":"exit","label":"exit","type":"exit","required":true},{"name":"level","label":"level","type":"int","required":true,"min":0}],"current":{"n":{"level":0},"s":{"level":3}}}]}}
+```
+
+Then run it:
+
+```json
+{"v":1,"type":"request","id":"3","name":"client.mapper.action","data":{"uid":"A","action":"lockexit","args":{"exit":"s","level":5}}}
+```
+
+```json
+{"v":1,"type":"response","id":"3","name":"client.mapper.action","ok":true,"data":{"uid":"A","action":"lockexit","message":"locked s at 5"}}
+```
+
+Without an adapter `actions` lists nothing and `action` answers `unknown_action`.
 
 ## Data providers
 
@@ -274,7 +328,7 @@ The `local` provider always follows the character. To preview the map around any
 
 The reply is `{ok: true, data}` with the same data as the provider, centred on room `102` (its `uid` is `102` and it is at `0,0,0`), to `localdepth` steps. It changes nothing: the provider's rooms, the current room and a walk stay as they are. The request is refused with `bad_request` (no `uid`, or one that is not a text of 1 to 200 characters), `unknown_room`, or `view_only` for a view-only session.
 
-`room` and `local` are updated on every room change (and `local` also when `localdepth` is changed): arriving in a room (also the same one again), and writing the current room, its flags or its exits, or removing it. `area` is updated only when the area of the current room changes, or the current area is renamed or removed, so a client does not refetch the map on every step. `local` is also updated when a game plugin registers or removes its `kind` callback, and when a stored room it shows (or a room one of its exits leads to) gets a new note, exit or flag, or when an area it shows is renamed or removed. Writes to any other room update nothing.
+`room` and `local` are updated on every room change (and `local` also when `localdepth` is changed): arriving in a room (also the same one again), and writing the current room, its flags or its exits, or removing it. `area` is updated only when the area of the current room changes, or the current area is renamed or removed, so a client does not refetch the map on every step. `local` is also updated when a game plugin registers or removes its `kind` callback, and when a stored room it shows (or a room one of its exits leads to) gets a new note, exit or flag, or when an area it shows is renamed or removed. Writes to any other room update nothing, except the edits a web client makes with the [edit requests](#edit-rooms-and-exits-from-a-web-client), which update `room` and `local` so a Map window that follows the character shows them.
 
 To open the map with the current room selected, take the `url` of `area` and add `&room=<uid>` with the `uid` from `room`; refetch the page when `room` is updated.
 
