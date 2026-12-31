@@ -166,6 +166,9 @@ def harness(tmp_path: Path) -> Iterator[Harness]:
     plugin.preference_callbacks = {}
     plugin.extra_callbacks = {}
     plugin.marker_callbacks = {}
+    plugin.kind_callbacks = {}
+    plugin.local_rooms = frozenset()
+    plugin.local_areas = {}
     plugin.terrain_color_maps = {}
     plugin.mismatches = {}
     plugin.web_providers = set()

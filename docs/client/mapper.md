@@ -194,7 +194,7 @@ An unknown area or room gives a 404 page and a missing `uid` a 400 page.
 
 ## Web requests
 
-A web client logged in with the full password (not the view password) can make five socket requests, sent as `{"type":"request","name":"client.mapper.<name>","data":{...}}` (see the [web server](../web-server.md) page). A view-only session is refused with `view_only` and nothing runs. A reply is `{ok: true, data}` or `{ok: false, code, message}`.
+A web client logged in with the full password (not the view password) can make six socket requests, sent as `{"type":"request","name":"client.mapper.<name>","data":{...}}` (see the [web server](../web-server.md) page). A view-only session is refused with `view_only` and nothing runs. A reply is `{ok: true, data}` or `{ok: false, code, message}`.
 
 | Request | Data | Reply `data` |
 | :--- | :--- | :--- |
@@ -202,9 +202,10 @@ A web client logged in with the full password (not the view password) can make f
 | `walkto` | `uid`, optional `portals` (bool, default true; false is `-n`) | `{uid, message}`; starts `walkto` |
 | `stop` | none | `{stopped: [lines]}` |
 | `room` | `uid` | the room with `exits` and `markers`; each exit has `unexplored` and the target room's `name` (null when unexplored or not stored) |
+| `local` | `uid` | the local map around that room, the same data as the `local` provider below; see [Map around another room](#map-around-another-room) |
 | `note` | `uid`, optional `text` | no `text` reads `{uid, note}`; a text of up to 2000 characters sets it; `""` removes it, `{uid, note: null, removed}` |
 
-Errors are checked in this order: `bad_request` (`uid` is not a text of 1 to 200 characters, `portals` is not a bool, `text` is not a text or is over 2000 characters), `unknown_room`, then, for `goto` and `walkto`, `no_current_room`. `stop` answers `nothing_to_stop` when there is nothing to stop.
+Errors are checked in this order: `bad_request` (`uid` is not a text of 1 to 200 characters, `portals` is not a bool, `text` is not a text or is over 2000 characters), `unknown_room`, then, for `goto` and `walkto`, `no_current_room`. `local` also answers `unknown_room` when the room is gone by the time it is read. `stop` answers `nothing_to_stop` when there is nothing to stop.
 
 `goto` and `walkto` do what the commands do, and every connected client sees the usual mapper messages (`going to ...`), not only the one that asked. One difference: the commands accept an unknown `uid` and later say `no path`; the requests refuse it at once with `unknown_room`. MUD-specific actions are not part of core.
 
@@ -218,7 +219,62 @@ The mapper offers three JSON data providers through the web plugin, so a web cli
 | `local` | The rooms within `localdepth` steps of the current room: `uid` (the current room), `depth`, `layout`, `colors` and `rooms`. The walk follows stored exits across areas and ignores their requirements; exits to unexplored or unstored rooms are skipped. Each room has the fields of `room` plus `steps` and `pos` (`{x, y, z}`, relative to the current room, which is at 0,0,0). `rooms` is sorted by `steps`, then `uid`. `colors` maps every terrain among `rooms` (including the empty terrain `""`) to a `#rrggbb` colour, the same one the area map page uses: the colour an adapter registered with `terrain.color.register`, else a stable colour from a fallback palette (a hash of the terrain name), and the empty terrain gets the dark empty-terrain colour. `layout` is `stored` when the rooms' stored coordinates are all set, do not collide and agree with the compass exits between the rooms (same `z`, the right side on `x` and `y`); otherwise it is `exits`, and the positions are laid out from the exits. It is `null` when the current room is not known or not stored. |
 | `area` | The area of the current room: `uid`, `name` and `url`, the area map page without a room (`/client/mapper/area?uid=<area>`). It is `null` when there is no current room or the room has no area. |
 
-`room` and `local` are updated on every room change (and `local` also when `localdepth` is changed): arriving in a room (also the same one again), and writing the current room, its flags or its exits, or removing it. `area` is updated only when the area of the current room changes, or the current area is renamed or removed, so a client does not refetch the map on every step. Writes to other rooms update nothing.
+### What `local` carries
+
+Besides the fields above, `local` has `area` (`{uid, name}` of the room at the centre, or `null` when it has no area) and `areas` (`{area uid: name}` for every area among `rooms`; the name is `""` when none is stored). These keys are only present when there is something to say, so a client that ignores them works as before:
+
+| Where | Key | Meaning |
+| :--- | :--- | :--- |
+| room | `note` | the room's note, cut to 500 characters with a final `…` |
+| room | `details` | one `key: value` line per text entry of the room's details, sorted by key, cut to 500 characters; entries that are not text or are blank are left out |
+| room | `kind` | one word of 1 to 32 characters the game plugin gives the room, such as `shop`; a map window can fill the room by it |
+| exit | `has_requirement` | `true` when the exit has a requirement, met or not |
+| exit | `locked` | `true` when it has a requirement the game plugin says you cannot meet now; with no game plugin to ask, nothing is locked. The requirement itself is never sent |
+| exit | `one_way` | `true` when the room it leads to is stored and the way back is missing, as the original MUSHclient mapper marks it: for `n`, `s`, `e`, `w`, `u` and `d` the exit in the opposite direction must lead back to this room, so it is `true` when that exit is missing, unexplored or leads elsewhere (another exit of the destination leading back does not count, and an exit to its own room is `true` unless the opposite direction also leads there); for any other exit, any stored exit of the destination back to this room counts, and an exit to its own room is not one-way. Unexplored exits and exits to rooms that are not stored are never marked |
+
+A full example, for a character standing at the fountain of a made-up market, where the armoury's cellar door is locked:
+
+```json
+{
+  "uid": "100",
+  "depth": 10,
+  "layout": "exits",
+  "colors": {"city": "#7a3d5c", "inside": "#2e7f7f"},
+  "area": {"uid": "market", "name": "Market Square"},
+  "areas": {"market": "Market Square"},
+  "rooms": [
+    {"uid": "100", "name": "Fountain", "area": "market", "terrain": "city", "x": null, "y": null, "z": 0,
+     "flags": [], "markers": [], "steps": 0, "pos": {"x": 0, "y": 0, "z": 0},
+     "exits": [{"dir": "n", "touid": "101", "unexplored": false}]},
+    {"uid": "101", "name": "Armoury", "area": "market", "terrain": "inside", "x": null, "y": null, "z": 0,
+     "flags": [], "markers": [], "steps": 1, "pos": {"x": 0, "y": -1, "z": 0},
+     "note": "Buy a spare sword here.", "details": "owner: Brenna", "kind": "shop",
+     "exits": [
+       {"dir": "s", "touid": "100", "unexplored": false},
+       {"dir": "down", "touid": "102", "unexplored": false,
+        "has_requirement": true, "locked": true, "one_way": true}
+     ]},
+    {"uid": "102", "name": "Cellar", "area": "market", "terrain": "inside", "x": null, "y": null, "z": 0,
+     "flags": [], "markers": [], "steps": 2, "pos": {"x": 2, "y": 0, "z": 0}, "exits": []}
+  ]
+}
+```
+
+#### Colour the shops
+
+A map window can colour a room by its `kind`: draw every room whose `kind` is `shop` in one colour, use the terrain colour from `colors` for rooms without a kind, and show the `note` and `details` as the room's tooltip. The game plugin chooses the kinds; it registers a callback with `plugins.client.mapper:room.kind.register(plugin_id, callback)`, where `callback(room)` returns a word such as `"shop"`, or `None` for no kind. A callback that fails gives the room no kind and is logged.
+
+#### Map around another room
+
+The `local` provider always follows the character. To preview the map around any stored room, for example before walking there, make the `local` request with that room's uid:
+
+```json
+{"type": "request", "id": 1, "name": "client.mapper.local", "data": {"uid": "102"}}
+```
+
+The reply is `{ok: true, data}` with the same data as the provider, centred on room `102` (its `uid` is `102` and it is at `0,0,0`), to `localdepth` steps. It changes nothing: the provider's rooms, the current room and a walk stay as they are. The request is refused with `bad_request` (no `uid`, or one that is not a text of 1 to 200 characters), `unknown_room`, or `view_only` for a view-only session.
+
+`room` and `local` are updated on every room change (and `local` also when `localdepth` is changed): arriving in a room (also the same one again), and writing the current room, its flags or its exits, or removing it. `area` is updated only when the area of the current room changes, or the current area is renamed or removed, so a client does not refetch the map on every step. `local` is also updated when a game plugin registers or removes its `kind` callback, and when a stored room it shows (or a room one of its exits leads to) gets a new note, exit or flag, or when an area it shows is renamed or removed. Writes to any other room update nothing.
 
 To open the map with the current room selected, take the `url` of `area` and add `&room=<uid>` with the `uid` from `room`; refetch the page when `room` is updated.
 

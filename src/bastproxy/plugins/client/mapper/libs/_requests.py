@@ -11,7 +11,7 @@ refuses a view-only session before a handler runs; the mapper adds no check of i
 """
 
 # Standard Library
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 MAX_UID_LENGTH = 200
@@ -153,3 +153,33 @@ class MapperRequests:
             return {"uid": uid, "note": None, "removed": self._note_remove(uid)}
         self._note_set(uid, text)
         return {"uid": uid, "note": text}
+
+
+class LocalMapRequest:
+    """The ``local`` request: the local map data centred on any stored room (#1213).
+
+    It only reads: it does not change the tracked rooms, the current room or a walk. It is
+    not for a view-only session, like ``room``, which core's request layer refuses.
+    """
+
+    def __init__(
+        self,
+        *,
+        room_exists: Callable[[str], bool],
+        local_map: Callable[[str], Awaitable[dict[str, Any] | None]],
+    ) -> None:
+        self._room_exists = room_exists
+        self._local_map = local_map
+
+    async def handle(self, data: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
+        """Return the local map around ``data["uid"]``, or a refusal."""
+        try:
+            uid = MapperRequests._uid(data)
+            if not self._room_exists(uid):
+                raise MapperRequestError("unknown_room", f"room {uid} is not known")
+            result = await self._local_map(uid)
+            if result is None:
+                raise MapperRequestError("unknown_room", f"room {uid} is not known")
+            return _ok(result)
+        except MapperRequestError as err:
+            return _fail(err.code, err.message)
