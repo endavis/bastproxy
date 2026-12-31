@@ -43,6 +43,7 @@ from bastproxy.plugins.client.mapper.libs._graph import (
     AssumedExits,
     Exit,
     MapGraph,
+    find_distances,
     find_path,
     requirement_key,
     rooms_within,
@@ -253,6 +254,8 @@ class MapperPlugin(BasePlugin):
         self.terrain_color_maps: dict[str, dict[str, str]] = {}
         self.last_find: list[str] = []
         self.last_find_next = 0
+        # counts every find and room.next.set, so an older sorted find does not set the list late
+        self._find_seq = 0
         self._search_token = 0
         self._unload_token = 0
         self.web_paths: dict[str, str] = {}
@@ -296,6 +299,13 @@ class MapperPlugin(BasePlugin):
             int,
             "the most rooms find lists, 0 for no limit",
             validator=int_range(0, label="number of rooms"),
+        )
+        self.api("plugins.core.settings:setting.add")(
+            self.plugin_id,
+            "find_sort",
+            False,
+            bool,
+            "find lists the nearest room first (searches every match, not the first find_limit)",
         )
         self.api("plugins.core.settings:setting.add")(
             self.plugin_id,
@@ -980,6 +990,35 @@ class MapperPlugin(BasePlugin):
     def _api_room_note_remove(self, uid: str) -> bool:
         """Remove the note of a room. This function returns True when there was one."""
         return self.store.remove_note(uid)
+
+    @AddAPI("room.next.set", description="set the rooms the next command walks through")
+    def _api_room_next_set(self, uids: list[str]) -> bool:
+        """Replace the list ``next`` steps through, so a plugin that lists rooms can use it.
+
+        @Yuids@w = the room uids, in the order ``next`` should walk them
+
+        This function returns True when the list was set; ``next`` then starts at the
+        first uid and ``next <index>`` counts from 1. An empty list, a list with an item
+        that is not a non-empty string, or a value that is not a list or tuple is
+        refused with a warning, returns False and keeps the previous list. The uids are
+        not checked against the map: ``next`` reports a room it cannot reach when it
+        walks to it.
+        """
+        if (
+            not isinstance(uids, list | tuple)
+            or not uids
+            or not all(isinstance(uid, str) and uid for uid in uids)
+        ):
+            log_to(
+                [self.plugin_id],
+                logging.WARNING,
+                "room.next.set needs a non-empty list of room uids, the list is kept",
+            )
+            return False
+        self._find_seq += 1
+        self.last_find = list(uids)
+        self.last_find_next = 0
+        return True
 
     # exits
     @AddAPI("exit.add", description="add an exit or update it")
@@ -1989,6 +2028,15 @@ class MapperPlugin(BasePlugin):
     @AddArgument("-e", "--exact", help="the text is the whole room name", action="store_true")
     @AddArgument("-f", "--flag", help="only rooms with this flag", default=None)
     @AddArgument("-u", "--unexplored", help="list rooms with unexplored exits", action="store_true")
+    @AddArgument(
+        "-s",
+        "--sort",
+        help="list the nearest room first, unreachable rooms last",
+        action="store_true",
+    )
+    @AddArgument(
+        "--unsorted", help="list in uid order, even when find_sort is on", action="store_true"
+    )
     def _command_find(self) -> CommandResult:
         """Find rooms.
 
@@ -1996,6 +2044,8 @@ class MapperPlugin(BasePlugin):
         table is sent to the client when they are ready.
         """
         args = self._args()
+        if args["sort"] and args["unsorted"]:
+            return CommandResult(False, ["use only one of -s and --unsorted"])
         text = " ".join(args["text"]) or None
         if args["exact"] and text is None:
             return CommandResult(False, ["-e needs the room name to match"])
@@ -2012,14 +2062,33 @@ class MapperPlugin(BasePlugin):
         if not rooms:
             return CommandResult(True, ["No rooms found"])
         limit = int(self._setting("find_limit"))
+        self._find_seq += 1
+        seq = self._find_seq
+        by_distance = bool(args["sort"]) or (
+            not args["unsorted"] and bool(self._setting("find_sort"))
+        )
+        start = self.current_room
+        if by_distance and start is not None:
+            return CommandResult(
+                True,
+                self._find_sorted(
+                    rooms,
+                    start,
+                    self.graph.freeze(),
+                    self._prejudged(),
+                    int(self._setting("maxdepth")),
+                    limit,
+                    seq,
+                ),
+            )
         shown = rooms if limit == 0 else rooms[:limit]
         self.last_find = [room["uid"] for room in shown]
         self.last_find_next = 0
-        start = self.current_room
         if start is None:
-            return CommandResult(
-                True, self._find_lines(shown, len(rooms), ["-"] * len(shown), limit)
-            )
+            lines = self._find_lines(shown, len(rooms), ["-"] * len(shown), limit)
+            if by_distance:
+                lines.append("the current room is not known, so the rooms are not sorted")
+            return CommandResult(True, lines)
         view = self.graph.freeze()
         allowed = self._prejudged()
         depth = int(self._setting("maxdepth"))
@@ -2040,6 +2109,51 @@ class MapperPlugin(BasePlugin):
 
         self._in_thread(work, done, "find")
         return CommandResult(True, [f"{len(rooms)} rooms found, finding the steps"])
+
+    def _find_sorted(
+        self,
+        rooms: list[dict[str, Any]],
+        start: str,
+        view: MapGraph,
+        allowed: Callable[[Exit], bool],
+        depth: int,
+        limit: int,
+        seq: int,
+    ) -> list[str]:
+        """List the nearest rooms first, from one search over every matching room.
+
+        The limit is applied after the sort, so a nearer room is never dropped for a
+        farther one. One worker-thread search (``find_distances``) measures every match,
+        so the cost is one search, not one per room. The list ``next`` follows is set when
+        the table is sent, so it is always the order shown; until then ``next`` keeps the
+        previous list. Rooms with equal steps keep their uid order.
+        """
+        uids = [room["uid"] for room in rooms]
+
+        def work() -> dict[str, int]:
+            return find_distances(view, start, uids, max_depth=depth, allowed=allowed)
+
+        def done(distances: Any, error: Exception | None) -> None:
+            if error is not None:
+                self._tell(["the path search for find failed"])
+                return
+            if seq != self._find_seq:
+                self._tell(["find dropped: a newer find or next list was set"])
+                return
+            ordered = sorted(
+                rooms,
+                key=lambda room: (room["uid"] not in distances, distances.get(room["uid"], 0)),
+            )
+            shown = ordered if limit == 0 else ordered[:limit]
+            self.last_find = [room["uid"] for room in shown]
+            self.last_find_next = 0
+            counts = [
+                str(distances[room["uid"]]) if room["uid"] in distances else "-" for room in shown
+            ]
+            self._tell(self._find_lines(shown, len(rooms), counts, limit))
+
+        self._in_thread(work, done, "find")
+        return [f"{len(rooms)} rooms found, finding the steps"]
 
     def _path_command(self, uid: str, done: Callable[[Any, Exception | None], None]) -> str:
         """Start the search of a path command from the current room; return the reply."""

@@ -8,6 +8,7 @@ from bastproxy.plugins.client.mapper.libs._graph import (
     AssumedExits,
     Exit,
     MapGraph,
+    find_distances,
     find_path,
     requirement_key,
     speedwalk,
@@ -534,3 +535,35 @@ def test_assumed_exits_validates_items_and_never_raises() -> None:
     assert isinstance(failing.error, RuntimeError)
     assert str(failing.error) == "first"
     assert AssumedExits(lambda _uid: 5)("a") == []
+
+
+def _steps_by_find_path(
+    graph: MapGraph, start: str, targets: list[str], depth: int, allowed: Callable[[Exit], bool]
+) -> dict[str, int]:
+    found: dict[str, int] = {}
+    for target in targets:
+        result = find_path(graph, start, target, max_depth=depth, allowed=allowed)
+        if result is not None:
+            found[target] = len(result.steps)
+    return found
+
+
+def test_find_distances_equal_find_path_steps() -> None:
+    """Every count equals the steps of find_path, with depth limits and a blocked exit."""
+    graph = _graph()
+    targets = [*"ABCDEF", "nowhere"]
+    for allowed in (_allow, lambda e: e.requirement is None, lambda e: e.dir != "recall"):
+        for depth in (0, 1, 2, 3, 300):
+            for start in "ABCDEF":
+                assert find_distances(
+                    graph, start, targets, max_depth=depth, allowed=allowed
+                ) == _steps_by_find_path(graph, start, targets, depth, allowed)
+
+
+def test_find_distances_unreachable_is_missing() -> None:
+    """A target the search cannot reach, or an empty target list, gives no entry."""
+    graph = _graph()
+    graph.set_room("G", [])
+    assert find_distances(graph, "A", ["G", "B"], max_depth=300, allowed=_allow) == {"B": 1}
+    assert find_distances(graph, "A", [], max_depth=300, allowed=_allow) == {}
+    assert find_distances(graph, "A", ["A"], max_depth=0, allowed=_allow) == {"A": 0}

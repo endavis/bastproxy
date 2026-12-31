@@ -340,6 +340,61 @@ def find_path(
     return None
 
 
+def find_distances(
+    graph: MapGraph,
+    start: str,
+    targets: Iterable[str],
+    *,
+    max_depth: int,
+    allowed: Callable[[Exit], bool],
+) -> dict[str, int]:
+    """Return ``{uid: steps}`` for the ``targets`` that ``find_path`` reaches from ``start``.
+
+    One search serves every target, so the cost is that of one ``find_path`` that
+    ends late, not one search per target. It pops rooms in the same order as
+    ``find_path`` with the default options (portals and recalls on, no preference, no
+    assumed exits), so each count equals ``len(find_path(...).steps)``. The search ends
+    when every target has been reached. A target that is not reachable is missing.
+    """
+    wanted = set(targets)
+    found: dict[str, int] = {}
+    if start in wanted:
+        found[start] = 0
+        wanted.discard(start)
+    counter = itertools.count()
+    best: dict[str, int] = {start: 0}
+    heap: list[tuple[int, int, int, str]] = [(0, 0, next(counter), start)]
+    portals_done = False
+    recall_done = False
+    while heap and wanted:
+        cost, steps, _tie, uid = heapq.heappop(heap)
+        if cost > best.get(uid, cost):
+            continue
+        if uid in wanted:
+            found[uid] = steps
+            wanted.discard(uid)
+            if not wanted:
+                break
+        if steps + 1 > max_depth:
+            continue
+        flags = graph.room_flags(uid)
+        candidates = graph.exits_from(uid)
+        if not portals_done and NOPORTAL_FLAG not in flags:
+            portals_done = True
+            candidates += graph.exits_from(ANYWHERE_UID)
+        if not recall_done and NORECALL_FLAG not in flags:
+            recall_done = True
+            candidates += graph.exits_from(RECALL_UID)
+        for exit_ in candidates:
+            if exit_.touid == UNKNOWN_UID or not allowed(exit_):
+                continue
+            new = cost + exit_.cost
+            if exit_.touid not in best or new < best[exit_.touid]:
+                best[exit_.touid] = new
+                heapq.heappush(heap, (new, steps + 1, next(counter), exit_.touid))
+    return found
+
+
 def _usable_assumed(graph: MapGraph, uid: str, stored: list[Exit], extra: list[Exit]) -> list[Exit]:
     """Return the assumed exits a search may use from ``uid``.
 
