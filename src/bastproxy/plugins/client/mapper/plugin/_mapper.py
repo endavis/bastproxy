@@ -2278,6 +2278,105 @@ class MapperPlugin(BasePlugin):
             walk = speedwalk(result.steps, self.api.command_separator or "|") or "already there"
             self._tell([f"{start} to {target}, cost {result.cost}: {walk}"])
 
+    @AddParser(description="list the areas that have rooms, with their room counts")
+    @AddArgument("name", help="a part of the area name", nargs="*", default=[])
+    def _command_areas(self) -> CommandResult:
+        """List the areas that have stored rooms, sorted by name, with totals."""
+        text = " ".join(self._args()["name"]).lower()
+        areas = [a for a in self.store.area_room_counts() if text in a["name"].lower()]
+        if not areas:
+            return CommandResult(True, ["No areas found"])
+        escape = self.api("plugins.core.colors:colorcode.escape")
+        columns = [
+            {"name": "uid", "key": "uid"},
+            {"name": "name", "key": "name"},
+            {"name": "rooms", "key": "rooms"},
+        ]
+        data = [
+            {"uid": escape(a["uid"]), "name": escape(a["name"]), "rooms": str(a["rooms"])}
+            for a in areas
+        ]
+        lines: list[str] = list(self.api("plugins.core.utils:table.format")("Areas", data, columns))
+        lines.append(f"{len(areas)} areas, {sum(a['rooms'] for a in areas)} rooms")
+        return CommandResult(True, lines)
+
+    def _unmapped_area_lines(self, exits: list[dict[str, Any]]) -> list[str]:
+        """Format the number of unmapped exits of each area, and the total."""
+        names = {a["uid"]: a["name"] for a in self.store.list_areas()}
+        counts: dict[str, int] = {}
+        for item in exits:
+            counts[item["area"]] = counts.get(item["area"], 0) + 1
+        escape = self.api("plugins.core.colors:colorcode.escape")
+        columns = [
+            {"name": "area", "key": "area"},
+            {"name": "name", "key": "name"},
+            {"name": "unmapped exits", "key": "count"},
+        ]
+        data = [
+            {"area": escape(uid), "name": escape(names.get(uid) or ""), "count": str(count)}
+            for uid, count in sorted(counts.items())
+        ]
+        lines: list[str] = list(
+            self.api("plugins.core.utils:table.format")("Unmapped exits", data, columns)
+        )
+        lines.append(f"{len(exits)} unmapped exits in {len(counts)} areas")
+        return lines
+
+    def _unmapped_exit_lines(self, exits: list[dict[str, Any]]) -> list[str]:
+        """Format one row per unmapped exit, with the ``(w) (g)`` links to its room."""
+        escape = self.api("plugins.core.colors:colorcode.escape")
+        columns = [
+            {"name": "area", "key": "area"},
+            {"name": "room", "key": "name"},
+            {"name": "uid", "key": "uid"},
+            {"name": "dir", "key": "dir"},
+            {"name": "to", "key": "touid"},
+            {"name": "Go", "key": "go"},
+        ]
+        data = [
+            {
+                "area": escape(item["area"]),
+                "name": escape(item["name"]),
+                "uid": item["uid"],
+                "dir": escape(item["dir"]),
+                "touid": escape(item["touid"]),
+                "go": GO_TEXT,
+            }
+            for item in exits
+        ]
+        lines: list[str] = list(
+            self.api("plugins.core.utils:table.format")("Unmapped exits", data, columns)
+        )
+        lines = _link_go_lines(lines, [str(item["uid"]) for item in exits])
+        lines.append(f"{len(exits)} unmapped exits")
+        return lines
+
+    @AddParser(description="list the exits to rooms that are not stored, by area")
+    @AddArgument(
+        "target",
+        help="here (the current area) or a part of an area uid, default a count for each area",
+        nargs="?",
+        default=None,
+    )
+    def _command_unmapped(self) -> CommandResult:
+        """Count the unmapped exits of each area, or list those of one area."""
+        target = self._args()["target"]
+        exits = self.store.unmapped_exits()
+        if target is None:
+            if not exits:
+                return CommandResult(True, ["No unmapped exits"])
+            return CommandResult(True, self._unmapped_area_lines(exits))
+        if target.lower() == "here":
+            here = self.store.get_room(self.current_room) if self.current_room else None
+            if here is None or not here["area"]:
+                return CommandResult(False, ["the current area is not known"])
+            exits = [item for item in exits if item["area"] == here["area"]]
+        else:
+            exits = [item for item in exits if target.lower() in item["area"].lower()]
+        if not exits:
+            return CommandResult(True, [f"No unmapped exits in {target}"])
+        return CommandResult(True, self._unmapped_exit_lines(exits))
+
     def _details_lines(self, details: dict[str, Any]) -> list[str]:
         """Format a room's details, one line per key."""
         if not details:

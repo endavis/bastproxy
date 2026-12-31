@@ -20,6 +20,8 @@ The plugin can be unloaded. Its commands are `#bp.client.mapper.<name>`.
 | Command | What it does |
 | :--- | :--- |
 | `find <text> [-e] [-a [area]] [-f flag] [-u]` | Lists rooms whose name has the text (case-insensitive) as a table with the columns `#` (the row number), uid, name, area, the steps from the current room and a Go column. In the Go column `(w)` runs `walkto <uid>` and `(g)` runs `goto <uid>` for that row's room when a web client (or an MXP client) shows it as a link; a Telnet client sees the same aligned text. `-e` matches the whole name instead (still case-insensitive). `-a area` and `-f flag` filter by area and flag; a bare `-a` means the current room's area, and must come after the text (`find temple -a`), because `find -a temple` reads `temple` as the area. `-u` lists rooms with unexplored exits. At most `find_limit` rooms are shown (default 50, 0 for no limit). The list is kept for `next`. A find with no match keeps the previous list. |
+| `areas [name]` | Lists the areas that have stored rooms, sorted by name, as a table with the columns uid, name and rooms, then the totals (`3 areas, 4 rooms`). `name` is a case-insensitive part of the area name. |
+| `unmapped [here\|<area>]` | Lists the exits still to map: an exit is unmapped when its destination is not a stored room and is not `-1` (an exit to `-1` is unexplored, which `find -u` lists). The exits from `*` and `**` are not rooms and are left out. Without an argument it shows each area with its number of unmapped exits and the total. `unmapped here` and `unmapped <area>` show one row per exit: area, room name, room uid, direction, destination uid and the `(w) (g)` links of the room, which work like the Go column of `find`. `here` is the area of the current room and fails with `the current area is not known` when the current room is not known. `<area>` is a case-insensitive part of the area uid and may match several areas. |
 | `goto <uid>` | Sends the whole path to the MUD at once, through the game plugin's movement callback when it has one. Commands the game plugin wants before a step, such as opening a door it knows is closed, go before that step's move. See [goto compared with walkto](#goto-compared-with-walkto). |
 | `walkto <uid> [-n]` | Walks to the room one step at a time. Each step is sent after the previous one is confirmed. It uses the portal and recall exits (the exits from `*` and `**`) unless `-n` (`--noportals`) is given. |
 | `next [index] [-n]` | Walks to the next unvisited room of the last `find`, like `walkto` (portals and recalls unless `-n`). `next 3` walks to row 3 of the table and the next `next` goes to row 4. It fails at the end of the list, with an index out of range, or before any `find`. |
@@ -43,6 +45,24 @@ Example, after a game plugin has filled the map:
 #bp.client.mapper.next
 #bp.client.mapper.stop
 #bp.client.mapper.resume
+```
+
+To see what is left to explore, with the areas `alpha` and `beta` stored:
+
+```text
+#bp.client.mapper.areas
+#bp.client.mapper.unmapped
+#bp.client.mapper.unmapped alpha
+#bp.client.mapper.unmapped here
+```
+
+`unmapped alpha` answers with one row for each exit to a room the map does not hold yet:
+
+```text
+area  | room | uid | dir | to  | Go
+alpha | Gate | 1   | s   | 900 | (w) (g)
+alpha | Hall | 2   | w   | 901 | (w) (g)
+2 unmapped exits
 ```
 
 A game adapter can add its own commands under `#bp.client.mapper`. They are listed in a section named after the adapter, such as `aardwolf.mapper`, and the adapter's old `#bp.<adapter>.*` names keep working.
