@@ -26,7 +26,7 @@ The plugin can be unloaded. Its commands are `#bp.client.mapper.<name>`.
 | `walkto <uid> [-n]` | Walks to the room one step at a time. Each step is sent after the previous one is confirmed. It uses the portal and recall exits (the exits from `*` and `**`) unless `-n` (`--noportals`) is given. |
 | `next [index] [-n]` | Walks to the next unvisited room of the last `find`, like `walkto` (portals and recalls unless `-n`). `next 3` walks to row 3 of the table and the next `next` goes to row 4; the rows are in the order the table showed, so after `find -s` the first is the nearest room. A plugin may set the list with `room.next.set`. It fails at the end of the list, with an index out of range, or before any `find`. |
 | `stop` | Stops the walk, keeping its target, cancels a `goto` whose path is still being searched, stops the `goto` (`resume` can go on to it), and ends a [movement a game plugin makes itself](#i-want-stop-to-end-a-movement-my-game-plugin-makes-itself). It also stops a run that a game plugin [reports](#i-want-my-game-plugin-to-report-a-run). Fails when there is nothing to stop. |
-| `resume` | Carries on from the current room: a `goto` that has not reached its target, stopped or not (the remaining path is sent at once, with or without portals as the `goto` was), else a stopped or stalled walk, else the [last destination](#the-last-destination). It does nothing, and says so, when you are already in the target room of a stopped or stalled `goto` or walk. Fails when the current room is not known, there is nothing to resume, or the last destination is no longer in the map. |
+| `resume` | Carries on from the current room: the [room a game plugin named](#i-want-resume-to-go-for-the-room-my-game-plugin-is-heading-to), when one did, else a `goto` that has not reached its target, stopped or not (the remaining path is sent at once, with or without portals as the `goto` was), else a stopped or stalled walk, else the [last destination](#the-last-destination). It does nothing, and says so, when you are already in the target room of a stopped or stalled `goto` or walk. Fails when the current room is not known, there is nothing to resume, or the last destination is no longer in the map. |
 | `where [uid]` | Shows the directions and cost of the path without moving. With no room it uses the last destination (see [the last destination](#the-last-destination)) and its `-n` option, and the reply names the room, such as `finding a path to C (the last destination)`. It fails when there is no last destination, or when that room is no longer in the map. |
 | `speedwalk <start> <target>` | Shows the compressed path between two stored rooms, such as `A to D, cost 3: 2ne`. Runs of plain directions are compressed (`3n2e`); a custom exit, such as `enter portal` or a portal or recall exit, is its own segment, and segments are joined with the proxy's command separator: `2n\|enter portal\|2es` (shown with `\|` here because the table uses the same character). It uses portals and recalls, like `where`. |
 | `showroom [uid]` | Shows a room (default the current room): name, area, terrain, coordinates, flags, details, note and exits. The details are one `key: value` line each, or `(none)`. |
@@ -149,7 +149,7 @@ Doors: when the MUD refuses a step because a door is closed, a game plugin can h
 
 ### The last destination
 
-`goto`, `walkto` and `next` remember the room they were started for, with the `-n` option. `where` with no room uses it. `resume` uses it when no `goto` or walk is unfinished. After each case:
+`goto`, `walkto` and `next` remember the room they were started for, with the `-n` option, and a game plugin may [name another](#i-want-resume-to-go-for-the-room-my-game-plugin-is-heading-to). `where` with no room uses it. `resume` uses it when no `goto` or walk is unfinished. After each case:
 
 | Case | Last destination for `where` |
 | :--- | :--- |
@@ -170,6 +170,26 @@ Doors: when the MUD refuses a step because a door is closed, a game plugin can h
 The first sends `n` and `n`, the second answers `finding a path to C (the last destination)` and then `cost 2: n, n`.
 
 When nothing is unfinished and you are not in the last destination, `resume` sends the whole path there with the same `-n` option, and answers `finding a path to C (the last destination)`. It does this after a `walkto` or `next` too, as a `goto`, not a new walk. It does not while a walk is still searching its path or a game plugin is [moving the character itself](#i-want-stop-to-end-a-movement-my-game-plugin-makes-itself).
+
+### I want resume to go for the room my game plugin is heading to
+
+A game plugin may reach a room in several legs, such as a `goto` to a pier and then moves of its own. The mapper only knows the leg, so `resume` would go on to the pier. The plugin names the room with `travel.destination.set(uid, portals=True, recalls=True)`, after the `goto.start` or `walk.start` of the leg, because those forget it:
+
+```python
+def _start_trip(self, pier: str, room: str) -> None:
+    """Go to ``room``: a goto to the pier first, then the boat, which we send ourselves."""
+    if self.api("plugins.client.mapper:goto.start")(pier):
+        self.api("plugins.client.mapper:travel.destination.set")(room)
+```
+
+From then on:
+
+- `resume` goes for `room` with the given options, whether the leg is under way, stopped or over, and before a stopped `goto` or walk. It is always a `goto`. While a walk is active or a movement is [recorded with `travel.set`](#i-want-stop-to-end-a-movement-my-game-plugin-makes-itself), `resume` first stops them as `stop` does, with the same events, and then goes; it answers such as `walk stopped` and `finding a path to <uid>`. A handler of those events that starts a `goto` or walk wins, and nothing more is sent.
+- `where` with no room names `room`, and it stays the [last destination](#the-last-destination) for `where` after it is forgotten, until a new one replaces it.
+- With no path, `room` is kept, so `resume` can try again.
+- It is forgotten when you reach `room`, together with the leg, when a newer `goto` or walk is started (also `goto.start`, `walk.start` and `walk.restart`) and on a MUD disconnect. `stop` and `walk.clear` keep it. A second call replaces it.
+
+The API sends nothing and raises nothing. It returns True when the room is stored, and False, changing nothing, for a room that is not in the map and for the current room.
 
 ### I want to go on after a stop
 
@@ -263,13 +283,13 @@ Every argument is always present:
 | `goto_search` | The target of a goto whose path was still being searched or held, else None |
 | `walk` | The target of a walk with a step sent, also when it stalled, else None |
 | `walk_search` | The target of a walk that was searching a path (a start, a restart, a reroute or a detour) or held, else None |
-| `reason` | `stopped` for the `stop` command and the web request, otherwise the reason given to `walk.clear` |
+| `reason` | `stopped` for the `stop` command, the web request and a `resume` for a [named room](#i-want-resume-to-go-for-the-room-my-game-plugin-is-heading-to), otherwise the reason given to `walk.clear` |
 | `plugins` | `{plugin_id: label}` of the movements plugins were making themselves, `{}` when none |
-| `game_run` | True when the `stop` command or web request came while a plugin reported the character as running, also next to a goto, walk, search or plugin movement. Always False for `walk.clear` |
+| `game_run` | True when the `stop` command, web request or such a `resume` came while a plugin reported the character as running, also next to a goto, walk, search or plugin movement. Always False for `walk.clear` |
 
 At least one of `goto`, `goto_search`, `walk` and `walk_search` is set, `plugins` is not empty or `game_run` is True, and several can be, for example `goto` and `goto_search` while `resume` searches. A new goto or walk forgets the older goto's target before its own search, so `goto_search` or `walk_search` alone does not prove that the game's queue is empty. A plugin that keeps track of a goto it sent should check that too.
 
-The event is raised for the `stop` command (also when a plugin runs it), the web request `stop` and `walk.clear` when it stopped a walk. A movement recorded with `travel.set`, and a run reported with `character.running.set`, count as something to stop for the first two. `stop` does not change the report, so the event is raised again by each `stop` while it stays True; do not send the game a second command while one is unanswered. It is not raised by `travel.set` or `travel.clear`, when there was nothing to stop, when the MUD disconnects, or when a walk ends by itself (`walk_done` or `walk_failed`). A `walk.clear` called from the handler finds no active walk, returns False and raises nothing.
+The event is raised for the `stop` command (also when a plugin runs it), the web request `stop`, `walk.clear` when it stopped a walk, and a `resume` for a [named room](#i-want-resume-to-go-for-the-room-my-game-plugin-is-heading-to) that stopped a walk or a plugin movement. A movement recorded with `travel.set`, and a run reported with `character.running.set`, count as something to stop for the first two. `stop` does not change the report, so the event is raised again by each `stop` while it stays True; do not send the game a second command while one is unanswered. It is not raised by `travel.set` or `travel.clear`, when there was nothing to stop, when the MUD disconnects, or when a walk ends by itself (`walk_done` or `walk_failed`). A `walk.clear` called from the handler finds no active walk, returns False and raises nothing.
 
 The order is: `walk_failed` (when a walk was active), then the mapper clears its state, then `travel_stopped` once, then the reply to the command or web request. The `stop` command and the web request forget the plugin movements before `walk_failed`, so a `travel.clear` from its handler returns False and the movement is still named in the reply and in `plugins`. A handler sees no goto target and a stopped walk, and a goto it starts or a movement it sets is kept.
 
@@ -336,6 +356,7 @@ What else happens to a recorded movement:
 | :--- | :--- |
 | A new `goto`, `walkto`, `next`, `goto.start` or `walk.start` | Kept, no event. Your movement may use a goto as one of its parts; call `travel.clear` if it does not go on |
 | `resume` or `walk.restart` | Kept. A stopped plugin movement is not resumed |
+| `resume` while a plugin has [named a room](#i-want-resume-to-go-for-the-room-my-game-plugin-is-heading-to) | Stopped, like `stop`, then `resume` goes for the room |
 | `walk.clear` | Kept: it stops the walk only, and returns False when there is none |
 | A goto or walk is under way too | `stop` ends both, with one event |
 | A goto arrives, or a walk ends by itself | Kept |

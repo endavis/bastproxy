@@ -186,7 +186,7 @@ EVENTS: dict[str, tuple[str, dict[str, str]]] = {
     ),
     "travel_stopped": (
         "a goto, a walk, a run the game reports or a plugin's own movement was stopped by the "
-        "stop command, the web stop request or walk.clear",
+        "stop command, the web stop request, walk.clear or a resume for a named destination",
         {
             "goto": "the target of a goto that sent its path and has not arrived, or None",
             "goto_search": "the target of a goto still searching its path or held, or None",
@@ -296,6 +296,8 @@ class MapperPlugin(BasePlugin):
         # the goto stop ended, for resume (#1235); goto_target stays None so that nothing
         # reads it as a goto under way
         self.stopped_goto: GotoTarget | None = None
+        # the room a game plugin named as what its movement is for; resume goes there first
+        self.destination: GotoTarget | None = None
         # the movements game plugins make themselves, {plugin_id: label}, for stop (#1231)
         self.travels: dict[str, str] = {}
         # what counts as a new run, for the ``run`` provider (#1224)
@@ -1115,6 +1117,9 @@ class MapperPlugin(BasePlugin):
         """
         previous = self.current_room
         self.current_room = uid
+        if self.destination is not None and self.destination.target == uid:
+            # the movement is over: no leg of it is left for resume
+            self.destination = self.goto_target = self.stopped_goto = None
         if self.goto_target is not None and self.goto_target.target == uid:
             self.goto_target = None
         if self.stopped_goto is not None and self.stopped_goto.target == uid:
@@ -1674,6 +1679,30 @@ class MapperPlugin(BasePlugin):
         """
         return self.travels.pop(owner_id, None) is not None
 
+    @AddAPI("travel.destination.set", description="name the room the movement under way is for")
+    def _api_travel_destination_set(
+        self, uid: str, portals: bool = True, recalls: bool = True
+    ) -> bool:
+        """Name the room the movement under way is for, when it gets there in several legs.
+
+        @Yuid@w     = the room uid the movement is for
+        @Yportals@w = use the exits from ``*``, default True
+        @Yrecalls@w = use the exits from ``**``, default True
+
+        ``resume`` then goes to this room with these options, before a goto, a stopped goto or
+        a walk; typed while a walk is active or a ``travel.set`` movement is recorded, it first
+        stops them as ``stop`` does. ``where`` with no room names it. It is forgotten when the
+        room is reached, when a newer goto or walk is started and on a MUD disconnect, so call
+        this after the ``goto.start`` or ``walk.start`` of a leg. The newest call wins.
+
+        It sends nothing and raises nothing. Returns True when stored, and False, changing
+        nothing, for a room that is not in the map and for the current room.
+        """
+        if uid == self.current_room or self.store.get_room(uid) is None:
+            return False
+        self.destination = self.last_destination = GotoTarget(uid, portals, recalls)
+        return True
+
     @AddAPI("travel.hold.register", description="register the callback that may hold a new run")
     def _api_travel_hold_register(
         self, owner_id: str, callback: Callable[[dict[str, Any]], bool]
@@ -1833,6 +1862,7 @@ class MapperPlugin(BasePlugin):
         self._cancel_goto_search()
         self.goto_target = None
         self.stopped_goto = None
+        self.destination = None
         self.last_destination = None
         self.runs.clear_running()
         self.travels.clear()
@@ -2485,6 +2515,7 @@ class MapperPlugin(BasePlugin):
             return False
         self.goto_target = None
         self.stopped_goto = None
+        self.destination = None
         self.last_destination = GotoTarget(target, portals, recalls)
         self._hold_ask(
             "walk",
@@ -2507,6 +2538,7 @@ class MapperPlugin(BasePlugin):
             self._fail(target, "current room unknown")
             return False
         self.stopped_goto = None
+        self.destination = None
         portals, recalls = self.walk.portals, self.walk.recalls
         self._hold_ask(
             "walk",
@@ -2874,7 +2906,8 @@ class MapperPlugin(BasePlugin):
         path to <uid>``, ``not going to <uid>: you moved during the search``, ``the path
         search to <uid> failed``). A path with steps raises ``goto_started`` and stores the
         goto target for ``resume`` with these options; the call first clears an earlier
-        goto target, and once the search has started it replaces a stopped goto. A newer
+        goto target, and once the search has started it replaces a stopped goto and forgets
+        the room named with ``travel.destination.set``. A newer
         goto, ``stop`` or a MUD disconnect before the search ends drops its path: only
         the newest goto sends. No path, a failed search and a move during the search raise
         ``goto_failed``; a dropped search raises nothing.
@@ -2888,6 +2921,7 @@ class MapperPlugin(BasePlugin):
         # set first: stop needs them while the goto is held, and a newer request made by the
         # hold callback must not be overwritten
         self.stopped_goto = None
+        self.destination = None
         self.last_destination = GotoTarget(uid, portals, recalls)
         self._goto_search(uid, portals=portals, recalls=recalls)
         return True
@@ -3011,17 +3045,23 @@ class MapperPlugin(BasePlugin):
     def _command_resume(self) -> CommandResult:
         """Resume from the current room: a goto, else the walk, else the last destination.
 
-        The goto is the one under way or stalled, else the one ``stop`` ended.
+        A room a game plugin named with ``travel.destination.set`` comes before all of these;
+        an active walk and the movements recorded with ``travel.set`` are stopped first. The
+        goto is the one under way or stalled, else the one ``stop`` ended.
         """
         if self.current_room is None:
             return CommandResult(False, ["the current room is not known"])
-        goto = self.goto_target or self.stopped_goto
+        stopped = self._stop_for_destination()
+        # a handler of the events of the stop started a newer goto or walk, which wins
+        if stopped and self.destination is None:
+            return CommandResult(True, stopped)
+        goto = self.destination or self.goto_target or self.stopped_goto
         if goto is not None:
             if self.current_room == goto.target:
-                self.goto_target = self.stopped_goto = None
+                self.destination = self.goto_target = self.stopped_goto = None
                 return CommandResult(True, [f"already in {goto.target}, nothing to resume"])
             reply = self._goto_search(goto.target, portals=goto.portals, recalls=goto.recalls)
-            return CommandResult(True, [reply])
+            return CommandResult(True, [*stopped, reply])
         if self.walk.can_resume():
             target = self.walk.target
             if self.current_room == target:
@@ -3031,6 +3071,18 @@ class MapperPlugin(BasePlugin):
                 return CommandResult(True, [f"finding a path to {target}"])
         success, line = self._resume_last_destination()
         return CommandResult(success, [line])
+
+    def _stop_for_destination(self) -> list[str]:
+        """Stop the movement under way before a resume for a named destination.
+
+        Only an active walk and a recorded plugin movement go on by themselves, and two
+        movements must never run at once. Returns the escaped lines of what was stopped.
+        """
+        walking = self.walk.state in (SEARCHING, WALKING)
+        if self.destination is None or not (walking or self.travels):
+            return []
+        escape = self.api("plugins.core.colors:colorcode.escape")
+        return [escape(line) for line in self._stop_lines()]
 
     def _resume_last_destination(self) -> tuple[bool, str]:
         """Goto the last destination, with its options, when nothing is unfinished.
