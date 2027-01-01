@@ -165,7 +165,7 @@ def test_stop_after_a_goto(test_map: Harness, registry: Registry) -> None:
     test_map.plugin.current_room = "A"
     test_map.plugin._api_movement_register("g", lambda steps: [])
     call(registry, "goto", uid="C")
-    assert call(registry, "stop")["data"] == {"stopped": ["goto to C cleared"]}
+    assert call(registry, "stop")["data"] == {"stopped": ["goto to C stopped"]}
     assert test_map.plugin.goto_target is None
 
 

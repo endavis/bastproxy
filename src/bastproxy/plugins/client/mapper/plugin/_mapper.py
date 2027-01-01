@@ -259,12 +259,15 @@ class MapperPlugin(BasePlugin):
         self.room_actions = RoomActions()
         self.walk = Walk()
         self.goto_target: GotoTarget | None = None
+        # the goto stop ended, for resume (#1235); goto_target stays None so that nothing
+        # reads it as a goto under way
+        self.stopped_goto: GotoTarget | None = None
         # the movements game plugins make themselves, {plugin_id: label}, for stop (#1231)
         self.travels: dict[str, str] = {}
         # what counts as a new run, for the ``run`` provider (#1224)
         self.runs = Runs()
         # the room the last goto or walk was started for, with its path options; where
-        # uses it when no room is given (#1209)
+        # uses it when no room is given (#1209), resume when nothing is unfinished (#1235)
         self.last_destination: GotoTarget | None = None
         # one number per goto search: only the newest search sends its path (#1127)
         self._goto_seq = 0
@@ -1075,6 +1078,8 @@ class MapperPlugin(BasePlugin):
         self.current_room = uid
         if self.goto_target is not None and self.goto_target.target == uid:
             self.goto_target = None
+        if self.stopped_goto is not None and self.stopped_goto.target == uid:
+            self.stopped_goto = None
         self._raise("room_arrived", uid=uid, previous=previous)
         self._current_changed()
         if self._setting("shownotes") and (note := self.store.get_note(uid)):
@@ -1723,6 +1728,7 @@ class MapperPlugin(BasePlugin):
         self._halt_walk("disconnected")
         self._cancel_goto_search()
         self.goto_target = None
+        self.stopped_goto = None
         self.last_destination = None
         self.runs.clear_running()
         self.travels.clear()
@@ -2245,6 +2251,7 @@ class MapperPlugin(BasePlugin):
             self._fail(target, "current room unknown")
             return False
         self.goto_target = None
+        self.stopped_goto = None
         self.last_destination = GotoTarget(target, portals, recalls)
         self._walk_id += 1
         self.walk.unblock_all()
@@ -2260,6 +2267,7 @@ class MapperPlugin(BasePlugin):
         if start is None:
             self._fail(target, "current room unknown")
             return False
+        self.stopped_goto = None
         self._walk_id += 1
         self.walk.unblock_all()
         self._begin_walk(
@@ -2596,12 +2604,14 @@ class MapperPlugin(BasePlugin):
         path to <uid>``, ``not going to <uid>: you moved during the search``, ``the path
         search to <uid> failed``). A path with steps raises ``goto_started`` and stores the
         goto target for ``resume`` with these options; the call first clears an earlier
-        goto target. A newer goto, ``stop`` or a MUD disconnect before the search ends
-        drops its path: only the newest goto sends.
+        goto target, and once the search has started it replaces a stopped goto. A newer
+        goto, ``stop`` or a MUD disconnect before the search ends drops its path: only
+        the newest goto sends.
         """
         self.goto_target = None
         started = bool(self._goto_search(uid, portals=portals, recalls=recalls))
         if started:
+            self.stopped_goto = None
             self.last_destination = GotoTarget(uid, portals, recalls)
         return started
 
@@ -2639,7 +2649,9 @@ class MapperPlugin(BasePlugin):
     ) -> None:
         """Send the path found for goto, unless the character moved or there is no path.
 
-        A path with steps stores the goto target for resume; no steps clears it.
+        A path with steps stores the goto target for resume and forgets a stopped goto;
+        no steps clears the goto target. No path keeps a stopped goto, so resume can try
+        again.
         """
         if error is not None:
             self._tell([f"the path search to {uid} failed"])
@@ -2652,6 +2664,7 @@ class MapperPlugin(BasePlugin):
             self.goto_target = GotoTarget(uid, portals, recalls) if result.steps else None
             self._send_commands(commands)
             if result.steps:
+                self.stopped_goto = None
                 self._run_started(self._walk_id)
                 self._raise(
                     "goto_started",
@@ -2711,15 +2724,18 @@ class MapperPlugin(BasePlugin):
         self.last_find_next = position + 1
         return CommandResult(True, [f"finding a path to {uid}"])
 
-    @AddParser(description="resume the last goto or a stopped or stalled walk from here")
+    @AddParser(description="resume a goto or walk from here, else go to the last destination")
     def _command_resume(self) -> CommandResult:
-        """Resume the stored goto, else the walk, from the current room."""
+        """Resume from the current room: a goto, else the walk, else the last destination.
+
+        The goto is the one under way or stalled, else the one ``stop`` ended.
+        """
         if self.current_room is None:
             return CommandResult(False, ["the current room is not known"])
-        goto = self.goto_target
+        goto = self.goto_target or self.stopped_goto
         if goto is not None:
             if self.current_room == goto.target:
-                self.goto_target = None
+                self.goto_target = self.stopped_goto = None
                 return CommandResult(True, [f"already in {goto.target}, nothing to resume"])
             reply = self._goto_search(goto.target, portals=goto.portals, recalls=goto.recalls)
             return CommandResult(True, [reply])
@@ -2732,10 +2748,33 @@ class MapperPlugin(BasePlugin):
                 self.walk.stop()
             if self._restart_walk(True):
                 return CommandResult(True, [f"finding a path to {target}"])
-        return CommandResult(False, ["there is nothing to resume"])
+        success, line = self._resume_last_destination()
+        return CommandResult(success, [line])
+
+    def _resume_last_destination(self) -> tuple[bool, str]:
+        """Goto the last destination, with its options, when nothing is unfinished.
+
+        Not while a walk is searching or a plugin moves the character, so that two
+        movements never run at once. It is always a goto, never a new walk. Returns whether
+        the search started, and the line for the client.
+        """
+        last = self.last_destination
+        if (
+            last is None
+            or last.target == self.current_room
+            or self.walk.state == SEARCHING
+            or self.travels
+        ):
+            return False, "there is nothing to resume"
+        if self.store.get_room(last.target) is None:
+            return False, f"the last destination {last.target} is no longer in the map"
+        reply = self._goto_search(last.target, portals=last.portals, recalls=last.recalls)
+        return True, f"{reply} (the last destination)"
 
     def _stop_lines(self) -> list[str]:
         """Stop the walk, the goto and any plugin movement; the lines say what was stopped.
+
+        A stopped goto is kept for resume.
 
         Raises travel_stopped once, after everything is cleared, when anything was stopped.
         """
@@ -2747,6 +2786,13 @@ class MapperPlugin(BasePlugin):
         goto = self.goto_target
         state, target = self.walk.state, self.walk.target
         searched = self._cancel_goto_search()
+        # kept before walk_failed is raised, so that a goto or walk its handler starts wins
+        last = self.last_destination
+        if goto is not None:
+            self.stopped_goto = goto
+        elif last is not None and searched == last.target:
+            # stopped during its search; a newer walk changed the last destination
+            self.stopped_goto = last
         if searched is not None:
             lines.append("goto search stopped")
         walked = self._halt_walk("stopped")
@@ -2754,7 +2800,7 @@ class MapperPlugin(BasePlugin):
             lines.append("walk stopped")
         if goto is not None:
             self.goto_target = None
-            lines.append(f"goto to {goto.target} cleared")
+            lines.append(f"goto to {goto.target} stopped")
         lines.extend(f"{label} stopped" for label in travels.values())
         if lines:
             self._travel_stopped(
@@ -2769,7 +2815,7 @@ class MapperPlugin(BasePlugin):
 
     @AddParser(description="stop the walk, the goto and any movement a plugin makes itself")
     def _command_stop(self) -> CommandResult:
-        """Stop the walk, clear the goto target and stop any plugin movement."""
+        """Stop the walk, the goto and any plugin movement; resume can go on."""
         lines = self._stop_lines()
         if lines:
             escape = self.api("plugins.core.colors:colorcode.escape")
