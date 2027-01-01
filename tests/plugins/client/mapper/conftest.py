@@ -155,6 +155,7 @@ def harness(tmp_path: Path) -> Iterator[Harness]:
     plugin.walk = Walk()
     plugin.goto_target = None
     plugin.runs = Runs()
+    plugin.travels = {}
     plugin.last_destination = None
     plugin._walk_id = 0
     plugin._goto_seq = 0

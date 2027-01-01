@@ -25,7 +25,7 @@ The plugin can be unloaded. Its commands are `#bp.client.mapper.<name>`.
 | `goto <uid> [-n]` | Sends the whole path to the MUD at once, through the game plugin's movement callback when it has one. Commands the game plugin wants before a step, such as opening a door it knows is closed, go before that step's move. It uses the portal and recall exits unless `-n` (`--noportals`) is given, which sends a path of plain exits only, on foot, like `walkto -n`. See [goto compared with walkto](#goto-compared-with-walkto). |
 | `walkto <uid> [-n]` | Walks to the room one step at a time. Each step is sent after the previous one is confirmed. It uses the portal and recall exits (the exits from `*` and `**`) unless `-n` (`--noportals`) is given. |
 | `next [index] [-n]` | Walks to the next unvisited room of the last `find`, like `walkto` (portals and recalls unless `-n`). `next 3` walks to row 3 of the table and the next `next` goes to row 4; the rows are in the order the table showed, so after `find -s` the first is the nearest room. A plugin may set the list with `room.next.set`. It fails at the end of the list, with an index out of range, or before any `find`. |
-| `stop` | Stops the walk, keeping its target, cancels a `goto` whose path is still being searched, and forgets the stored `goto` target. Fails when there is nothing to stop. |
+| `stop` | Stops the walk, keeping its target, cancels a `goto` whose path is still being searched, forgets the stored `goto` target, and ends a [movement a game plugin makes itself](#i-want-stop-to-end-a-movement-my-game-plugin-makes-itself). Fails when there is nothing to stop. |
 | `resume` | Carries on from the current room: the last `goto` when one is stored (the remaining path is sent at once, with or without portals as the `goto` was), else a stopped or stalled walk. It does nothing, and says so, when you are already in the target room. Fails when the current room is not known or there is nothing to resume. |
 | `where [uid]` | Shows the directions and cost of the path without moving. With no room it uses the last destination (see [the last destination](#the-last-destination)) and its `-n` option, and the reply names the room, such as `finding a path to C (the last destination)`. It fails when there is no last destination, or when that room is no longer in the map. |
 | `speedwalk <start> <target>` | Shows the compressed path between two stored rooms, such as `A to D, cost 3: 2ne`. Runs of plain directions are compressed (`3n2e`); a custom exit, such as `enter portal` or a portal or recall exit, is its own segment, and segments are joined with the proxy's command separator: `2n\|enter portal\|2es` (shown with `\|` here because the table uses the same character). It uses portals and recalls, like `where`. |
@@ -154,7 +154,7 @@ Doors: when the MUD refuses a step because a door is closed, a game plugin can h
 | Case | Last destination for `where` |
 | :--- | :--- |
 | A finished walk or goto | kept, `where` says `already there` from that room |
-| `stop` | kept (`stop` only forgets what `resume` would continue) |
+| `stop` | kept |
 | A walk or goto with no path or a failed search | kept, `where` then says `no path` too |
 | A new `goto`, `walkto` or `next` | replaced |
 | A MUD disconnect | forgotten, `where` fails until the next one |
@@ -179,7 +179,7 @@ A `goto` that sends a path with steps raises the `ev_plugins.client.mapper_goto_
 
 ### I want my game plugin to clear the game's queue when the user stops
 
-A goto sends its whole path, so the game can still hold commands after the user stops. The mapper raises `ev_plugins.client.mapper_travel_stopped` when a goto or a walk is stopped, so a game plugin can send the game's own command to clear them:
+A goto sends its whole path, so the game can still hold commands after the user stops. The mapper raises `ev_plugins.client.mapper_travel_stopped` when a goto or a walk is stopped, or a [movement a plugin makes itself](#i-want-stop-to-end-a-movement-my-game-plugin-makes-itself), so a game plugin can send the game's own command to clear them:
 
 ```python
 @RegisterToEvent(event_name="ev_plugins.client.mapper_travel_stopped")
@@ -211,14 +211,85 @@ Every argument is always present:
 | `walk` | The target of a walk with a step sent, also when it stalled, else None |
 | `walk_search` | The target of a walk that was searching a path (a start, a restart, a reroute or a detour), else None |
 | `reason` | `stopped` for the `stop` command and the web request, otherwise the reason given to `walk.clear` |
+| `plugins` | `{plugin_id: label}` of the movements plugins were making themselves, `{}` when none |
 
-At least one of the first four is set, and several can be, for example `goto` and `goto_search` while `resume` searches. A new goto or walk forgets the older goto's target before its own search, so `goto_search` or `walk_search` alone does not prove that the game's queue is empty. A plugin that keeps track of a goto it sent should check that too.
+At least one of `goto`, `goto_search`, `walk` and `walk_search` is set or `plugins` is not empty, and several can be, for example `goto` and `goto_search` while `resume` searches. A new goto or walk forgets the older goto's target before its own search, so `goto_search` or `walk_search` alone does not prove that the game's queue is empty. A plugin that keeps track of a goto it sent should check that too.
 
-The event is raised for the `stop` command (also when a plugin runs it), the web request `stop` and `walk.clear` when it stopped a walk. It is not raised when there was nothing to stop, when the MUD disconnects, or when a walk ends by itself (`walk_done` or `walk_failed`). A `walk.clear` called from the handler finds no active walk, returns False and raises nothing.
+The event is raised for the `stop` command (also when a plugin runs it), the web request `stop` and `walk.clear` when it stopped a walk. A movement recorded with `travel.set` counts as something to stop for the first two. It is not raised by `travel.set` or `travel.clear`, when there was nothing to stop, when the MUD disconnects, or when a walk ends by itself (`walk_done` or `walk_failed`). A `walk.clear` called from the handler finds no active walk, returns False and raises nothing.
 
-The order is: `walk_failed` (when a walk was active), then the mapper clears its state, then `travel_stopped` once, then the reply to the command or web request. A handler sees no goto target and a stopped walk, and a goto it starts is kept.
+The order is: `walk_failed` (when a walk was active), then the mapper clears its state, then `travel_stopped` once, then the reply to the command or web request. The `stop` command and the web request forget the plugin movements before `walk_failed`, so a `travel.clear` from its handler returns False and the movement is still named in the reply and in `plugins`. A handler sees no goto target and a stopped walk, and a goto it starts or a movement it sets is kept.
 
 `walk_failed` also has a `reported` argument: True when the mapper tells the client about the failure, which is the case for a walk from a command or web request.
+
+### I want stop to end a movement my game plugin makes itself
+
+A plugin that moves the character without a goto or a walk of the mapper, such as by sending the steps of a route itself, tells the mapper when it starts and when it is done:
+
+| API | Returns |
+| :--- | :--- |
+| `travel.set(owner_id, label)` | True when recorded. False, with a warning in the log, when `label` is not 1 to 200 printable characters; an earlier record is then kept |
+| `travel.clear(owner_id)` | True when a movement was recorded and is now forgotten, else False |
+
+While the movement is recorded, `stop` and the web request `stop` answer `<label> stopped`, forget it and raise `travel_stopped` with it in `plugins`. The mapper sends nothing to the game for it: your handler ends the movement. A second `stop` answers that there is nothing to stop, and a later `travel.clear` returns False.
+
+```python
+def _route_start(self, name: str, steps: list[str]) -> None:
+    """Walk a route ourselves, one step per room."""
+    self._steps = list(steps)
+    self.api("plugins.client.mapper:travel.set")(self.plugin_id, f"route to {name}")
+    self._route_next()
+
+def _route_next(self) -> None:
+    """Send the next step; call this again on each arrival."""
+    if self._steps:
+        self._send_to_mud(self._steps.pop(0))
+    else:
+        self._route_end()
+
+def _route_end(self) -> None:
+    """Done, failed or given up: every ending comes through here."""
+    self._steps = []
+    self.api("plugins.client.mapper:travel.clear")(self.plugin_id)
+
+@RegisterToEvent(event_name="ev_plugins.client.mapper_travel_stopped")
+def _eventcb_travel_stopped(self) -> None:
+    """The user stopped: the mapper has already forgotten our movement."""
+    record = self.api("plugins.core.events:event.current.record.get")()
+    if self.plugin_id in record["plugins"]:
+        self._steps = []
+```
+
+`_route_start`, `_route_next`, `_route_end`, `_send_to_mud` and `_steps` are your plugin's own, and `_steps` starts as an empty list in your plugin's `__init__` hook. List `plugins.client.mapper` in `PLUGIN_DEPENDENCIES`.
+
+A plugin has one handler of each method name, so when it also [clears the game's queue](#i-want-my-game-plugin-to-clear-the-games-queue-when-the-user-stops), one handler does both jobs. `_halting` and `_halt` are as in that example; `walk.clear` gives an empty `plugins`, so returning early there loses nothing:
+
+```python
+@RegisterToEvent(event_name="ev_plugins.client.mapper_travel_stopped")
+def _eventcb_travel_stopped(self) -> None:
+    """The user stopped: end our movement and clear the commands the game still holds."""
+    if self._halting:
+        return  # our own walk.clear call, see _halt
+    record = self.api("plugins.core.events:event.current.record.get")()
+    if self.plugin_id in record["plugins"]:
+        self._steps = []
+    if record["goto"] or record["walk"]:
+        self._send_to_mud("stop")
+```
+
+What else happens to a recorded movement:
+
+| Case | Result |
+| :--- | :--- |
+| A new `goto`, `walkto`, `next`, `goto.start` or `walk.start` | Kept, no event. Your movement may use a goto as one of its parts; call `travel.clear` if it does not go on |
+| `resume` or `walk.restart` | Kept. A stopped plugin movement is not resumed |
+| `walk.clear` | Kept: it stops the walk only, and returns False when there is none |
+| A goto or walk is under way too | `stop` ends both, with one event |
+| A goto arrives, or a walk ends by itself | Kept |
+| The same owner calls `travel.set` again | The label is replaced |
+| Several plugins have one | `stop` ends them all, one line each in the order first set |
+| Your plugin unloads, or the MUD disconnects | Dropped, no event |
+
+Do not call `travel.clear` for a typed `stop` from a handler of the `commands_args_modify` event: that event is raised before the command runs, so `stop` would answer that there is nothing to stop. Leave `stop` to the `travel_stopped` handler, which the web request `stop` needs anyway.
 
 ## Web pages
 
@@ -243,7 +314,7 @@ A web client logged in with the full password (not the view password) can make t
 | :--- | :--- | :--- |
 | `goto` | `uid` | `{uid, message}`; starts `#bp.client.mapper.goto` |
 | `walkto` | `uid`, optional `portals` (bool, default true; false is `-n`) | `{uid, message}`; starts `walkto` |
-| `stop` | none | `{stopped: [lines]}` |
+| `stop` | none | `{stopped: [lines]}`, the lines of the `stop` command, including `<label> stopped` for a plugin's own movement |
 | `room` | `uid` | the room with `exits` and `markers`; each exit has `unexplored` and the target room's `name` (null when unexplored or not stored) |
 | `local` | `uid` | the local map around that room, the same data as the `local` provider below; see [Map around another room](#map-around-another-room) |
 | `note` | `uid`, optional `text` | no `text` reads `{uid, note}`; a text of up to 2000 characters sets it; `""` removes it, `{uid, note: null, removed}` |
