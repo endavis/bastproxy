@@ -776,7 +776,7 @@ def test_stop_clears_the_goto_target(test_map: Harness) -> None:
     _run(test_map, "goto", uid="C")
     result = _run(test_map, "stop")
     assert result.success is True
-    assert "goto to C cleared" in _text(result)
+    assert "goto to C stopped" in _text(result)
     assert p.goto_target is None
     result = _run(test_map, "stop")
     assert result.success is False

@@ -25,8 +25,8 @@ The plugin can be unloaded. Its commands are `#bp.client.mapper.<name>`.
 | `goto <uid> [-n]` | Sends the whole path to the MUD at once, through the game plugin's movement callback when it has one. Commands the game plugin wants before a step, such as opening a door it knows is closed, go before that step's move. It uses the portal and recall exits unless `-n` (`--noportals`) is given, which sends a path of plain exits only, on foot, like `walkto -n`. See [goto compared with walkto](#goto-compared-with-walkto). |
 | `walkto <uid> [-n]` | Walks to the room one step at a time. Each step is sent after the previous one is confirmed. It uses the portal and recall exits (the exits from `*` and `**`) unless `-n` (`--noportals`) is given. |
 | `next [index] [-n]` | Walks to the next unvisited room of the last `find`, like `walkto` (portals and recalls unless `-n`). `next 3` walks to row 3 of the table and the next `next` goes to row 4; the rows are in the order the table showed, so after `find -s` the first is the nearest room. A plugin may set the list with `room.next.set`. It fails at the end of the list, with an index out of range, or before any `find`. |
-| `stop` | Stops the walk, keeping its target, cancels a `goto` whose path is still being searched, forgets the stored `goto` target, and ends a [movement a game plugin makes itself](#i-want-stop-to-end-a-movement-my-game-plugin-makes-itself). Fails when there is nothing to stop. |
-| `resume` | Carries on from the current room: the last `goto` when one is stored (the remaining path is sent at once, with or without portals as the `goto` was), else a stopped or stalled walk. It does nothing, and says so, when you are already in the target room. Fails when the current room is not known or there is nothing to resume. |
+| `stop` | Stops the walk, keeping its target, cancels a `goto` whose path is still being searched, stops the `goto` (`resume` can go on to it), and ends a [movement a game plugin makes itself](#i-want-stop-to-end-a-movement-my-game-plugin-makes-itself). Fails when there is nothing to stop. |
+| `resume` | Carries on from the current room: a `goto` that has not reached its target, stopped or not (the remaining path is sent at once, with or without portals as the `goto` was), else a stopped or stalled walk, else the [last destination](#the-last-destination). It does nothing, and says so, when you are already in the target room of a stopped or stalled `goto` or walk. Fails when the current room is not known, there is nothing to resume, or the last destination is no longer in the map. |
 | `where [uid]` | Shows the directions and cost of the path without moving. With no room it uses the last destination (see [the last destination](#the-last-destination)) and its `-n` option, and the reply names the room, such as `finding a path to C (the last destination)`. It fails when there is no last destination, or when that room is no longer in the map. |
 | `speedwalk <start> <target>` | Shows the compressed path between two stored rooms, such as `A to D, cost 3: 2ne`. Runs of plain directions are compressed (`3n2e`); a custom exit, such as `enter portal` or a portal or recall exit, is its own segment, and segments are joined with the proxy's command separator: `2n\|enter portal\|2es` (shown with `\|` here because the table uses the same character). It uses portals and recalls, like `where`. |
 | `showroom [uid]` | Shows a room (default the current room): name, area, terrain, coordinates, flags, details, note and exits. The details are one `key: value` line each, or `(none)`. |
@@ -143,13 +143,13 @@ A game plugin can import a whole map in batches with `map.batch.add`, in slices 
 
 `find`, `goto`, `where`, `speedwalk`, `walkto`, `next` and `resume` search the path in the background. Each answers at once with a line such as "finding a path to X", and its result (the table, the path, or "no path") comes as a separate line after the search.
 
-A walk only starts when you run `walkto` or `next` (or a plugin calls `walk.start`); a plugin starts the whole-path `goto` with `goto.start`; it never starts by itself. If the character ends up in a room the walk did not expect, the mapper finds a new path from there, up to 3 times, and then stops. A MUD disconnect stops a walk and clears the current room, until the game sends a room again. `stop` keeps the target so `resume` can continue.
+A walk only starts when you run `walkto` or `next` (or a plugin calls `walk.start`); a plugin starts the whole-path `goto` with `goto.start`; it never starts by itself. If the character ends up in a room the walk did not expect, the mapper finds a new path from there, up to 3 times, and then stops. A MUD disconnect stops a walk and clears the current room, until the game sends a room again. `stop` keeps the target of a walk or `goto` so `resume` can continue.
 
 Doors: when the MUD refuses a step because a door is closed, a game plugin can have the walk open it and try again, once per step. A door that will not open is avoided for the rest of that walk and the mapper finds a way around it, within the same reroute limit; with no way left the walk stops. The avoided exits are not saved in the map. Without a game plugin that reports refusals, a refused step stalls the walk as before.
 
 ### The last destination
 
-`goto`, `walkto` and `next` remember the room they were started for, with the `-n` option. `where` with no room uses it, and `resume` continues a goto (or a stopped walk) separately from it. After each case:
+`goto`, `walkto` and `next` remember the room they were started for, with the `-n` option. `where` with no room uses it. `resume` uses it when no `goto` or walk is unfinished. After each case:
 
 | Case | Last destination for `where` |
 | :--- | :--- |
@@ -169,11 +169,23 @@ Doors: when the MUD refuses a step because a door is closed, a game plugin can h
 
 The first sends `n` and `n`, the second answers `finding a path to C (the last destination)` and then `cost 2: n, n`.
 
+When nothing is unfinished and you are not in the last destination, `resume` sends the whole path there with the same `-n` option, and answers `finding a path to C (the last destination)`. It does this after a `walkto` or `next` too, as a `goto`, not a new walk. It does not while a walk is still searching its path or a game plugin is [moving the character itself](#i-want-stop-to-end-a-movement-my-game-plugin-makes-itself).
+
+### I want to go on after a stop
+
+```
+#bp.client.mapper.goto C -n
+#bp.client.mapper.stop
+#bp.client.mapper.resume
+```
+
+`stop` answers `goto to C stopped`, and `resume` searches from the room you are in now and sends the rest of the way, still with no portal or recall exit. The same three steps with `walkto` go on walking. When you stopped both a walk and a `goto`, `resume` takes the one started or restarted last. A `goto` stopped while its path was still being searched is resumed too.
+
 ### goto compared with walkto
 
 `goto` asks the game plugin for commands to send before each step of the path, such as opening a door the plugin knows is closed, and sends them before that step's move. A game plugin that only knows the current room's doors can in practice add commands to the first step; later steps go as before. A path with commands on later steps is sent in parts, each part going through the movement callback.
 
-`goto -n` sends a path with no exit from `*` or `**`, for a whole path on foot; if the only way is through a portal it answers `no path to <uid>` and sends nothing. `goto` still sends the path at once, so it cannot react to the MUD. A refused move in the middle cannot be retried or rerouted, and the reroute limit does not apply. A `goto` whose path has steps stores its target, with the portal and recall options it used; `resume` searches from where you are and sends the rest at once, and `stop` forgets the target. The target is cleared when you reach it, when you start a `walkto` or `next`, when you run `goto` again, and when the MUD disconnects. When a `goto` is typed while the path of an earlier one is still being searched, only the newest one is sent. A `goto` newer than a stopped walk wins `resume`; the `walk.restart` API still restarts the walk. Use `walkto` when the path may meet a door the game plugin does not know about.
+`goto -n` sends a path with no exit from `*` or `**`, for a whole path on foot; if the only way is through a portal it answers `no path to <uid>` and sends nothing. `goto` still sends the path at once, so it cannot react to the MUD. A refused move in the middle cannot be retried or rerouted, and the reroute limit does not apply. A `goto` whose path has steps stores its target, with the portal and recall options it used; `resume` searches from where you are and sends the rest at once, also after a `stop`. The target is forgotten when you reach it, when you start a `walkto` or `next`, when you run `goto` again, and when the MUD disconnects. If `resume` finds no path to a stopped `goto`, the target is kept for the next `resume`. When a `goto` is typed while the path of an earlier one is still being searched, only the newest one is sent. A `goto` newer than a stopped walk wins `resume`; the `walk.restart` API still restarts the walk. A `goto` that arrived does not come before an older unfinished walk. Use `walkto` when the path may meet a door the game plugin does not know about.
 
 A `goto` that sends a path with steps raises the `ev_plugins.client.mapper_goto_started` event with `target`, `start` (the room the path begins in), `walk_id` and `step_count`, so a plugin can react to a goto that another plugin started. It is raised for the `goto` command, the `goto.start` API and `resume` when it restarts a goto, once per goto that sends a path. It is not raised for no path, for already being in the target room, or when you moved during the search. The other mapper events are in the [mapper system](../claude/mapper_system.md#events) page.
 
@@ -583,4 +595,6 @@ Where this plugin deliberately differs from the old Aardwolf mapper:
 - `purgeroom` with no argument used to purge the current room. `purge -r` still requires a uid, because purge is destructive.
 - `showroom` shows the room's details. The old "Ignore Exits Mismatch" field is the `ignoreexits` flag in the flags line.
 - A room's note on entry stays a one-line `Note:`.
+- After a `goto` that found no path, `resume` tries that room again, as it is the last destination `where` uses.
+- An unfinished walk comes before a later `goto` that arrived, so `resume` restarts the walk instead of going to the last destination.
 - The old `find` was unlimited. It is limited by the `find_limit` setting (default 50, 0 for no limit).

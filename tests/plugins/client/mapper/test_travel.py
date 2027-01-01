@@ -168,7 +168,7 @@ def test_goto_and_plugin_movement(test_map: Harness) -> None:
     p._api_room_current_set("A")
     p._api_goto_start("C")
     _set(test_map)
-    assert _stop(test_map).message == ["goto to C cleared", f"{LABEL} stopped"]
+    assert _stop(test_map).message == ["goto to C stopped", f"{LABEL} stopped"]
     assert _stopped(test_map) == [_args({GAME: LABEL}, goto="C")]
 
 

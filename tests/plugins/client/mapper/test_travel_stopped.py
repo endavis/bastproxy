@@ -151,7 +151,7 @@ def test_stop_with_a_goto_and_a_walk(test_map: Harness) -> None:
 @pytest.mark.parametrize(
     ("start", "expected", "lines"),
     [
-        ("_api_goto_start", _args(goto="C"), ["goto to C cleared"]),
+        ("_api_goto_start", _args(goto="C"), ["goto to C stopped"]),
         ("_api_walk_start", _args(walk="C"), ["walk stopped"]),
     ],
 )
@@ -294,7 +294,7 @@ def test_stop_without_a_listener_sends_nothing(test_map: Harness) -> None:
     p._api_walk_start("C")
     p._api_goto_start("D")
     test_map.mud.clear()
-    assert _stop(test_map).message == ["walk stopped", "goto to D cleared"]
+    assert _stop(test_map).message == ["walk stopped", "goto to D stopped"]
     assert test_map.mud == []
 
 
