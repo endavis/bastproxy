@@ -169,6 +169,9 @@ def harness(tmp_path: Path) -> Iterator[Harness]:
     plugin._unload_token = 0
     plugin.movement_callbacks = {}
     plugin.step_callbacks = {}
+    plugin.hold_callbacks = {}
+    plugin._hold = None
+    plugin._hold_id = 0
     plugin.preference_callbacks = {}
     plugin.extra_callbacks = {}
     plugin.marker_callbacks = {}

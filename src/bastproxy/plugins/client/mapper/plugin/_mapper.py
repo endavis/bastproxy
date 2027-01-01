@@ -13,9 +13,10 @@ import json
 import logging
 import re
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 # Project
@@ -175,9 +176,9 @@ EVENTS: dict[str, tuple[str, dict[str, str]]] = {
         "stop request or walk.clear",
         {
             "goto": "the target of a goto that sent its path and has not arrived, or None",
-            "goto_search": "the target of a goto still searching its path, or None",
+            "goto_search": "the target of a goto still searching its path or held, or None",
             "walk": "the target of a walk with a step sent, or None",
-            "walk_search": "the target of a walk still searching a path, or None",
+            "walk_search": "the target of a walk still searching a path or held, or None",
             "reason": "stopped, or the reason given to walk.clear",
             "plugins": "{plugin_id: label} of the plugin movements stopped, {} when none",
         },
@@ -241,6 +242,21 @@ def _link_go_lines(lines: list[str], uids: list[str]) -> list[str]:
     return out
 
 
+@dataclass
+class _Hold:
+    """A new goto or walk a game plugin was asked about and may hold (#1237)."""
+
+    hold_id: int
+    owner_id: str
+    kind: Literal["goto", "walk"]
+    target: str
+    # the client is told when the request fails or is dropped by an unload
+    report: bool
+    start: Callable[[], None]
+    # True once the callback answered True
+    waiting: bool = False
+
+
 class MapperPlugin(BasePlugin):
     """a plugin that stores the map, finds paths and walks them."""
 
@@ -284,6 +300,10 @@ class MapperPlugin(BasePlugin):
         self.local_rooms: frozenset[str] = frozenset()
         self.local_areas: dict[str, str] = {}
         self.step_callbacks: dict[str, Callable[[dict[str, Any]], list[str]]] = {}
+        # asked about each new goto and walk; the request held now and the last id (#1237)
+        self.hold_callbacks: dict[str, Callable[[dict[str, Any]], bool]] = {}
+        self._hold: _Hold | None = None
+        self._hold_id = 0
         self.preference_callbacks: dict[str, Callable[[dict[str, Any]], bool]] = {}
         self.extra_callbacks: dict[
             str, Callable[[dict[str, Any]], Callable[[str], Any] | None]
@@ -302,7 +322,8 @@ class MapperPlugin(BasePlugin):
 
     @RegisterPluginHook("uninitialize")
     def _phook_mapper_uninitialize(self) -> None:
-        """Drop the results of searches still running."""
+        """Drop the results of searches still running and a held goto or walk."""
+        self._hold = None
         self._search_token += 1
         self._unload_token += 1
 
@@ -1632,6 +1653,64 @@ class MapperPlugin(BasePlugin):
         """
         return self.travels.pop(owner_id, None) is not None
 
+    @AddAPI("travel.hold.register", description="register the callback that may hold a new run")
+    def _api_travel_hold_register(
+        self, owner_id: str, callback: Callable[[dict[str, Any]], bool]
+    ) -> None:
+        """Register the callback that is asked about each new goto and walk.
+
+        @Yowner_id@w   = the plugin id
+        @Ycallback@w   = ``callback(request) -> bool``, ``request`` being ``{"hold_id": int,
+                         "kind": "goto" or "walk", "target": uid}``. True holds the request
+                         until ``travel.hold.finish``; False searches its path at once, as a
+                         callback that raises or returns anything else does.
+
+        It is asked before the path is searched, by the commands, ``resume``, the web requests,
+        ``goto.start``, ``walk.start`` and ``walk.restart``, not for a reroute or a detour.
+        The mapper has no timeout for a held request. A newer goto or walk, ``stop``,
+        ``walk.clear`` (a held walk only), a MUD disconnect and unregistering drop it.
+
+        The most recent registration is the active one.
+        """
+        self._register(self.hold_callbacks, "hold", owner_id, callback)
+
+    @AddAPI("travel.hold.unregister", description="remove a hold callback")
+    def _api_travel_hold_unregister(self, owner_id: str) -> None:
+        """Remove the hold callback of an owner and drop a goto or walk it holds.
+
+        A dropped walk raises walk_failed with the reason ``hold ended``. The client is told
+        for a goto and for a walk from a command or web request.
+        """
+        self.hold_callbacks.pop(owner_id, None)
+        hold = self._hold
+        if hold is not None and hold.owner_id == owner_id:
+            self._hold = None
+            self._hold_drop(hold, "hold ended", tell=hold.report)
+
+    @AddAPI("travel.hold.finish", description="release or drop a held goto or walk")
+    def _api_travel_hold_finish(self, owner_id: str, hold_id: int, go: bool = True) -> bool:
+        """End a hold.
+
+        @Yowner_id@w   = the plugin id that holds the request
+        @Yhold_id@w    = the ``hold_id`` the callback got
+        @Ygo@w         = True, the default, searches the path from the current room now;
+                         False drops the request
+
+        A dropped walk raises walk_failed with the reason ``dropped``; a dropped goto says
+        nothing. Returns True when it ended the hold, and False for another owner, an id that
+        is no longer held and a second call. When the current room is not known at release,
+        a goto tells the client and a walk stops with walk_failed, ``current room unknown``.
+        """
+        hold = self._hold
+        if hold is None or hold.owner_id != owner_id or hold.hold_id != hold_id:
+            return False
+        self._hold = None
+        if go:
+            hold.start()
+        else:
+            self._hold_drop(hold, "dropped", tell=False)
+        return True
+
     def _room_markers(self, room: dict[str, Any]) -> list[str]:
         """Ask the marker callback for a room's markers; a bad callback gives none."""
         callback = self._active(self.marker_callbacks)
@@ -1721,10 +1800,12 @@ class MapperPlugin(BasePlugin):
             self.room_actions.unregister(owner)
             self.runs.drop(owner)
             self.travels.pop(owner, None)
+            self._api_travel_hold_unregister(owner)
 
     @RegisterToEvent(event_name="ev_libs.net.mud_muddisconnect")
     def _eventcb_disconnect(self) -> None:
         """The MUD connection closed: stop the walk and goto, forget the room and withdraw it."""
+        self._hold = None
         self._halt_walk("disconnected")
         self._cancel_goto_search()
         self.goto_target = None
@@ -2061,6 +2142,8 @@ class MapperPlugin(BasePlugin):
         target = self.walk.target
         if not self.walk.stop():
             return False
+        if self._hold is not None and self._hold.kind == "walk" and self._hold.waiting:
+            self._hold = None
         self._fail(target, reason)
         return True
 
@@ -2162,6 +2245,96 @@ class MapperPlugin(BasePlugin):
             self.walk.stop()
             self._fail(target, "blocked exit")
 
+    def _hold_ask(
+        self,
+        kind: Literal["goto", "walk"],
+        target: str,
+        report: bool,
+        start: Callable[[], None],
+        wait: Callable[[], None] | None = None,
+    ) -> None:
+        """Ask the hold callback about a new goto or walk, else call ``start`` at once.
+
+        ``wait`` is called when the request is held. The callback and the event handlers may
+        finish, stop or replace the request; nothing more is done with it then.
+        """
+        if not self.hold_callbacks:
+            start()
+            return
+        owner_id, callback = next(reversed(self.hold_callbacks.items()))
+        self._hold_id += 1
+        hold = _Hold(self._hold_id, owner_id, kind, target, report, start)
+        old, self._hold = self._hold, hold
+        if kind == "walk":
+            # a goto still searching could send its path while the walk is held
+            self._cancel_goto_search()
+        if old is not None and old.kind == "walk" and old.waiting:
+            self.walk.stop()
+            if kind == "goto":
+                self._fail(old.target, "replaced")
+        if self._hold is not hold:
+            return
+        held = False
+        try:
+            answer: Any = callback({"hold_id": hold.hold_id, "kind": kind, "target": target})
+            if not isinstance(answer, bool):
+                raise TypeError("the hold callback must return a bool")
+            held = answer
+        except Exception:
+            log_to(
+                [self.plugin_id],
+                logging.ERROR,
+                "hold callback failed, searching the path now",
+                exc_info=True,
+            )
+        if self._hold is not hold:
+            return
+        if held:
+            hold.waiting = True
+            if wait is not None:
+                wait()
+        else:
+            self._hold = None
+            start()
+
+    def _hold_drop(self, hold: _Hold, reason: str, *, tell: bool) -> None:
+        """Drop a request already taken out of ``_hold``; nothing is sent.
+
+        A walk not yet waiting is still in its callback, so the walk before it is left alone.
+        """
+        if hold.kind == "goto":
+            self._cancel_goto_search()
+            if tell:
+                self._tell([f"not going to {hold.target}: {reason}"])
+            return
+        if hold.waiting:
+            self.walk.stop()
+        self._fail(hold.target, reason, reported=tell)
+        if tell:
+            self._tell([f"could not walk to {hold.target}: {reason}"])
+
+    def _walk_wait(self, target: str, portals: bool, recalls: bool) -> None:
+        """Show a held walk as searching, so that arrivals send nothing."""
+        self._search_token += 1
+        self.walk.searching(target, self.current_room or "", portals=portals, recalls=recalls)
+
+    def _walk_launch(
+        self, target: str, mode: str, report: bool, portals: bool, recalls: bool
+    ) -> None:
+        """Search the path of a new or restarted walk from the current room."""
+        start = self.current_room
+        if start is None:
+            # only after a hold: keep the target, so that the walk can be resumed
+            self._walk_wait(target, portals, recalls)
+            self.walk.stop()
+            self._fail(target, "current room unknown", reported=report)
+            if report:
+                self._tell([f"could not walk to {target}: current room unknown"])
+            return
+        self._walk_id += 1
+        self.walk.unblock_all()
+        self._begin_walk(target, start, mode, report, portals=portals, recalls=recalls)
+
     def _begin_walk(
         self,
         target: str,
@@ -2245,38 +2418,39 @@ class MapperPlugin(BasePlugin):
     def _start_walk(
         self, target: str, report: bool, *, portals: bool = True, recalls: bool = True
     ) -> bool:
-        """Start the search for a walk from the current room."""
-        start = self.current_room
-        if start is None:
+        """Start a walk from the current room: search its path now, or when it is released."""
+        if self.current_room is None:
             self._fail(target, "current room unknown")
             return False
         self.goto_target = None
         self.stopped_goto = None
         self.last_destination = GotoTarget(target, portals, recalls)
-        self._walk_id += 1
-        self.walk.unblock_all()
-        self._begin_walk(target, start, "start", report, portals=portals, recalls=recalls)
+        self._hold_ask(
+            "walk",
+            target,
+            report,
+            partial(self._walk_launch, target, "start", report, portals, recalls),
+            partial(self._walk_wait, target, portals, recalls),
+        )
         return True
 
-    def _restart_walk(self, report: bool) -> bool:
-        """Start the search for resuming a stopped walk."""
+    def _restart_walk(self, report: bool, *, stalled: bool = False) -> bool:
+        """Start the search for resuming a stopped walk, with ``stalled`` also a walking one."""
         target = self.walk.target
-        if not self.walk.can_restart() or target is None:
+        ready = self.walk.can_resume() if stalled else self.walk.can_restart()
+        if not ready or target is None:
             return False
-        start = self.current_room
-        if start is None:
+        if self.current_room is None:
             self._fail(target, "current room unknown")
             return False
         self.stopped_goto = None
-        self._walk_id += 1
-        self.walk.unblock_all()
-        self._begin_walk(
+        portals, recalls = self.walk.portals, self.walk.recalls
+        self._hold_ask(
+            "walk",
             target,
-            start,
-            "restart",
             report,
-            portals=self.walk.portals,
-            recalls=self.walk.recalls,
+            partial(self._walk_launch, target, "restart", report, portals, recalls),
+            partial(self._walk_wait, target, portals, recalls),
         )
         return True
 
@@ -2295,6 +2469,9 @@ class MapperPlugin(BasePlugin):
         found, and walk_failed with the reason ``no path`` when there is none. Each step is
         sent when the previous one is confirmed by room.current.set. This function returns
         False, raising walk_failed, when the current room is not known.
+
+        A plugin registered with travel.hold.register may hold the walk first. This function
+        still returns True; the walk is ``searching`` and the path is searched on release.
         """
         return self._start_walk(target, False, portals=portals, recalls=recalls)
 
@@ -2304,7 +2481,7 @@ class MapperPlugin(BasePlugin):
 
         Like walk.start, this returns True once the search has started and reports a missing
         path later as walk_failed. It returns False when no walk is stopped or the current
-        room is not known.
+        room is not known. Like walk.start, the walk may be held first.
         """
         return self._restart_walk(False)
 
@@ -2562,20 +2739,35 @@ class MapperPlugin(BasePlugin):
         return f"finding a path to {uid}"
 
     def _goto_search(self, uid: str, *, portals: bool, recalls: bool) -> str:
-        """Search a goto path from the current room; return the reply, empty when unknown."""
+        """Start a goto from the current room; return the reply, empty when unknown.
+
+        Its path is searched now, or when a plugin that holds it releases it.
+        """
         if self.current_room is None:
             return ""
         self._goto_seq += 1
         self._goto_pending = uid
+        self._hold_ask(
+            "goto", uid, True, partial(self._goto_launch, self._goto_seq, uid, portals, recalls)
+        )
+        return f"finding a path to {uid}"
+
+    def _goto_launch(self, seq: int, uid: str, portals: bool, recalls: bool) -> None:
+        """Search a goto path from the current room."""
+        start = self.current_room
+        if start is None:
+            # only after a hold
+            self._goto_pending = None
+            self._tell([f"not going to {uid}: the current room is not known"])
+            return
         self._search(
-            self.current_room,
+            start,
             uid,
-            partial(self._goto_done, self._goto_seq, self.current_room, uid, portals, recalls),
+            partial(self._goto_done, seq, start, uid, portals, recalls),
             "path",
             portals=portals,
             recalls=recalls,
         )
-        return f"finding a path to {uid}"
 
     @AddParser(description="send the whole path to a room at once")
     @AddArgument("uid", help="the room uid")
@@ -2607,16 +2799,27 @@ class MapperPlugin(BasePlugin):
         goto target, and once the search has started it replaces a stopped goto. A newer
         goto, ``stop`` or a MUD disconnect before the search ends drops its path: only
         the newest goto sends.
+
+        A plugin registered with travel.hold.register may hold the goto first. This function
+        still returns True, and the path is searched from the room of the release.
         """
         self.goto_target = None
-        started = bool(self._goto_search(uid, portals=portals, recalls=recalls))
-        if started:
-            self.stopped_goto = None
-            self.last_destination = GotoTarget(uid, portals, recalls)
-        return started
+        if self.current_room is None:
+            return False
+        # set first: stop needs them while the goto is held, and a newer request made by the
+        # hold callback must not be overwritten
+        self.stopped_goto = None
+        self.last_destination = GotoTarget(uid, portals, recalls)
+        self._goto_search(uid, portals=portals, recalls=recalls)
+        return True
 
     def _cancel_goto_search(self) -> str | None:
-        """Make a goto search still running drop its result; return its target, if any."""
+        """Make a goto search still running drop its result; return its target, if any.
+
+        A held goto has not searched yet; it is dropped too.
+        """
+        if self._hold is not None and self._hold.kind == "goto":
+            self._hold = None
         running = self._goto_pending
         self._goto_seq += 1
         self._goto_pending = None
@@ -2744,9 +2947,7 @@ class MapperPlugin(BasePlugin):
             if self.current_room == target:
                 self.walk.finish()
                 return CommandResult(True, [f"already in {target}, nothing to resume"])
-            if self.walk.state == WALKING:
-                self.walk.stop()
-            if self._restart_walk(True):
+            if self._restart_walk(True, stalled=True):
                 return CommandResult(True, [f"finding a path to {target}"])
         success, line = self._resume_last_destination()
         return CommandResult(success, [line])
@@ -2782,6 +2983,8 @@ class MapperPlugin(BasePlugin):
         # taken first, so a travel.clear from a walk_failed handler cannot take one out of the
         # reply, and a travel.set from a handler is a new movement that is kept
         travels, self.travels = self.travels, {}
+        # before any event, so that a late release finds nothing and a new request is kept
+        self._hold = None
         self.runs.stopped()
         goto = self.goto_target
         state, target = self.walk.state, self.walk.target
