@@ -61,7 +61,7 @@ def _stopped(h: Harness) -> list[dict[str, Any]]:
 def _args(plugins: dict[str, str] | None = None, **targets: str) -> dict[str, Any]:
     """The event arguments expected: every key present, the reason ``stopped``."""
     empty: dict[str, Any] = {"goto": None, "goto_search": None, "walk": None, "walk_search": None}
-    return {**empty, "reason": "stopped", "plugins": plugins or {}, **targets}
+    return {**empty, "reason": "stopped", "plugins": plugins or {}, "game_run": False, **targets}
 
 
 def _listen(h: Harness, event: str, callback: Any) -> None:
