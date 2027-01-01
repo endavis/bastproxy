@@ -219,9 +219,9 @@ Every argument is always present:
 | Argument | Value |
 | :--- | :--- |
 | `goto` | The target of a goto that sent its path and has not reached its target, also when it was blocked on the way, else None |
-| `goto_search` | The target of a goto whose path was still being searched, else None |
+| `goto_search` | The target of a goto whose path was still being searched or held, else None |
 | `walk` | The target of a walk with a step sent, also when it stalled, else None |
-| `walk_search` | The target of a walk that was searching a path (a start, a restart, a reroute or a detour), else None |
+| `walk_search` | The target of a walk that was searching a path (a start, a restart, a reroute or a detour) or held, else None |
 | `reason` | `stopped` for the `stop` command and the web request, otherwise the reason given to `walk.clear` |
 | `plugins` | `{plugin_id: label}` of the movements plugins were making themselves, `{}` when none |
 
@@ -302,6 +302,68 @@ What else happens to a recorded movement:
 | Your plugin unloads, or the MUD disconnects | Dropped, no event |
 
 Do not call `travel.clear` for a typed `stop` from a handler of the `commands_args_modify` event: that event is raised before the command runs, so `stop` would answer that there is nothing to stop. Leave `stop` to the `travel_stopped` handler, which the web request `stop` needs anyway.
+
+### I want my game plugin to stop the old run before a new one starts
+
+A path is searched from the room you are in when the `goto` or walk starts. While the game still runs the commands of an older one, that room is already wrong when the path is sent. A game plugin can hold the new request, stop the old run and then release it. The mapper reads the current room at the release and searches from there.
+
+| API | What it does |
+| :--- | :--- |
+| `travel.hold.register(owner_id, callback)` | Asks `callback(request) -> bool` about each new goto or walk, before the path is searched. `request` is `{"hold_id": int, "kind": "goto" or "walk", "target": uid}`. True holds it. False searches at once, and so does a callback that raises or returns anything else, with an error in the log |
+| `travel.hold.unregister(owner_id)` | Removes the callback and drops a request it holds |
+| `travel.hold.finish(owner_id, hold_id, go=True)` | With `go` True the path is searched now; with False the request is dropped. Returns True when it ended the hold, and False for another owner, an id that is no longer held and a second call |
+
+The callback is asked once for each of these: `goto`, `walkto`, `next`, `resume`, the web requests `goto` and `walkto`, and the APIs `goto.start`, `walk.start` and `walk.restart`. A reroute or a detour of a walk is not asked.
+
+```python
+@RegisterPluginHook("after_load")
+def _phook_hold(self) -> None:
+    """Ask to see each new goto and walk before its path is searched."""
+    self.api("plugins.client.mapper:travel.hold.register")(self.plugin_id, self._hold_run)
+
+def _hold_run(self, request: dict[str, Any]) -> bool:
+    """Hold a new goto or walk while the game still runs the old one."""
+    if not self._running:
+        return False
+    if request["kind"] == "goto":
+        self._halt("a new goto")  # or the old walk sends its next step
+    waiting, self._hold_id = self._hold_id is not None, request["hold_id"]
+    if not waiting:
+        self._send_to_mud("stop")
+    return True
+
+def _run_stopped(self) -> None:
+    """The game answered the stop, or your own timeout ran out: search from here."""
+    self._running = False
+    hold_id, self._hold_id = self._hold_id, None
+    if hold_id is not None:
+        self.api("plugins.client.mapper:travel.hold.finish")(self.plugin_id, hold_id)
+```
+
+`_halt` and `_halting` are as in [clearing the game's queue](#i-want-my-game-plugin-to-clear-the-games-queue-when-the-user-stops). `_send_to_mud`, `_run_stopped`, `_running` and `_hold_id` are your plugin's own: `_running` says whether the game is still running an older path, `_hold_id` starts as None, and both are set up in your plugin's `__init__` hook. List `plugins.client.mapper` in `PLUGIN_DEPENDENCIES`.
+
+The mapper has no timeout for a held request, so your plugin needs its own: call `_run_stopped` from it. Do not start a goto or walk from the callback; it would replace the request you are being asked about.
+
+While a request is held:
+
+| Case | Result |
+| :--- | :--- |
+| The command, web request or API that started it | Answers as usual: `finding a path to X`, `ok` or True |
+| Events | None is raised at the hold, except for a held walk that a goto replaces |
+| A held walk | `walk.get` shows it as `searching` with the new target, and arrivals send nothing |
+| A held goto | An older walk goes on and sends its steps unless you call `walk.clear`, which leaves the held goto |
+| A newer goto or walk | Replaces the held one. A goto that replaces a held walk raises `walk_failed`, reason `replaced` |
+| A new walk while a goto is still searching its path | With a callback registered, that goto is cancelled |
+| `stop`, typed or from a web client | Ends it like a search, and `resume` can go on |
+| `walk.clear` | Ends a held walk |
+| A MUD disconnect | Dropped, nothing is sent |
+| `finish` with `go` False | Dropped. A goto says nothing; a walk raises `walk_failed`, reason `dropped` |
+| Your plugin unregisters or unloads | Dropped. A walk raises `walk_failed`, reason `hold ended`, and the client is told for a goto and for a walk from a command or web request |
+| The current room is not known at the release | A goto tells the client; a walk stops with `walk_failed`, reason `current room unknown` |
+| You are in the target room at the release | A goto says `already there`; a walk is started with no steps and is done |
+| Several plugins register | Only the newest is asked; a request already held stays with its owner |
+
+A held run counts as one [run](#i-want-to-know-when-a-run-starts), when its path is sent.
 
 ## Web pages
 
