@@ -79,7 +79,7 @@ def test_both_providers_are_json_and_owned_by_the_plugin(providers: Providers) -
         assert route.provider is not None
         assert route.provider.kind == "json"
         assert route.provider.topic == f"client.mapper.{name}"
-    assert providers.harness.plugin.web_providers == {"room", "local", "area"}
+    assert providers.harness.plugin.web_providers == {"room", "local", "area", "run"}
 
 
 def test_a_refused_provider_is_never_raised(harness: Harness) -> None:

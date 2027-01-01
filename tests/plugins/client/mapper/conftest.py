@@ -10,6 +10,7 @@ import pytest
 
 from bastproxy.plugins.client.mapper.libs._graph import Exit, MapGraph
 from bastproxy.plugins.client.mapper.libs._roomactions import RoomActions
+from bastproxy.plugins.client.mapper.libs._runs import Runs
 from bastproxy.plugins.client.mapper.libs._schema import TABLES
 from bastproxy.plugins.client.mapper.libs._store import MapStore
 from bastproxy.plugins.client.mapper.libs._walk import Walk
@@ -153,6 +154,7 @@ def harness(tmp_path: Path) -> Iterator[Harness]:
     plugin.room_actions = RoomActions()
     plugin.walk = Walk()
     plugin.goto_target = None
+    plugin.runs = Runs()
     plugin.last_destination = None
     plugin._walk_id = 0
     plugin._goto_seq = 0
