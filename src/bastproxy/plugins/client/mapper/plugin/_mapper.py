@@ -172,8 +172,8 @@ EVENTS: dict[str, tuple[str, dict[str, str]]] = {
         },
     ),
     "travel_stopped": (
-        "a goto, a walk or a plugin's own movement was stopped by the stop command, the web "
-        "stop request or walk.clear",
+        "a goto, a walk, a run the game reports or a plugin's own movement was stopped by the "
+        "stop command, the web stop request or walk.clear",
         {
             "goto": "the target of a goto that sent its path and has not arrived, or None",
             "goto_search": "the target of a goto still searching its path or held, or None",
@@ -181,6 +181,8 @@ EVENTS: dict[str, tuple[str, dict[str, str]]] = {
             "walk_search": "the target of a walk still searching a path or held, or None",
             "reason": "stopped, or the reason given to walk.clear",
             "plugins": "{plugin_id: label} of the plugin movements stopped, {} when none",
+            "game_run": "True when a plugin reported the character as running at the stop "
+            "command or web request",
         },
     ),
 }
@@ -1576,6 +1578,9 @@ class MapperPlugin(BasePlugin):
         goto or walk. Unloading the owner, or a MUD disconnect, drops its report and raises
         nothing.
 
+        While any plugin reports running, ``stop`` and the web request ``stop`` have something
+        to stop. They do not change the report, so send False when the game stops.
+
         While a plugin has registered with ``goto.end.register``, every start between a goto's
         start and its end is part of that goto, and starts during a walk are part of the walk.
         """
@@ -2156,6 +2161,7 @@ class MapperPlugin(BasePlugin):
         walk: str | None = None,
         walk_search: str | None = None,
         plugins: dict[str, str] | None = None,
+        game_run: bool = False,
     ) -> None:
         """Raise travel_stopped with what was stopped."""
         self._raise(
@@ -2166,6 +2172,7 @@ class MapperPlugin(BasePlugin):
             walk_search=walk_search,
             reason=reason,
             plugins=plugins or {},
+            game_run=game_run,
         )
 
     def _pre_step_commands(self, step: Exit) -> list[str]:
@@ -2521,7 +2528,8 @@ class MapperPlugin(BasePlugin):
         """Stop an active walk. walk.restart can resume it.
 
         This function returns True when a walk was active, raising walk_failed and then
-        travel_stopped, both with the reason.
+        travel_stopped, both with the reason. A run the game reports is not stopped, so
+        ``game_run`` is False.
         """
         state, target = self.walk.state, self.walk.target
         if not self._halt_walk(reason):
@@ -2975,7 +2983,8 @@ class MapperPlugin(BasePlugin):
     def _stop_lines(self) -> list[str]:
         """Stop the walk, the goto and any plugin movement; the lines say what was stopped.
 
-        A stopped goto is kept for resume.
+        A stopped goto is kept for resume. A run the game reports also counts as something to
+        stop, and the report is left as it is.
 
         Raises travel_stopped once, after everything is cleared, when anything was stopped.
         """
@@ -2983,6 +2992,8 @@ class MapperPlugin(BasePlugin):
         # taken first, so a travel.clear from a walk_failed handler cannot take one out of the
         # reply, and a travel.set from a handler is a new movement that is kept
         travels, self.travels = self.travels, {}
+        # read first too: a walk_failed handler may change the report
+        game_run = self.runs.running
         # before any event, so that a late release finds nothing and a new request is kept
         self._hold = None
         self.runs.stopped()
@@ -3005,6 +3016,8 @@ class MapperPlugin(BasePlugin):
             self.goto_target = None
             lines.append(f"goto to {goto.target} stopped")
         lines.extend(f"{label} stopped" for label in travels.values())
+        if not lines and game_run:
+            lines.append("run stopped")
         if lines:
             self._travel_stopped(
                 "stopped",
@@ -3013,12 +3026,16 @@ class MapperPlugin(BasePlugin):
                 walk=target if walked and state == WALKING else None,
                 walk_search=target if walked and state == SEARCHING else None,
                 plugins=travels,
+                game_run=game_run,
             )
         return lines
 
-    @AddParser(description="stop the walk, the goto and any movement a plugin makes itself")
+    @AddParser(
+        description="stop the walk, the goto, a run the game reports and any movement a plugin "
+        "makes itself"
+    )
     def _command_stop(self) -> CommandResult:
-        """Stop the walk, the goto and any plugin movement; resume can go on."""
+        """Stop the walk, the goto, a reported run and any plugin movement; resume can go on."""
         lines = self._stop_lines()
         if lines:
             escape = self.api("plugins.core.colors:colorcode.escape")

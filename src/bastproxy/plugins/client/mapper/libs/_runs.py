@@ -76,6 +76,11 @@ class Runs:
         """Stop waiting for the end of a goto."""
         self._goto = None
 
+    @property
+    def running(self) -> bool:
+        """True while any owner reports running."""
+        return bool(self._running)
+
     def _under_way(self, walking: bool) -> bool:
         """True while running reports belong to the goto or walk that is under way."""
         return self._goto is not None or (bool(self._reporters) and self._walk and walking)

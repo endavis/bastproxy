@@ -97,3 +97,17 @@ def test_drop_and_clear_report_nothing_and_the_next_start_is_new() -> None:
     assert runs.id == second
     assert runs.set_running(GAME, True, moving=False) is True
     assert runs.id != second
+
+
+def test_running_follows_the_game_reports() -> None:
+    runs = Runs()
+    assert runs.running is False
+    runs.set_running(GAME, True, moving=False)
+    assert runs.running is True
+    runs.stopped()
+    assert runs.running is True
+    runs.drop(GAME)
+    assert runs.running is False
+    runs.set_running(GAME, True, moving=False)
+    runs.clear_running()
+    assert runs.running is False
