@@ -28,6 +28,7 @@ jobs:
     needs: test
     if: ${{ always() && needs.test.result == 'failure' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       issues: write

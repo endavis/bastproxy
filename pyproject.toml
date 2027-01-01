@@ -57,35 +57,35 @@ dev = [
     "doit>=0.36.0",
     "pytest>=9.2.0",
     "pytest-cov>=5.0",
-    "pytest-xdist>=3.5",
+    "pytest-xdist>=3.9.0",
     "pytest-asyncio>=0.21.0",
-    "ruff>=0.17.6",
-    "mypy>=2.4.1",
+    "ruff>=0.17.8",
+    "mypy>=2.5.0",
     "pre-commit>=4.7.0",
-    "mkdocs-material>=9.8.2",
+    "mkdocs-material>=9.8.3",
     "mkdocstrings[python]>=1.0.8",
-    "pymdown-extensions>=13.1.2",
+    "griffe>=2.4.0",
+    "pymdown-extensions>=14.0.1",
     "codespell>=2.4.3",
     "rich>=13.0",
-    "pyproject-fmt>=2.31.4",
-    "commitizen>=4.20.1",
+    "pyproject-fmt>=2.31.6",
+    "commitizen>=4.21.1",
     "bandit>=1.7.0",
     "pyright>=1.1.414",
-    "pyyaml>=6.0.4",
-    "types-pyyaml>=6.0.12.20261206",
+    "pyyaml>=6.0.5",
+    "types-pyyaml>=6.0.12.20261223",
     "vulture>=2.11",
     "radon>=6.0",
-    "griffe>=0.40",
     "pytest-benchmark>=5.3.1",
     "mutmut>=3.10.0",
-    "hypothesis>=6.170.33",
+    "hypothesis>=6.177.3",
     "jsonschema>=4.26.0",
 ]
 security = [
     "pip-audit>=2.10.1",
     "bandit>=1.7",
-    "pip>=26.3",
-    "pip-licenses>=6.0.1",
+    "pip>=26.3.1",
+    "pip-licenses>=6.0.2",
     "cyclonedx-bom>=9.0.2",
 ]
 
@@ -106,24 +106,21 @@ packages = ["src/bastproxy"]
 "src/bastproxy/libs/py.typed" = "bastproxy/libs/py.typed"
 "src/bastproxy/plugins/py.typed" = "bastproxy/plugins/py.typed"
 
-[tool.hatch.build]
-exclude = [
-    "/tests",
-    "/teststuff",
-    "/data",
-    "/evennia",
-    "/devconfig",
-    "/info",
-    "/tmp",
-    "/scripts",
-    "/.github",
-    "/.devcontainer",
-    "/.vscode",
+# Anchored paths: a bare "README.md" would also match one nested elsewhere (#1525).
+# Add a path here for any other file your project's source distribution needs.
+# The generated src/bastproxy/_version.py is added by [tool.hatch.build.hooks.vcs].
+[tool.hatch.build.targets.sdist]
+include = [
+  "/src/bastproxy",
+  "/README.md",
+  "/LICENSE",
+  "/CHANGELOG.md",
+  "/pyproject.toml",
 ]
 
 [tool.hatch.version]
 source = "vcs"
-tag-pattern = "^(?:v|d)(?P<version>.+)$"
+tag-pattern = "^v(?P<version>.+)$"
 fallback-version = "0.0.0"
 
 [tool.hatch.build.hooks.vcs]
@@ -335,6 +332,12 @@ directory = "tmp/htmlcov"
 
 [tool.coverage.xml]
 output = "tmp/coverage.xml"
+
+# The gate over the package alone (#1527), run by tools/package_coverage.py after the
+# combined run above. Its own table: coverage warns about unknown keys under
+# [tool.coverage.*]. A project that sets none gets 80.
+[tool.package_coverage]
+fail_under = 90
 
 [tool.bandit]
 # Anchored `<name>/*`: bandit also substring-matches entries, so a bare `docs` skipped

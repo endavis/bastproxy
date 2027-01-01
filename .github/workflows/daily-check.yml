@@ -16,6 +16,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       BASTPROXY_HOME: ${{ github.workspace }}/tmp/bastproxy_home
 
