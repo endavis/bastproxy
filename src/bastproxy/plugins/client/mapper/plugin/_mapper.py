@@ -633,9 +633,12 @@ class MapperPlugin(BasePlugin):
         """
         return self.runs.as_dict()
 
-    def _run_started(self) -> None:
-        """The mapper is sending a path: count a new run and tell the clients."""
-        self.runs.started()
+    def _run_started(self, goto: int | None = None) -> None:
+        """The mapper is sending a path: count a new run and tell the clients.
+
+        ``goto`` is the ``walk_id`` of a goto, None for a walk.
+        """
+        self.runs.started(goto)
         self._provider_changed("run")
 
     def _provider_changed(self, name: str) -> None:
@@ -1527,12 +1530,46 @@ class MapperPlugin(BasePlugin):
         False for a repeat, a stop, and a start the mapper already counted as part of its own
         goto or walk. Unloading the owner, or a MUD disconnect, drops its report and raises
         nothing.
+
+        While a plugin has registered with ``goto.end.register``, every start between a goto's
+        start and its end is part of that goto, and starts during a walk are part of the walk.
         """
-        moving = self.goto_target is not None or self.walk.state in (SEARCHING, WALKING)
-        if not self.runs.set_running(owner_id, running, moving=moving):
+        walking = self.walk.state in (SEARCHING, WALKING)
+        moving = self.goto_target is not None or walking
+        if not self.runs.set_running(owner_id, running, moving=moving, walking=walking):
             return False
         self._provider_changed("run")
         return True
+
+    @AddAPI("goto.end.register", description="register that a plugin reports the end of each goto")
+    def _api_goto_end_register(self, owner_id: str) -> None:
+        """Register that a plugin reports the end of every goto sent from now on.
+
+        @Yowner_id@w   = the plugin id
+
+        A goto is then one run, however many stretches the game reports, until
+        ``goto.end.set`` is called with its ``walk_id``. A goto already under way is not waited
+        for. Unregistering or unloading the plugin ends any wait.
+        """
+        self.runs.register(owner_id)
+
+    @AddAPI("goto.end.unregister", description="remove a plugin that reports the end of gotos")
+    def _api_goto_end_unregister(self, owner_id: str) -> None:
+        """Remove the registration of an owner; a wait for its report ends."""
+        self.runs.unregister(owner_id)
+
+    @AddAPI("goto.end.set", description="tell the mapper the commands of a goto were carried out")
+    def _api_goto_end_set(self, owner_id: str, walk_id: int) -> bool:
+        """Tell the mapper that the game carried out every command of a goto.
+
+        @Yowner_id@w   = the plugin id, registered with ``goto.end.register``
+        @Ywalk_id@w    = the ``walk_id`` of the goto, from the ``goto_started`` event
+
+        Returns True when it ended the goto that is under way. It returns False for an owner
+        that is not registered, a repeat, an older goto, a walk and an unknown id. A running
+        report after the end is a new run. It never raises ``run``.
+        """
+        return self.runs.finished(owner_id, walk_id)
 
     def _room_markers(self, room: dict[str, Any]) -> list[str]:
         """Ask the marker callback for a room's markers; a bad callback gives none."""
@@ -2517,7 +2554,7 @@ class MapperPlugin(BasePlugin):
             self.goto_target = GotoTarget(uid, portals, recalls) if result.steps else None
             self._send_commands(commands)
             if result.steps:
-                self._run_started()
+                self._run_started(self._walk_id)
                 self._raise(
                     "goto_started",
                     target=uid,
@@ -2602,6 +2639,7 @@ class MapperPlugin(BasePlugin):
     def _stop_lines(self) -> list[str]:
         """Stop the walk and clear the goto target; the lines say what was stopped."""
         lines: list[str] = []
+        self.runs.stopped()
         goto = self.goto_target
         if self._cancel_goto_search():
             lines.append("goto search stopped")

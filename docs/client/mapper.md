@@ -358,9 +358,9 @@ socket.addEventListener("message", (event) => {
 
 What counts as a run:
 
-- Each stretch of running counts as a run. The mapper counts one when it sends a path with at least one step, for `goto`, `walkto`, `next` and `resume`, for the web requests `goto` and `walkto`, and for the APIs `goto.start`, `walk.start` and `walk.restart`. A walk sent step by step counts once, not once per step, and a reroute or a detour is the same walk.
+- A goto or a walk is one run. The mapper counts one when it sends a path with at least one step, for `goto`, `walkto`, `next` and `resume`, for the web requests `goto` and `walkto`, and for the APIs `goto.start`, `walk.start` and `walk.restart`. A walk sent step by step counts once, not once per step, and a reroute or a detour is the same walk.
 - The game plugin can also say that the character started running, with `character.running.set` (see the next section). Such a start counts too, unless it is the game running the path the mapper just sent.
-- A goto sends its whole path. If the game runs it in several stretches, for example because of a door or a portal, the start of the first is the goto and each later stretch counts again, so one goto can be reported more than once.
+- A goto sends its whole path. If the game runs it in several stretches, for example because of a door or a portal, the game reports running for each stretch. When the game plugin reports the end of its gotos, the whole goto is one run, and a running report after that end is a new run. Without such a plugin, the start of the first stretch is the goto and each later stretch counts again, so one goto can be reported more than once. See [I want a goto with several stretches to count as one run](#i-want-a-goto-with-several-stretches-to-count-as-one-run).
 - Nothing is reported when no path is found, when the search fails, when the character moved during the search, or when the character is already in the target room (`walk_started` and `walk_done` are still raised for a walk there). A web client that wants to glide after an accepted request can do so itself.
 - `stop` reports nothing. A later run that the game reports counts.
 - A MUD disconnect and the unload of the reporting plugin report nothing, and the next start counts.
@@ -377,8 +377,40 @@ It returns True when the report started a new run. The mapper already counts the
 
 Some cases come out wrong, and none of them breaks anything:
 
-- A client may see one extra run: for each later stretch of a goto (the mapper cannot tell "running again after a door" from "blocked, then the player typed a run"), and for a running report that arrives after the goto reached its target, after `stop`, or after your plugin reloads during a run.
+- A client may see one extra run: for each later stretch of a goto when your plugin does not report the end of its gotos (the mapper cannot tell "running again after a door" from "blocked, then the player typed a run"), and for a running report that arrives after the goto reached its target, after `stop`, or after your plugin reloads during a run.
 - A client may miss a run: a run typed when a goto or walk stalled before the game ever reported running, or while a walk is under way; a second run with no "not running" report between the two; and two runs less than a moment apart.
+- With a plugin that reports ends, a client may also miss a run when the end never arrives: running reports then belong to the goto until a newer goto or walk that sends steps, `stop`, a MUD disconnect, or the reporting plugin unloading or unregistering ends the wait. There is no timer, and arriving in the target room does not end it, because the last running report can come after the arrival.
+
+### I want a goto with several stretches to count as one run
+
+The original MUSHclient mapper reports one run per goto or walk. It sends a hidden `echo` after the last command and ignores the game's running state until that echo comes back. A game plugin can do the same here. Register once, and when the mapper raises `goto_started`, send an `echo` to the game that follows the goto's commands; when the echo comes back, report the end:
+
+```python
+# in an after_load hook
+self.api("plugins.client.mapper:goto.end.register")(self.plugin_id)
+
+@RegisterToEvent(event_name="ev_plugins.client.mapper_goto_started")
+def _eventcb_goto_started(self) -> None:
+    """The path was sent: ask the game to answer once it has carried it out."""
+    record = self.api("plugins.core.events:event.current.record.get")()
+    self._send_to_mud(f"echo goto-end {record['walk_id']}")
+
+def _goto_end_seen(self, walk_id: str) -> None:
+    """Call this from your trigger on the line ``goto-end <number>``."""
+    self.api("plugins.client.mapper:goto.end.set")(self.plugin_id, int(walk_id))
+```
+
+`_send_to_mud` and the trigger are your plugin's own. List `plugins.client.mapper` in `PLUGIN_DEPENDENCIES`, so that your plugin loads again, and registers again, when the mapper reloads.
+
+- `goto.end.register(owner_id)` applies to every goto sent from then on. A goto already under way is not waited for. `goto.end.unregister(owner_id)` ends any wait.
+- `goto.end.set(owner_id, walk_id)` returns True when it ended the goto that is under way. It returns False, and changes nothing, for an owner that is not registered, a repeat, an unknown `walk_id` and the `walk_id` of an older goto, so a late end of an old goto never ends a newer one. It never reports a run.
+- Until the end, every running report belongs to the goto, including a goto that was blocked on the way. After the end, a running report is a new run, also when the goto did not reach its room and also when the game never reported running for it.
+- A walk needs no report: the mapper knows when it is done, stopped or failed. While a plugin is registered, later running reports during a walk, and during a reroute, are part of the walk, and `goto.end.set` with a walk's `walk_id` returns False. A run typed right after a walk was started, during its short search, can be missed.
+- If the end comes before `goto_started` is raised, for example from inside your movement callback because the game refused a portal, `goto.end.set` returns False but the mapper remembers it, and the goto starts already ended.
+- The mapper raises `goto_started` after it has sent its own commands, so an `echo` sent from the handler follows them. If your movement callback holds commands back, send the `echo` after the last one you hold for that `walk_id`. If your plugin drops a goto itself, call `goto.end.set` or send the `echo`.
+- A goto sent with steps that your movement callback carries out itself, returning no commands, is the same as any other: your plugin reports the end when its last command is done.
+- A newer goto or walk that sends steps replaces the wait; one that finds no path does not. `stop`, a MUD disconnect and the reporting plugin unloading or unregistering end it. `resume` of a goto is a new run with a new `walk_id`.
+- Without a registered plugin, nothing changes: each later stretch of a goto or a walk counts as a run.
 
 ## Backing up the map
 
