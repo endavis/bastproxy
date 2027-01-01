@@ -187,7 +187,48 @@ When nothing is unfinished and you are not in the last destination, `resume` sen
 
 `goto -n` sends a path with no exit from `*` or `**`, for a whole path on foot; if the only way is through a portal it answers `no path to <uid>` and sends nothing. `goto` still sends the path at once, so it cannot react to the MUD. A refused move in the middle cannot be retried or rerouted, and the reroute limit does not apply. A `goto` whose path has steps stores its target, with the portal and recall options it used; `resume` searches from where you are and sends the rest at once, also after a `stop`. The target is forgotten when you reach it, when you start a `walkto` or `next`, when you run `goto` again, and when the MUD disconnects. If `resume` finds no path to a stopped `goto`, the target is kept for the next `resume`. When a `goto` is typed while the path of an earlier one is still being searched, only the newest one is sent. A `goto` newer than a stopped walk wins `resume`; the `walk.restart` API still restarts the walk. A `goto` that arrived does not come before an older unfinished walk. Use `walkto` when the path may meet a door the game plugin does not know about.
 
-A `goto` that sends a path with steps raises the `ev_plugins.client.mapper_goto_started` event with `target`, `start` (the room the path begins in), `walk_id` and `step_count`, so a plugin can react to a goto that another plugin started. It is raised for the `goto` command, the `goto.start` API and `resume` when it restarts a goto, once per goto that sends a path. It is not raised for no path, for already being in the target room, or when you moved during the search. The other mapper events are in the [mapper system](../claude/mapper_system.md#events) page.
+A `goto` that sends a path with steps raises the `ev_plugins.client.mapper_goto_started` event with `target`, `start` (the room the path begins in), `walk_id` and `step_count`, so a plugin can react to a goto that another plugin started. It is raised for the `goto` command, the `goto.start` API and `resume` when it restarts a goto, once per goto that sends a path. It is not raised for no path, for already being in the target room, or when you moved during the search; [a goto that sends nothing](#i-want-my-game-plugin-to-react-when-a-goto-finds-no-path) raises `goto_failed`. The other mapper events are in the [mapper system](../claude/mapper_system.md#events) page.
+
+### I want my game plugin to react when a goto finds no path
+
+The mapper raises `ev_plugins.client.mapper_goto_failed` when a goto it accepted sends nothing, so a game plugin can try a route of its own or give a hint. It is raised for the `goto` command, the `goto.start` API, `resume` of a goto and the web request `goto`:
+
+```python
+@RegisterToEvent(event_name="ev_plugins.client.mapper_goto_failed")
+def _eventcb_goto_failed(self) -> None:
+    """Offer another way when the mapper finds no path."""
+    record = self.api("plugins.core.events:event.current.record.get")()
+    if record["reason"] != "no path" or record["target"] == self._my_target:
+        return  # another failure, or a goto this plugin started itself
+    self._my_target = record["target"]
+    self._send_to_mud(f"myroute {record['target']}")
+```
+
+`_send_to_mud` and `_my_target` are your plugin's own; `_my_target` starts as None in your plugin's `__init__` hook. List `plugins.client.mapper` in `PLUGIN_DEPENDENCIES`.
+
+Every argument is always present:
+
+| Argument | Value |
+| :--- | :--- |
+| `target` | The target room uid |
+| `start` | The room the path was searched from, None when no search started |
+| `reason` | See the next table |
+| `portals`, `recalls` | The options the goto was started with; `goto -n` gives False for both |
+| `reported` | True when the client was told, which is so in every case that raises the event |
+
+| `reason` | When |
+| :--- | :--- |
+| `no path` | There is no path, including none within `maxdepth`, exits your requirement callback blocks, `-n`, and a target the map does not know |
+| `search failed` | The path search raised an error |
+| `moved during search` | The room changed or became unknown while the path was searched |
+| `current room unknown` | The current room was not known when a held goto was released; `start` is None |
+| `hold ended` | The plugin holding the goto unregistered or unloaded; `start` is None |
+
+It is not raised when the goto sends its path, also when a movement callback sends the steps itself, when you are already in the target room, when `travel.hold.finish` drops a held goto (`go` False), or when `stop`, a newer goto or walk, a MUD disconnect or unloading the mapper cancels it. It is not raised either when the goto is refused at once: the current room is not known, the web request names an unknown room, or `resume` has nothing to resume. A failed walk raises `walk_failed`, not this event.
+
+The client line, such as `no path to <uid>`, is sent first and the goto is over when the event is raised, so a handler may start a goto, a walk or a movement of its own. `resume` can still try the failed target again.
+
+Do not start the same goto again from the handler: it fails the same way and raises the event again, with a new search and a new client line each time, until the handler gives up or the user types `stop` during a search. The mapper sets no limit. Ignore the failures of gotos your plugin started itself.
 
 ### I want my game plugin to clear the game's queue when the user stops
 
@@ -358,9 +399,9 @@ While a request is held:
 | `stop`, typed or from a web client | Ends it like a search, and `resume` can go on |
 | `walk.clear` | Ends a held walk |
 | A MUD disconnect | Dropped, nothing is sent |
-| `finish` with `go` False | Dropped. A goto says nothing; a walk raises `walk_failed`, reason `dropped` |
-| Your plugin unregisters or unloads | Dropped. A walk raises `walk_failed`, reason `hold ended`, and the client is told for a goto and for a walk from a command or web request |
-| The current room is not known at the release | A goto tells the client; a walk stops with `walk_failed`, reason `current room unknown` |
+| `finish` with `go` False | Dropped. A goto says nothing and raises nothing; a walk raises `walk_failed`, reason `dropped` |
+| Your plugin unregisters or unloads | Dropped. A walk raises `walk_failed` and a goto [`goto_failed`](#i-want-my-game-plugin-to-react-when-a-goto-finds-no-path), reason `hold ended`, and the client is told for a goto and for a walk from a command or web request |
+| The current room is not known at the release | A goto tells the client and raises `goto_failed`; a walk stops with `walk_failed`, both with reason `current room unknown` |
 | You are in the target room at the release | A goto says `already there`; a walk is started with no steps and is done |
 | Several plugins register | Only the newest is asked; a request already held stays with its owner |
 
