@@ -171,13 +171,15 @@ EVENTS: dict[str, tuple[str, dict[str, str]]] = {
         },
     ),
     "travel_stopped": (
-        "a goto or walk was stopped by the stop command, the web stop request or walk.clear",
+        "a goto, a walk or a plugin's own movement was stopped by the stop command, the web "
+        "stop request or walk.clear",
         {
             "goto": "the target of a goto that sent its path and has not arrived, or None",
             "goto_search": "the target of a goto still searching its path, or None",
             "walk": "the target of a walk with a step sent, or None",
             "walk_search": "the target of a walk still searching a path, or None",
             "reason": "stopped, or the reason given to walk.clear",
+            "plugins": "{plugin_id: label} of the plugin movements stopped, {} when none",
         },
     ),
 }
@@ -257,6 +259,8 @@ class MapperPlugin(BasePlugin):
         self.room_actions = RoomActions()
         self.walk = Walk()
         self.goto_target: GotoTarget | None = None
+        # the movements game plugins make themselves, {plugin_id: label}, for stop (#1231)
+        self.travels: dict[str, str] = {}
         # what counts as a new run, for the ``run`` provider (#1224)
         self.runs = Runs()
         # the room the last goto or walk was started for, with its path options; where
@@ -1586,6 +1590,43 @@ class MapperPlugin(BasePlugin):
         """
         return self.runs.finished(owner_id, walk_id)
 
+    @AddAPI("travel.set", description="tell the mapper a plugin is moving the character itself")
+    def _api_travel_set(self, owner_id: str, label: str) -> bool:
+        """Tell the mapper that a plugin is moving the character itself.
+
+        @Yowner_id@w   = the plugin id
+        @Ylabel@w      = what the movement is, such as ``speedwalk to Example Town``; 1 to 200
+                         printable characters. ``stop`` answers ``<label> stopped``.
+
+        While it is recorded, ``stop`` and the web request ``stop`` name it, forget it and raise
+        travel_stopped with it in ``plugins``; the plugin then ends its movement. A new goto or
+        walk leaves it. Unloading the owner, or a MUD disconnect, drops it and raises nothing.
+
+        Returns True when recorded; the same owner setting again replaces its label and keeps
+        its place. Returns False, with a warning, for a bad label, keeping an earlier record.
+        """
+        if not isinstance(label, str) or not 1 <= len(label) <= 200 or not label.isprintable():
+            log_to(
+                [self.plugin_id],
+                logging.WARNING,
+                "movement of %s refused: the label must be 1 to 200 printable characters",
+                owner_id,
+            )
+            return False
+        self.travels[owner_id] = label
+        return True
+
+    @AddAPI("travel.clear", description="tell the mapper a plugin's own movement is over")
+    def _api_travel_clear(self, owner_id: str) -> bool:
+        """Forget the movement recorded with ``travel.set``.
+
+        @Yowner_id@w   = the plugin id
+
+        Returns True when a movement was recorded, else False, such as after ``stop``. Nothing
+        is raised.
+        """
+        return self.travels.pop(owner_id, None) is not None
+
     def _room_markers(self, room: dict[str, Any]) -> list[str]:
         """Ask the marker callback for a room's markers; a bad callback gives none."""
         callback = self._active(self.marker_callbacks)
@@ -1674,6 +1715,7 @@ class MapperPlugin(BasePlugin):
             self.terrain_color_maps.pop(owner, None)
             self.room_actions.unregister(owner)
             self.runs.drop(owner)
+            self.travels.pop(owner, None)
 
     @RegisterToEvent(event_name="ev_libs.net.mud_muddisconnect")
     def _eventcb_disconnect(self) -> None:
@@ -1683,6 +1725,7 @@ class MapperPlugin(BasePlugin):
         self.goto_target = None
         self.last_destination = None
         self.runs.clear_running()
+        self.travels.clear()
         self._forget_room()
 
     # paths
@@ -2023,6 +2066,7 @@ class MapperPlugin(BasePlugin):
         goto_search: str | None = None,
         walk: str | None = None,
         walk_search: str | None = None,
+        plugins: dict[str, str] | None = None,
     ) -> None:
         """Raise travel_stopped with what was stopped."""
         self._raise(
@@ -2032,6 +2076,7 @@ class MapperPlugin(BasePlugin):
             walk=walk,
             walk_search=walk_search,
             reason=reason,
+            plugins=plugins or {},
         )
 
     def _pre_step_commands(self, step: Exit) -> list[str]:
@@ -2690,11 +2735,14 @@ class MapperPlugin(BasePlugin):
         return CommandResult(False, ["there is nothing to resume"])
 
     def _stop_lines(self) -> list[str]:
-        """Stop the walk and clear the goto target; the lines say what was stopped.
+        """Stop the walk, the goto and any plugin movement; the lines say what was stopped.
 
         Raises travel_stopped once, after everything is cleared, when anything was stopped.
         """
         lines: list[str] = []
+        # taken first, so a travel.clear from a walk_failed handler cannot take one out of the
+        # reply, and a travel.set from a handler is a new movement that is kept
+        travels, self.travels = self.travels, {}
         self.runs.stopped()
         goto = self.goto_target
         state, target = self.walk.state, self.walk.target
@@ -2707,6 +2755,7 @@ class MapperPlugin(BasePlugin):
         if goto is not None:
             self.goto_target = None
             lines.append(f"goto to {goto.target} cleared")
+        lines.extend(f"{label} stopped" for label in travels.values())
         if lines:
             self._travel_stopped(
                 "stopped",
@@ -2714,15 +2763,17 @@ class MapperPlugin(BasePlugin):
                 goto_search=searched,
                 walk=target if walked and state == WALKING else None,
                 walk_search=target if walked and state == SEARCHING else None,
+                plugins=travels,
             )
         return lines
 
-    @AddParser(description="stop the walk and forget the goto target")
+    @AddParser(description="stop the walk, the goto and any movement a plugin makes itself")
     def _command_stop(self) -> CommandResult:
-        """Stop the walk and clear the goto target."""
+        """Stop the walk, clear the goto target and stop any plugin movement."""
         lines = self._stop_lines()
         if lines:
-            return CommandResult(True, lines)
+            escape = self.api("plugins.core.colors:colorcode.escape")
+            return CommandResult(True, [escape(line) for line in lines])
         return CommandResult(False, ["there is nothing to stop"])
 
     @AddParser(description="show the path to a room, default the last destination, without moving")
