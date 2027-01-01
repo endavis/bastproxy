@@ -177,6 +177,49 @@ The first sends `n` and `n`, the second answers `finding a path to C (the last d
 
 A `goto` that sends a path with steps raises the `ev_plugins.client.mapper_goto_started` event with `target`, `start` (the room the path begins in), `walk_id` and `step_count`, so a plugin can react to a goto that another plugin started. It is raised for the `goto` command, the `goto.start` API and `resume` when it restarts a goto, once per goto that sends a path. It is not raised for no path, for already being in the target room, or when you moved during the search. The other mapper events are in the [mapper system](../claude/mapper_system.md#events) page.
 
+### I want my game plugin to clear the game's queue when the user stops
+
+A goto sends its whole path, so the game can still hold commands after the user stops. The mapper raises `ev_plugins.client.mapper_travel_stopped` when a goto or a walk is stopped, so a game plugin can send the game's own command to clear them:
+
+```python
+@RegisterToEvent(event_name="ev_plugins.client.mapper_travel_stopped")
+def _eventcb_travel_stopped(self) -> None:
+    """The user stopped a goto or a walk: clear the commands the game still holds."""
+    if self._halting:
+        return  # our own walk.clear call, see _halt
+    record = self.api("plugins.core.events:event.current.record.get")()
+    if record["goto"] or record["walk"]:
+        self._send_to_mud("stop")
+
+def _halt(self, reason: str) -> None:
+    """Stop the walk ourselves; the event is raised inside this call."""
+    self._halting = True
+    try:
+        self.api("plugins.client.mapper:walk.clear")(reason)
+    finally:
+        self._halting = False
+```
+
+`_send_to_mud` is your plugin's own, and `_halting` starts as False in your plugin's `__init__` hook. List `plugins.client.mapper` in `PLUGIN_DEPENDENCIES`.
+
+Every argument is always present:
+
+| Argument | Value |
+| :--- | :--- |
+| `goto` | The target of a goto that sent its path and has not reached its target, also when it was blocked on the way, else None |
+| `goto_search` | The target of a goto whose path was still being searched, else None |
+| `walk` | The target of a walk with a step sent, also when it stalled, else None |
+| `walk_search` | The target of a walk that was searching a path (a start, a restart, a reroute or a detour), else None |
+| `reason` | `stopped` for the `stop` command and the web request, otherwise the reason given to `walk.clear` |
+
+At least one of the first four is set, and several can be, for example `goto` and `goto_search` while `resume` searches. A new goto or walk forgets the older goto's target before its own search, so `goto_search` or `walk_search` alone does not prove that the game's queue is empty. A plugin that keeps track of a goto it sent should check that too.
+
+The event is raised for the `stop` command (also when a plugin runs it), the web request `stop` and `walk.clear` when it stopped a walk. It is not raised when there was nothing to stop, when the MUD disconnects, or when a walk ends by itself (`walk_done` or `walk_failed`). A `walk.clear` called from the handler finds no active walk, returns False and raises nothing.
+
+The order is: `walk_failed` (when a walk was active), then the mapper clears its state, then `travel_stopped` once, then the reply to the command or web request. A handler sees no goto target and a stopped walk, and a goto it starts is kept.
+
+`walk_failed` also has a `reported` argument: True when the mapper tells the client about the failure, which is the case for a walk from a command or web request.
+
 ## Web pages
 
 When the web server is enabled (see the [web server](../web-server.md) page) and you are logged in, the mapper serves four pages under `/client/mapper`. They are read only; a web client acts on the map through the [web requests](#web-requests). The index at `/` lists Areas and Find rooms; the area map and room pages are reached by links, because they need `?uid=`.
