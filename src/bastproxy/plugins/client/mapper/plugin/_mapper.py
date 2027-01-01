@@ -64,6 +64,7 @@ from bastproxy.plugins.client.mapper.libs._pages import (
 )
 from bastproxy.plugins.client.mapper.libs._requests import LocalMapRequest, MapperRequests
 from bastproxy.plugins.client.mapper.libs._roomactions import RoomAction, RoomActions
+from bastproxy.plugins.client.mapper.libs._runs import Runs
 from bastproxy.plugins.client.mapper.libs._schema import (
     ANYWHERE_UIDS,
     DB_NAME,
@@ -241,6 +242,8 @@ class MapperPlugin(BasePlugin):
         self.room_actions = RoomActions()
         self.walk = Walk()
         self.goto_target: GotoTarget | None = None
+        # what counts as a new run, for the ``run`` provider (#1224)
+        self.runs = Runs()
         # the room the last goto or walk was started for, with its path options; where
         # uses it when no room is given (#1209)
         self.last_destination: GotoTarget | None = None
@@ -391,13 +394,14 @@ class MapperPlugin(BasePlugin):
 
     @RegisterPluginHook("after_load", priority=60)
     def _phook_add_web_providers(self) -> None:
-        """Offer the current room and area as data providers (#871); a refusal is logged."""
+        """Offer the room, local, area and run data providers (#871, #1224); a refusal is logged."""
         add = self.api("plugins.core.web:web.provider.add")
         self.web_providers = set()
         for name, snapshot in (
             ("room", self._provider_room),
             ("local", self._provider_local),
             ("area", self._provider_area),
+            ("run", self._provider_run),
         ):
             if add(self.plugin_id, name, snapshot):
                 self.web_providers.add(name)
@@ -621,6 +625,18 @@ class MapperPlugin(BasePlugin):
             "name": name,
             "url": f"{path}?uid={quote(uid, safe='')}" if path else None,
         }
+
+    def _provider_run(self) -> dict[str, str] | None:
+        """The id of the newest run, or None before the first one (#1224).
+
+        Synchronous, so nothing runs between reading the id and the subscription.
+        """
+        return self.runs.as_dict()
+
+    def _run_started(self) -> None:
+        """The mapper is sending a path: count a new run and tell the clients."""
+        self.runs.started()
+        self._provider_changed("run")
 
     def _provider_changed(self, name: str) -> None:
         """Tell the web plugin a provider changed, when it was accepted."""
@@ -1499,6 +1515,25 @@ class MapperPlugin(BasePlugin):
         """Remove the terrain colours of an owner."""
         self.terrain_color_maps.pop(owner_id, None)
 
+    @AddAPI("character.running.set", description="tell the mapper the character runs or stopped")
+    def _api_character_running_set(self, owner_id: str, running: bool) -> bool:
+        """Tell the mapper whether the game says the character is running.
+
+        @Yowner_id@w   = the plugin id
+        @Yrunning@w    = True while the game reports running, False when it does not
+
+        Call it on every status change; a repeat is ignored. This function returns True when
+        the report started a new run, and the ``run`` data provider is then raised. It returns
+        False for a repeat, a stop, and a start the mapper already counted as part of its own
+        goto or walk. Unloading the owner, or a MUD disconnect, drops its report and raises
+        nothing.
+        """
+        moving = self.goto_target is not None or self.walk.state in (SEARCHING, WALKING)
+        if not self.runs.set_running(owner_id, running, moving=moving):
+            return False
+        self._provider_changed("run")
+        return True
+
     def _room_markers(self, room: dict[str, Any]) -> list[str]:
         """Ask the marker callback for a room's markers; a bad callback gives none."""
         callback = self._active(self.marker_callbacks)
@@ -1586,6 +1621,7 @@ class MapperPlugin(BasePlugin):
             self.extra_callbacks.pop(owner, None)
             self.terrain_color_maps.pop(owner, None)
             self.room_actions.unregister(owner)
+            self.runs.drop(owner)
 
     @RegisterToEvent(event_name="ev_libs.net.mud_muddisconnect")
     def _eventcb_disconnect(self) -> None:
@@ -1594,6 +1630,7 @@ class MapperPlugin(BasePlugin):
         self._cancel_goto_search()
         self.goto_target = None
         self.last_destination = None
+        self.runs.clear_running()
         self._forget_room()
 
     # paths
@@ -2060,6 +2097,8 @@ class MapperPlugin(BasePlugin):
             self.walk.restart(steps, start)
         if report:
             self._tell([f"walking to {target}"])
+        if steps:
+            self._run_started()
         self._raise("walk_started", target=target, steps=[s.to_dict() for s in steps])
         if not steps:
             self.walk.finish()
@@ -2478,6 +2517,7 @@ class MapperPlugin(BasePlugin):
             self.goto_target = GotoTarget(uid, portals, recalls) if result.steps else None
             self._send_commands(commands)
             if result.steps:
+                self._run_started()
                 self._raise(
                     "goto_started",
                     target=uid,

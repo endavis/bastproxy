@@ -265,13 +265,14 @@ Without an adapter `actions` lists nothing and `action` answers `unknown_action`
 
 ## Data providers
 
-The mapper offers three JSON data providers through the web plugin, so a web client can follow the character without reading the map. They are served at `/data/client/mapper/room`, `/data/client/mapper/local` and `/data/client/mapper/area` (topics `client.mapper.room`, `client.mapper.local` and `client.mapper.area`), need the web session like the pages, and send an update to listeners when they change.
+The mapper offers four JSON data providers through the web plugin, so a web client can follow the character without reading the map. They are served at `/data/client/mapper/room`, `/data/client/mapper/local`, `/data/client/mapper/area` and `/data/client/mapper/run` (topics `client.mapper.room`, `client.mapper.local`, `client.mapper.area` and `client.mapper.run`), need the web session like the pages, and send an update to listeners when they change.
 
 | Provider | Fields |
 | :--- | :--- |
 | `room` | The current room: `uid`, `name`, `area`, `terrain`, `x`, `y`, `z`, `flags`, `markers` (from the game adapter's marker callback) and `exits`, a list of `{dir, touid, unexplored}`. It is `null` when the current room is not known or not stored. |
 | `local` | The rooms within `localdepth` steps of the current room: `uid` (the current room), `depth`, `layout`, `colors` and `rooms`. The walk follows stored exits across areas and ignores their requirements; exits to unexplored or unstored rooms are skipped. Each room has the fields of `room` plus `steps` and `pos` (`{x, y, z}`, relative to the current room, which is at 0,0,0). `rooms` is sorted by `steps`, then `uid`. `colors` maps every terrain among `rooms` (including the empty terrain `""`) to a `#rrggbb` colour, the same one the area map page uses: the colour an adapter registered with `terrain.color.register`, else a stable colour from a fallback palette (a hash of the terrain name), and the empty terrain gets the dark empty-terrain colour. `layout` is `stored` when the rooms' stored coordinates are all set, do not collide and agree with the compass exits between the rooms (same `z`, the right side on `x` and `y`); otherwise it is `exits`, and the positions are laid out from the exits. It is `null` when the current room is not known or not stored. |
 | `area` | The area of the current room: `uid`, `name` and `url`, the area map page without a room (`/client/mapper/area?uid=<area>`). It is `null` when there is no current room or the room has no area. |
+| `run` | The newest run: `{"id": "<text>"}`. It is `null` until the first run since the mapper loaded. The id is opaque and new for each run; compare ids only for equality. See [I want to know when a run starts](#i-want-to-know-when-a-run-starts). |
 
 ### What `local` carries
 
@@ -331,6 +332,53 @@ The reply is `{ok: true, data}` with the same data as the provider, centred on r
 `room` and `local` are updated on every room change (and `local` also when `localdepth` is changed): arriving in a room (also the same one again), and writing the current room, its flags or its exits, or removing it. `area` is updated only when the area of the current room changes, or the current area is renamed or removed, so a client does not refetch the map on every step. `local` is also updated when a game plugin registers or removes its `kind` callback, and when a stored room it shows (or a room one of its exits leads to) gets a new note, exit or flag, or when an area it shows is renamed or removed. A write to any other room updates nothing, except one the last `local` data showed (see above) and the edits a web client makes with the [edit requests](#edit-rooms-and-exits-from-a-web-client), which update `room` and `local` for any room but the current one, so a Map window that follows the character shows them. A client gets one update when several of these come close together.
 
 To open the map with the current room selected, take the `url` of `area` and add `&room=<uid>` with the `uid` from `room`; refetch the page when `room` is updated.
+
+### I want to know when a run starts
+
+A web client can glide the map back to the character when the character starts a run, as the original MUSHclient mapper does. Subscribe to `client.mapper.run` and follow this rule:
+
+> On a `snapshot`, remember `data.id` (or null) and do nothing. On an `update`, a run started when `data` is not null and `data.id` differs from the remembered id; then remember it. Compare ids only for equality.
+
+The rule is needed because a `snapshot` is not news. The client gets one when it subscribes, including after it reconnects and subscribes again, and it gets an `update` only for a change. If a client subscribes while an update is waiting to be sent, it gets the `snapshot` and then an `update` with the same id, and the rule ignores that update because the id is the one it already remembers. When the mapper reloads, the client gets `topic_removed` and its subscription is dropped: subscribe again once `topics` lists the topic, and the new `snapshot` is `null`. Updates that come close together are merged, so two runs a fraction of a second apart can give one update. A view-only session gets the same messages as any other.
+
+```js
+let last = null;
+socket.send(JSON.stringify({ v: 1, type: "subscribe", topic: "client.mapper.run" }));
+socket.addEventListener("message", (event) => {
+  const message = JSON.parse(event.data);
+  if (message.topic !== "client.mapper.run") return;
+  if (message.type !== "snapshot" && message.type !== "update") return;
+  const id = message.data?.id ?? null;
+  if (message.type === "update" && id !== null && id !== last) glideBack();
+  last = id;
+});
+```
+
+`glideBack` is your own function. The run is reported when it starts; there is no message for its end.
+
+What counts as a run:
+
+- Each stretch of running counts as a run. The mapper counts one when it sends a path with at least one step, for `goto`, `walkto`, `next` and `resume`, for the web requests `goto` and `walkto`, and for the APIs `goto.start`, `walk.start` and `walk.restart`. A walk sent step by step counts once, not once per step, and a reroute or a detour is the same walk.
+- The game plugin can also say that the character started running, with `character.running.set` (see the next section). Such a start counts too, unless it is the game running the path the mapper just sent.
+- A goto sends its whole path. If the game runs it in several stretches, for example because of a door or a portal, the start of the first is the goto and each later stretch counts again, so one goto can be reported more than once.
+- Nothing is reported when no path is found, when the search fails, when the character moved during the search, or when the character is already in the target room (`walk_started` and `walk_done` are still raised for a walk there). A web client that wants to glide after an accepted request can do so itself.
+- `stop` reports nothing. A later run that the game reports counts.
+- A MUD disconnect and the unload of the reporting plugin report nothing, and the next start counts.
+
+### I want my game plugin to report a run
+
+Tell the mapper whether the game says the character is running. Call it on every status change; a repeated `True` is ignored, and `False` ends the run:
+
+```python
+self.api("plugins.client.mapper:character.running.set")(self.plugin_id, state == RUNNING)
+```
+
+It returns True when the report started a new run. The mapper already counts the runs it sends, so the first running report after one of them, while the mapper is still sending its goto or walk, is treated as the same run.
+
+Some cases come out wrong, and none of them breaks anything:
+
+- A client may see one extra run: for each later stretch of a goto (the mapper cannot tell "running again after a door" from "blocked, then the player typed a run"), and for a running report that arrives after the goto reached its target, after `stop`, or after your plugin reloads during a run.
+- A client may miss a run: a run typed when a goto or walk stalled before the game ever reported running, or while a walk is under way; a second run with no "not running" report between the two; and two runs less than a moment apart.
 
 ## Backing up the map
 
