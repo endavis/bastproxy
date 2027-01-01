@@ -163,7 +163,22 @@ EVENTS: dict[str, tuple[str, dict[str, str]]] = {
     "walk_done": ("a walk reached its target", {"target": "the target room uid"}),
     "walk_failed": (
         "a walk could not start or was stopped",
-        {"target": "the target room uid", "reason": "why", "uid": "the room the character is in"},
+        {
+            "target": "the target room uid",
+            "reason": "why",
+            "uid": "the room the character is in",
+            "reported": "True when the client was told, for a walk from a command or web request",
+        },
+    ),
+    "travel_stopped": (
+        "a goto or walk was stopped by the stop command, the web stop request or walk.clear",
+        {
+            "goto": "the target of a goto that sent its path and has not arrived, or None",
+            "goto_search": "the target of a goto still searching its path, or None",
+            "walk": "the target of a walk with a step sent, or None",
+            "walk_search": "the target of a walk still searching a path, or None",
+            "reason": "stopped, or the reason given to walk.clear",
+        },
     ),
 }
 
@@ -249,8 +264,8 @@ class MapperPlugin(BasePlugin):
         self.last_destination: GotoTarget | None = None
         # one number per goto search: only the newest search sends its path (#1127)
         self._goto_seq = 0
-        # the number of the goto search still running, None when none is
-        self._goto_pending: int | None = None
+        # the target of the goto search still running, None when none is
+        self._goto_pending: str | None = None
         # one id per goto, walk or resume; the callbacks get it in each step dict (#1040)
         self._walk_id = 0
         self.requirement_callbacks: dict[str, Callable[[Any, dict[str, Any]], bool]] = {}
@@ -1663,7 +1678,7 @@ class MapperPlugin(BasePlugin):
     @RegisterToEvent(event_name="ev_libs.net.mud_muddisconnect")
     def _eventcb_disconnect(self) -> None:
         """The MUD connection closed: stop the walk and goto, forget the room and withdraw it."""
-        self._api_walk_clear("disconnected")
+        self._halt_walk("disconnected")
         self._cancel_goto_search()
         self.goto_target = None
         self.last_destination = None
@@ -1982,9 +1997,42 @@ class MapperPlugin(BasePlugin):
             commands.extend([*before, *self._move_commands(run)])
         return commands
 
-    def _fail(self, target: str | None, reason: str) -> None:
+    def _fail(self, target: str | None, reason: str, *, reported: bool = False) -> None:
         """Raise walk_failed."""
-        self._raise("walk_failed", target=target, reason=reason, uid=self.current_room)
+        self._raise(
+            "walk_failed",
+            target=target,
+            reason=reason,
+            uid=self.current_room,
+            reported=reported,
+        )
+
+    def _halt_walk(self, reason: str) -> bool:
+        """Stop an active walk, raising walk_failed; True when one was active."""
+        target = self.walk.target
+        if not self.walk.stop():
+            return False
+        self._fail(target, reason)
+        return True
+
+    def _travel_stopped(
+        self,
+        reason: str,
+        *,
+        goto: str | None = None,
+        goto_search: str | None = None,
+        walk: str | None = None,
+        walk_search: str | None = None,
+    ) -> None:
+        """Raise travel_stopped with what was stopped."""
+        self._raise(
+            "travel_stopped",
+            goto=goto,
+            goto_search=goto_search,
+            walk=walk,
+            walk_search=walk_search,
+            reason=reason,
+        )
 
     def _pre_step_commands(self, step: Exit) -> list[str]:
         """Ask the pre-step callback for commands to send before a walk step's move."""
@@ -2115,7 +2163,7 @@ class MapperPlugin(BasePlugin):
                 self.walk.finish()
             else:
                 self.walk.stop()
-            self._fail(target, reason)
+            self._fail(target, reason, reported=report)
             if report:
                 self._tell([f"could not walk to {target}: {reason}"])
             return
@@ -2242,12 +2290,17 @@ class MapperPlugin(BasePlugin):
     def _api_walk_clear(self, reason: str = "stopped") -> bool:
         """Stop an active walk. walk.restart can resume it.
 
-        This function returns True when a walk was active, raising walk_failed with the reason.
+        This function returns True when a walk was active, raising walk_failed and then
+        travel_stopped, both with the reason.
         """
-        target = self.walk.target
-        if not self.walk.stop():
+        state, target = self.walk.state, self.walk.target
+        if not self._halt_walk(reason):
             return False
-        self._fail(target, reason)
+        self._travel_stopped(
+            reason,
+            walk=target if state == WALKING else None,
+            walk_search=target if state == SEARCHING else None,
+        )
         return True
 
     @AddAPI("walk.get", description="get the state of the walk")
@@ -2460,7 +2513,7 @@ class MapperPlugin(BasePlugin):
         if self.current_room is None:
             return ""
         self._goto_seq += 1
-        self._goto_pending = self._goto_seq
+        self._goto_pending = uid
         self._search(
             self.current_room,
             uid,
@@ -2507,9 +2560,9 @@ class MapperPlugin(BasePlugin):
             self.last_destination = GotoTarget(uid, portals, recalls)
         return started
 
-    def _cancel_goto_search(self) -> bool:
-        """Make a goto search still running drop its result; True when one was running."""
-        running = self._goto_pending is not None
+    def _cancel_goto_search(self) -> str | None:
+        """Make a goto search still running drop its result; return its target, if any."""
+        running = self._goto_pending
         self._goto_seq += 1
         self._goto_pending = None
         return running
@@ -2637,17 +2690,31 @@ class MapperPlugin(BasePlugin):
         return CommandResult(False, ["there is nothing to resume"])
 
     def _stop_lines(self) -> list[str]:
-        """Stop the walk and clear the goto target; the lines say what was stopped."""
+        """Stop the walk and clear the goto target; the lines say what was stopped.
+
+        Raises travel_stopped once, after everything is cleared, when anything was stopped.
+        """
         lines: list[str] = []
         self.runs.stopped()
         goto = self.goto_target
-        if self._cancel_goto_search():
+        state, target = self.walk.state, self.walk.target
+        searched = self._cancel_goto_search()
+        if searched is not None:
             lines.append("goto search stopped")
-        if self._api_walk_clear("stopped"):
+        walked = self._halt_walk("stopped")
+        if walked:
             lines.append("walk stopped")
         if goto is not None:
             self.goto_target = None
             lines.append(f"goto to {goto.target} cleared")
+        if lines:
+            self._travel_stopped(
+                "stopped",
+                goto=None if goto is None else goto.target,
+                goto_search=searched,
+                walk=target if walked and state == WALKING else None,
+                walk_search=target if walked and state == SEARCHING else None,
+            )
         return lines
 
     @AddParser(description="stop the walk and forget the goto target")
