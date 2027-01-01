@@ -10,8 +10,10 @@ issue #424:
    there would cause every auto-applied label on a dependabot PR to spawn a
    duplicate CI run (the motivation for the split introduced in #424).
 2. A workflow-level ``concurrency`` block exists with ``cancel-in-progress:
-   true`` and a key that includes ``github.head_ref || github.ref``. This
-   ensures a new push to a PR cancels the in-flight run on the prior commit.
+   true`` and a key built from the pull request number, with ``github.ref`` as the fallback.
+   This ensures a new push to a PR cancels the in-flight run on the prior
+   commit, and that PRs from two forks with same-named branches do not cancel
+   each other (#1522).
 3. The ``workflow_call`` trigger exposes a ``full_matrix`` boolean input
    (default ``false``) so the sibling ``ci-full-matrix.yml`` workflow can
    dispatch the full-matrix run via ``uses: ./.github/workflows/ci.yml``.
@@ -116,18 +118,19 @@ class TestConcurrency:
         workflow = _load_workflow()
         assert "concurrency" in workflow, "workflow must declare a concurrency block"
 
-    def test_concurrency_group_keyed_on_ref(self) -> None:
-        """The group key must reference ``head_ref || ref``.
+    def test_concurrency_group_keyed_on_pr_number_or_ref(self) -> None:
+        """The group key must be the PR number, falling back to ``github.ref``.
 
-        ``head_ref`` is only set for PR events and points at the PR's source
-        branch; ``ref`` is the fallback for push/schedule/dispatch events.
-        Using the pair gives each PR its own concurrency lane while still
-        scoping main-branch runs to ``refs/heads/main``.
+        ``github.event.pull_request.number`` is unique per PR, unlike
+        ``github.head_ref``, which two forks can share (#1522). ``github.ref``
+        is the fallback for push/schedule/dispatch events and for callers of
+        this reusable workflow that are not pull request events.
         """
         workflow = _load_workflow()
         group: str = workflow["concurrency"]["group"]
-        assert "github.head_ref" in group
+        assert "github.event.pull_request.number" in group
         assert "github.ref" in group
+        assert "github.head_ref" not in group
 
     def test_concurrency_cancel_in_progress(self) -> None:
         """``cancel-in-progress: true`` supersedes stale runs on a new push."""
@@ -236,6 +239,62 @@ _needs_bash = pytest.mark.skipif(
     sys.platform == "win32",
     reason="the Set matrix step runs under bash on Linux; the Windows runner has no usable bash",
 )
+
+
+def _ci_complete_script() -> str:
+    """Return the shell script of the ``ci-complete`` Check CI status step."""
+    steps: list[dict[str, Any]] = _load_workflow()["jobs"]["ci-complete"]["steps"]
+    return str(next(s for s in steps if s["name"] == "Check CI status")["run"])
+
+
+def _run_ci_complete(*, full_matrix: str, **results: str) -> int:
+    """Run the ci-complete script with each job's result and return its exit code."""
+    script = _ci_complete_script()
+    for job, result in results.items():
+        script = script.replace(f'"${{{{ needs.{job}.result }}}}"', f'"{result}"')
+    return subprocess.run(
+        ["bash", "-e", "-c", script],
+        env={**os.environ, "FULL_MATRIX": full_matrix},
+        check=False,
+        capture_output=True,
+        text=True,
+    ).returncode
+
+
+_JOBS = ("setup", "test", "coverage", "lint", "docs")
+
+
+def _ci_complete_code(job: str, result: str, full_matrix: str) -> int:
+    results = dict.fromkeys(_JOBS, "success")
+    results[job] = result
+    return _run_ci_complete(full_matrix=full_matrix, **results)
+
+
+@_needs_bash
+class TestCiCompleteScript:
+    """Run the real ci-complete script for each job result (#1515)."""
+
+    @pytest.mark.parametrize("full_matrix", ["true", "false", ""])
+    def test_all_success_passes(self, full_matrix: str) -> None:
+        assert _run_ci_complete(full_matrix=full_matrix, **dict.fromkeys(_JOBS, "success")) == 0
+
+    @pytest.mark.parametrize("full_matrix", ["true", "false", ""])
+    @pytest.mark.parametrize("job", _JOBS)
+    @pytest.mark.parametrize("result", ["failure", "cancelled"])
+    def test_failed_or_cancelled_job_fails(self, job: str, result: str, full_matrix: str) -> None:
+        assert _ci_complete_code(job, result, full_matrix) != 0
+
+    @pytest.mark.parametrize("full_matrix", ["true", "false", ""])
+    @pytest.mark.parametrize("job", ["setup", "test", "lint", "docs"])
+    def test_skipped_job_other_than_coverage_fails(self, job: str, full_matrix: str) -> None:
+        assert _ci_complete_code(job, "skipped", full_matrix) != 0
+
+    def test_skipped_coverage_passes_on_full_matrix(self) -> None:
+        assert _ci_complete_code("coverage", "skipped", "true") == 0
+
+    @pytest.mark.parametrize("full_matrix", ["false", ""])
+    def test_skipped_coverage_fails_otherwise(self, full_matrix: str) -> None:
+        assert _ci_complete_code("coverage", "skipped", full_matrix) != 0
 
 
 def _run_matrix_process(

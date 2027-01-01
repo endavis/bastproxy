@@ -25,6 +25,14 @@ exclude = [
 
     # Example scripts and the FastAPI example app (removed in #9; never applied here).
     "examples/*",
+    "tests/test_examples.py",
+
+    # Pull request check that a mutation run can start. Its limit is 30 minutes; here
+    # mutmut's stats run alone took 25 to 41 minutes (run 52048402380, #1228).
+    ".github/workflows/mutation-start.yml",
+    "tools/mutation_start_check.py",
+    "tests/test_mutation_start_check.py",
+    "tests/test_mutation_start_workflow.py",
 
     # Template distribution files: README.template.md becomes README.md on
     # spawn, and bootstrap.py is fetched by URL when a sync needs it.
