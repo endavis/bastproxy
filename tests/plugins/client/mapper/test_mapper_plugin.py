@@ -1,6 +1,7 @@
 """Tests for the mapper plugin: APIs, change detection and walking."""
 
 import asyncio
+import itertools
 import logging
 import threading
 from pathlib import Path
@@ -1786,3 +1787,78 @@ def test_room_next_set_refuses_bad_input(test_map: Harness, bad: Any) -> None:
     assert p.last_find == ["C", "D"]
     assert p.last_find_next == 1
     assert p._find_seq == seq
+
+
+# one requirement on a room exit, a portal and a recall, each the only way to its room
+_KIND_LEVEL = {"level": 100}
+_KIND_EXITS = {
+    "": ("A", "n", "B"),
+    "*": ("*", "enter gate", "C"),
+    "**": ("**", "recall", "D"),
+}
+
+
+@pytest.mark.parametrize("reload", [False, True], ids=["live", "reloaded"])
+@pytest.mark.parametrize("allowed_kind", list(_KIND_EXITS), ids=["room", "portal", "recall"])
+@pytest.mark.parametrize(
+    "order",
+    list(itertools.permutations(_KIND_EXITS)),
+    ids=lambda o: ",".join(k or "room" for k in o),
+)
+def test_requirement_answered_for_each_kind_of_exit(
+    harness: Harness, order: tuple[str, ...], allowed_kind: str, reload: bool
+) -> None:
+    """The answer for one kind of exit is never used for another, in any order (#1244)."""
+    p = harness.plugin
+    for uid in "ABCD":
+        p._api_room_add({"uid": uid, "area": "test"})
+    for kind in order:
+        fromuid, direction, touid = _KIND_EXITS[kind]
+        p._api_exit_add(fromuid, direction, touid, 1, _KIND_LEVEL)
+    if reload:
+        p.graph = p.store.load_graph()
+
+    def callback(requirement: Any, exit_: dict[str, Any]) -> bool:
+        fromuid = exit_["fromuid"]
+        return (fromuid if fromuid in ("*", "**") else "") == allowed_kind
+
+    p._api_requirement_register("game", callback)
+    p._api_room_current_set("A")
+    for kind, (_, _, target) in _KIND_EXITS.items():
+        expected = kind == allowed_kind
+        assert (p._api_path_get("A", target) is not None) is expected, kind
+        for start, started, failed in (
+            (p._api_goto_start, "goto_started", "goto_failed"),
+            (p._api_walk_start, "walk_started", "walk_failed"),
+        ):
+            harness.events.clear()
+            harness.mud.clear()
+            assert start(target) is True
+            assert (started in harness.names()) is expected, (kind, started)
+            assert (failed in harness.names()) is not expected, (kind, failed)
+            assert bool(harness.mud) is expected, kind
+            p._api_walk_clear()
+
+
+def test_room_exits_sharing_a_requirement_are_asked_once_per_search(harness: Harness) -> None:
+    """Two room exits with one requirement still cost one call per search (#1244)."""
+    p = harness.plugin
+    for uid in "ABC":
+        p._api_room_add({"uid": uid, "area": "test"})
+    p._api_exit_add("A", "n", "B", 1, _KIND_LEVEL)
+    p._api_exit_add("B", "n", "C", 1, _KIND_LEVEL)
+    calls: list[str] = []
+
+    def callback(requirement: Any, exit_: dict[str, Any]) -> bool:
+        calls.append(exit_["fromuid"])
+        return True
+
+    p._api_requirement_register("game", callback)
+    assert p._api_path_get("A", "C") is not None
+    assert len(calls) == 1
+    p._api_room_current_set("A")
+    for start in (p._api_goto_start, p._api_walk_start):
+        calls.clear()
+        assert start("C") is True
+        assert len(calls) == 1
+        p._api_walk_clear()

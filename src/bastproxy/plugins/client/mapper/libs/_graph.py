@@ -112,6 +112,16 @@ def requirement_key(requirement: Any) -> str:
     return json.dumps(requirement, sort_keys=True)
 
 
+def verdict_key(exit_: Exit) -> tuple[str, str]:
+    """Return the key one requirement answer is kept under.
+
+    The kind of exit (``*``, ``**`` or "" for a room exit) and the requirement key, as a
+    game may judge a portal or a recall differently from a room exit.
+    """
+    kind = exit_.fromuid if exit_.fromuid in (ANYWHERE_UID, RECALL_UID) else ""
+    return kind, requirement_key(exit_.requirement)
+
+
 @dataclass
 class PathResult:
     """A found path: its total cost and the exits to take."""
@@ -134,7 +144,7 @@ class MapGraph:
         self._flags: dict[str, frozenset[str]] = {}
         self._exits: dict[str, dict[str, Exit]] = {}
         self._shared = False
-        self._requirements: dict[str, Exit] = {}
+        self._requirements: dict[tuple[str, str], Exit] = {}
         # fromuid -> exits that share a known touid with another exit from that room
         self._parallel: dict[str, tuple[Exit, ...]] = {}
 
@@ -175,8 +185,8 @@ class MapGraph:
         self._shared = True
         return view
 
-    def requirements(self) -> dict[str, Exit]:
-        """Return a sample exit for every distinct requirement ever set, by key."""
+    def requirements(self) -> dict[tuple[str, str], Exit]:
+        """Return a sample exit for every ``verdict_key`` ever set."""
         return dict(self._requirements)
 
     def set_room(self, uid: str, flags: Iterable[str] = ()) -> None:
@@ -214,7 +224,7 @@ class MapGraph:
         self._exits[exit_.fromuid] = inner
         self._index_parallel(exit_.fromuid)
         if exit_.requirement is not None:
-            self._requirements.setdefault(requirement_key(exit_.requirement), exit_)
+            self._requirements.setdefault(verdict_key(exit_), exit_)
 
     def remove_exit(self, fromuid: str, direction: str) -> None:
         """Remove an exit if it exists."""

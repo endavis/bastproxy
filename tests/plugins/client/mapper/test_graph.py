@@ -12,6 +12,7 @@ from bastproxy.plugins.client.mapper.libs._graph import (
     find_path,
     requirement_key,
     speedwalk,
+    verdict_key,
 )
 
 
@@ -567,3 +568,22 @@ def test_find_distances_unreachable_is_missing() -> None:
     assert find_distances(graph, "A", ["G", "B"], max_depth=300, allowed=_allow) == {"B": 1}
     assert find_distances(graph, "A", [], max_depth=300, allowed=_allow) == {}
     assert find_distances(graph, "A", ["A"], max_depth=0, allowed=_allow) == {"A": 0}
+
+
+def test_requirement_index_keeps_a_sample_for_each_kind_of_exit() -> None:
+    """A room exit, a portal and a recall with one requirement are kept apart (#1244)."""
+    g = MapGraph()
+    level = {"level": 100}
+    exits = [
+        Exit("*", "enter gate", "C", 1, level),
+        Exit("A", "n", "B", 1, level),
+        Exit("**", "recall", "D", 1, level),
+        Exit("B", "n", "C", 1, level),
+    ]
+    for exit_ in exits:
+        g.set_exit(exit_)
+    key = requirement_key(level)
+    assert [verdict_key(e) for e in exits] == [("*", key), ("", key), ("**", key), ("", key)]
+    samples = {("*", key): exits[0], ("", key): exits[1], ("**", key): exits[2]}
+    assert g.requirements() == samples
+    assert g.freeze().requirements() == samples
