@@ -50,6 +50,7 @@ from bastproxy.plugins.client.mapper.libs._graph import (
     requirement_key,
     rooms_within,
     speedwalk,
+    verdict_key,
 )
 from bastproxy.plugins.client.mapper.libs._local import build_rooms, linked_rooms, valid_kind
 from bastproxy.plugins.client.mapper.libs._pages import (
@@ -653,8 +654,8 @@ class MapperPlugin(BasePlugin):
     def _locked_exits(self, view: MapGraph, uids: list[str]) -> frozenset[tuple[str, str]]:
         """The ``(fromuid, dir)`` of the exits the requirement callback refuses now.
 
-        The callback is asked once per distinct requirement, and only for exits that have
-        one; with no callback nothing is locked.
+        The callback is asked once per distinct requirement and kind of exit, and only for
+        exits that have a requirement; with no callback nothing is locked.
         """
         if self._active(self.requirement_callbacks) is None:
             return frozenset()
@@ -1347,6 +1348,9 @@ class MapperPlugin(BasePlugin):
         @Ycallback@w   = ``callback(requirement, exit_dict) -> bool``; True lets the path
                          use the exit. A callback that raises blocks the exit.
 
+        It is asked once per distinct requirement and kind of exit (room exit, ``*`` or
+        ``**``), with one exit of that kind, so it may answer each kind differently.
+
         The most recent registration is the active one.
         """
         self._register(self.requirement_callbacks, "requirement", owner_id, callback)
@@ -1884,14 +1888,17 @@ class MapperPlugin(BasePlugin):
             return False
 
     def _allowed(self) -> Callable[[Exit], bool]:
-        """Build the exit filter for one search, asking the callback once per requirement."""
+        """Build the exit filter for one search.
+
+        The callback is asked once per distinct requirement and kind of exit (``verdict_key``).
+        """
         callback = self._active(self.requirement_callbacks)
-        memo: dict[str, bool] = {}
+        memo: dict[tuple[str, str], bool] = {}
 
         def allowed(exit_: Exit) -> bool:
             if exit_.requirement is None or callback is None:
                 return True
-            key = requirement_key(exit_.requirement)
+            key = verdict_key(exit_)
             if key not in memo:
                 memo[key] = self._ask(callback, exit_)
             return memo[key]
@@ -1900,6 +1907,8 @@ class MapperPlugin(BasePlugin):
 
     def _prejudged(self) -> Callable[[Exit], bool]:
         """Ask the callback about every requirement in the map, here on the loop.
+
+        It is asked once for each kind of exit that carries the requirement (``verdict_key``).
 
         The filter returned only looks the answers up, so a worker thread can use it.
         """
@@ -1913,7 +1922,7 @@ class MapperPlugin(BasePlugin):
         def allowed(exit_: Exit) -> bool:
             if exit_.requirement is None:
                 return True
-            return verdicts.get(requirement_key(exit_.requirement), False)
+            return verdicts.get(verdict_key(exit_), False)
 
         return allowed
 
